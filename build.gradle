@@ -9,7 +9,11 @@ apply from: 'gradle/git-version.gradle'
 apply from: 'gradle/native-common.gradle'
 java.toolchain.languageVersion = JavaLanguageVersion.of(17)
 legacyForge {
-    version = "${minecraft_version}-${forge_version}"
+    enable {
+        forgeVersion = "${minecraft_version}-${forge_version}"
+        // Recompile Forge in CI to avoid stale signatures in binary-patched classes.
+        disableRecompilation = false
+    }
     validateAccessTransformers = true
     accessTransformers.from('src/main/resources/META-INF/accesstransformer.cfg')
     mods { "${mod_id}" { sourceSet(sourceSets.main) } }
