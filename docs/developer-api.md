@@ -4,7 +4,7 @@
 
 环流网络（Circulation Flow Networks）模组提供了一套完整的 API 供其他模组集成自定义能源体系、扩展节点类型和查询网络状态。
 
-当前分支直接以 `26.1` 为实现基线。本文档使用当前源码中的原生类型名，例如 `BlockEntity`、`Level` 和
+当前分支直接以 `26.1.2` 为实现基线。本文档使用当前源码中的原生类型名，例如 `BlockEntity`、`Level` 和
 `CompoundTag`。
 
 **包路径**：`com.circulation.circulation_networks.api`

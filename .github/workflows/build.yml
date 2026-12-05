@@ -33,9 +33,9 @@ jobs:
           version=$(grep -E '^mod_version' gradle.properties | cut -d'=' -f2 | tr -d ' ')
           echo "mod_version=$version" >> "$GITHUB_OUTPUT"
 
-      - name: Upload 26.1 artifact
+      - name: Upload 26.1.2 artifact
         uses: actions/upload-artifact@v6
         with:
-          name: ${{ github.event.repository.name }}-26.1-${{ steps.props.outputs.mod_version }}
-          path: versions/26.1/build/libs/*.jar
+          name: ${{ github.event.repository.name }}-26.1.2-${{ steps.props.outputs.mod_version }}
+          path: build/libs/circulation_networks-26.1.2-${{ steps.props.outputs.mod_version }}.jar
           if-no-files-found: error

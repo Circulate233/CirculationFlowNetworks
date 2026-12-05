@@ -5,7 +5,7 @@
 Circulation Flow Networks provides a complete API for integrating custom energy systems, extending node types, and
 querying network state.
 
-This branch is authored directly for `26.1`. This document therefore uses the current source names directly, such as
+This branch is authored directly for `26.1.2`. This document therefore uses the current source names directly, such as
 `BlockEntity`, `Level`, and `CompoundTag`.
 
 **Package path**: `com.circulation.circulation_networks.api`

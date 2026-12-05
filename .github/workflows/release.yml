@@ -2,13 +2,13 @@ name: Release
 
 on:
   push:
-    tags: [ 'v*' ]
+    tags: [ 'v*-26.1.2' ]
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: 'true'
   CURSEFORGE_TOKEN: ${{ secrets.CURSEFORGE_TOKEN }}
   # The single version line built by this branch.
-  VERSION: '26.1'
+  VERSION: '26.1.2'
 
 permissions:
   contents: write
@@ -36,10 +36,10 @@ jobs:
           mod_version=$(grep -E '^mod_version' gradle.properties | cut -d'=' -f2 | tr -d ' ')
 
           # gradle.properties is the single source of truth for the version, the tag only triggers.
-          # The -26+ suffix keeps this branch's tags distinct from the main line's: git tags are
+          # The -26.1.2 suffix keeps this branch's tags distinct from the main line's: git tags are
           # repository wide, so a bare v<version> is already taken by a main line release.
-          if [ "${GITHUB_REF_NAME}" != "v${mod_version}-26+" ]; then
-            echo "::error::Tag ${GITHUB_REF_NAME} must be v${mod_version}-26+ (mod_version in gradle.properties is ${mod_version})."
+          if [ "${GITHUB_REF_NAME}" != "v${mod_version}-26.1.2" ]; then
+            echo "::error::Tag ${GITHUB_REF_NAME} must be v${mod_version}-26.1.2 (mod_version in gradle.properties is ${mod_version})."
             exit 1
           fi
 
@@ -76,7 +76,7 @@ jobs:
 
       - name: Publish to CurseForge
         if: env.CURSEFORGE_TOKEN != ''
-        run: ./gradlew ":${VERSION}:publishCurseForge" -Pcurseforge_changelog_file="${RUNNER_TEMP}/curseforge-changelog.md"
+        run: ./gradlew publishCurseForge -Pcurseforge_changelog_file="${RUNNER_TEMP}/curseforge-changelog.md"
 
       - name: Skip notice
         if: env.CURSEFORGE_TOKEN == ''
