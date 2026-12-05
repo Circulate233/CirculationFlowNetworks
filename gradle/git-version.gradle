@@ -6,15 +6,29 @@ def gitOutput = { List<String> arguments ->
     }.standardOutput.asText.get().trim()
 }
 
-def exact = gitOutput(['tag', '--points-at', 'HEAD', '--sort=-version:refname'])
-    .readLines().find { it ==~ /v\d+\.\d+\.\d+-26\.3/ }
+def suffix = java.util.regex.Pattern.quote(minecraft_version.toString())
+def releasePattern = ~/v(\d+\.\d+\.\d+)-${suffix}/
+// Keep release tags inherited from this version's original source branch eligible.
+def historicalPattern = minecraft_version.startsWith('26.')
+    ? ~/v(\d+\.\d+\.\d+)-(?:${suffix}|26\.1\.2|26\+)/
+    : ~/v(\d+\.\d+\.\d+)(?:-${suffix})?/
+
+def headTags = gitOutput(['tag', '--points-at', 'HEAD', '--sort=-version:refname']).readLines()
+def exact = headTags.find { it ==~ releasePattern }
+// The original multi-version branches used unsuffixed release tags.
+if (!exact && !minecraft_version.startsWith('26.')) {
+    exact = headTags.find { it ==~ /v\d+\.\d+\.\d+/ }
+}
 def previous = gitOutput(['tag', '--merged', 'HEAD', '--sort=-version:refname'])
-    .readLines().find { it ==~ /v\d+\.\d+\.\d+-(26\.3|26\.1\.2|26\+)/ }
+    .readLines().find { it ==~ historicalPattern }
+
 def commit = gitOutput(['rev-parse', '--short=8', 'HEAD'])
 if (commit.isEmpty()) {
     throw new GradleException('Git metadata is required to determine the mod version.')
 }
-version = exact ? exact.substring(1) : (previous ? previous.substring(1) : '0.0.0') + '+' + commit
+def releaseTag = exact ?: previous
+def releaseVersion = releaseTag ? releaseTag.substring(1).split('-', 2)[0] : '0.0.0'
+version = exact ? releaseVersion : releaseVersion + '+' + commit
 
 tasks.register('printModVersion') {
     def resolvedVersion = project.version.toString()

@@ -37,7 +37,7 @@ jobs:
             echo "::error::Expected a v<major>.<minor>.<patch>-26.3 release tag."
             exit 1
           fi
-          mod_version="${GITHUB_REF_NAME#v}"
+          mod_version=$(bash ./gradlew -q printModVersion)
 
           {
             echo "MOD_ID=${mod_id}"
