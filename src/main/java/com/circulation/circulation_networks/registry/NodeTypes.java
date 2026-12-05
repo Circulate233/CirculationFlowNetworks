@@ -15,11 +15,10 @@ import com.circulation.circulation_networks.network.nodes.machine_node.Generator
 import com.circulation.circulation_networks.network.nodes.machine_node.StorageNode;
 import it.unimi.dsi.fastutil.objects.Object2ReferenceMap;
 import it.unimi.dsi.fastutil.objects.Object2ReferenceOpenHashMap;
-//~ mc_imports
+
 import net.minecraft.nbt.NBTTagCompound;
-//? if <1.20 {
+
 import net.minecraftforge.common.DimensionManager;
-//?}
 
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -79,8 +78,6 @@ public final class NodeTypes {
 
     public static final NodeType<GeneratorNode> GENERATOR = type("generator", GeneratorNode.class, false, GeneratorNode::new, null);
 
-    //~ if >=1.20 'NBTTagCompound' -> 'CompoundTag' {
-    //~ if >=1.20 '.hasKey(' -> '.contains(' {
     public static @Nullable INode deserialize(@Nullable NBTTagCompound tag) {
         if (tag == null) {
             return null;
@@ -88,21 +85,14 @@ public final class NodeTypes {
         if (!tag.hasKey("type")) {
             return null;
         }
-        //? if <1.20 {
-        if (!tag.hasKey("dim") || !isRegisteredDimension(tag.getInteger("dim"))) {
+
+        if (!tag.hasKey("dim") || !(DimensionManager.isDimensionRegistered((tag.getInteger("dim"))))) {
             return null;
         }
-        //?} else {
-        /*if (!tag.hasKey("dim") || !isRegisteredDimension(tag.getString("dim"))) {
-            return null;
-        }
-        *///?}
 
         NodeDeserializer deserializer = DESERIALIZERS_BY_TYPE_ID.get(tag.getString("type"));
         return deserializer == null ? null : deserializer.apply(tag);
     }
-    //~}
-    //~}
 
     public static final NodeType<StorageNode> STORAGE = type("storage", StorageNode.class, false, StorageNode::new, null);
 
@@ -124,35 +114,6 @@ public final class NodeTypes {
 
     public static final NodeType<ConsumerNode> CONSUMER = type("consumer", ConsumerNode.class, false, ConsumerNode::new, null);
 
-    //? if <1.20 {
-    private static boolean isRegisteredDimension(int dimId) {
-        return DimensionManager.isDimensionRegistered(dimId);
-    }
-    //?} else if <1.21 {
-    /*private static boolean isRegisteredDimension(String dimKey) {
-        var server = net.minecraftforge.server.ServerLifecycleHooks.getCurrentServer();
-        if (server == null) return false;
-        return server.getLevel(
-            net.minecraft.resources.ResourceKey.create(
-                net.minecraft.core.registries.Registries.DIMENSION,
-                new net.minecraft.resources.ResourceLocation(dimKey)
-            )
-        ) != null;
-    }
-    *///?} else {
-    /*private static boolean isRegisteredDimension(String dimKey) {
-        var server = net.neoforged.neoforge.server.ServerLifecycleHooks.getCurrentServer();
-        if (server == null) return false;
-        return server.getLevel(
-            net.minecraft.resources.ResourceKey.create(
-                net.minecraft.core.registries.Registries.DIMENSION,
-                net.minecraft.resources.ResourceLocation.parse(dimKey)
-            )
-        ) != null;
-    }
-    *///?}
-
-    //? if <1.20
     @com.github.bsideup.jabel.Desugar
     private record SimpleNodeType<N extends INode>(String id, Class<N> nodeClass, boolean allowsPocketNode) implements NodeType<N> {
 

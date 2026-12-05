@@ -4,7 +4,7 @@
 
 环流网络（Circulation Flow Networks）模组提供了一套完整的 API 供其他模组集成自定义能源体系、扩展节点类型和查询网络状态。
 
-本模组使用 [Stonecutter](https://stonecutter.kikugie.dev/) 进行多版本预处理。在以下文档中，1.12.2 版本的类名（如
+本分支仅支持 Minecraft 1.12.2，源码位于 src 目录。使用仓库根目录的 Gradle Wrapper 构建。版本号来自当前提交上的发布 tag，开发构建使用最近可达的发布 tag 加提交短 hash。在以下文档中，1.12.2 版本的类名（如
 `TileEntity`、`World`、`NBTTagCompound`）在 1.20+ 版本中分别对应 `BlockEntity`、`Level`、`CompoundTag`。
 
 **包路径**：`com.circulation.circulation_networks.api`

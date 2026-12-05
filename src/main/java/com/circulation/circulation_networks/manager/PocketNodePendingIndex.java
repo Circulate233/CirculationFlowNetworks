@@ -28,9 +28,9 @@ final class PocketNodePendingIndex {
     void put(PocketNodeRecord record) {
         Objects.requireNonNull(record, "record");
         int dimensionId = record.dimensionId();
-        //~ if >=1.20 '.toLong()' -> '.asLong()' {
+
         long position = record.pos().toLong();
-        //~}
+
         Long2ObjectMap<PocketNodeRecord> dimensionRecords = records.computeIfAbsent(
             dimensionId, ignored -> new Long2ObjectOpenHashMap<>());
         PocketNodeRecord previous = dimensionRecords.put(position, record);

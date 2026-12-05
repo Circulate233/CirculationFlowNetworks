@@ -3,7 +3,7 @@ package com.circulation.circulation_networks.network.nodes;
 import com.circulation.circulation_networks.api.node.IChargingNode;
 import com.circulation.circulation_networks.api.node.NodeContext;
 import com.circulation.circulation_networks.registry.NodeTypes;
-//~ mc_imports
+
 import net.minecraft.nbt.NBTTagCompound;
 
 public final class ChargingNode extends Node implements IChargingNode {
@@ -11,8 +11,6 @@ public final class ChargingNode extends Node implements IChargingNode {
     private final double chargingScope;
     private final double chargingScopeSq;
 
-    //~ if >=1.20 'NBTTagCompound' -> 'CompoundTag' {
-    //~ if >=1.20 '.setDouble(' -> '.putDouble(' {
     public ChargingNode(NBTTagCompound tag) {
         super(NodeTypes.CHARGING_NODE, tag);
         this.chargingScope = tag.getDouble("chargingScope");
@@ -41,6 +39,5 @@ public final class ChargingNode extends Node implements IChargingNode {
         nbt.setDouble("chargingScope", chargingScope);
         return nbt;
     }
-    //~}
-    //~}
+
 }

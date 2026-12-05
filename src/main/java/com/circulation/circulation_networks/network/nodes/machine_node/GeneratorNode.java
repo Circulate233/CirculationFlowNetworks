@@ -3,7 +3,7 @@ package com.circulation.circulation_networks.network.nodes.machine_node;
 import com.circulation.circulation_networks.api.IEnergyHandler;
 import com.circulation.circulation_networks.api.node.NodeContext;
 import com.circulation.circulation_networks.registry.NodeTypes;
-//~ mc_imports
+
 import net.minecraft.nbt.NBTTagCompound;
 
 public final class GeneratorNode extends MachineNode {
@@ -12,11 +12,9 @@ public final class GeneratorNode extends MachineNode {
         super(NodeTypes.GENERATOR, context, energyScope, linkScope);
     }
 
-    //~ if >=1.20 'NBTTagCompound' -> 'CompoundTag' {
     public GeneratorNode(NBTTagCompound tag) {
         super(NodeTypes.GENERATOR, tag);
     }
-    //~}
 
     @Override
     public IEnergyHandler.EnergyType getType() {

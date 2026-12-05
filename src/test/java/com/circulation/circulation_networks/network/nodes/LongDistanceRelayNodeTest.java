@@ -12,15 +12,13 @@ import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.longs.Long2ReferenceMap;
 import it.unimi.dsi.fastutil.longs.Long2ReferenceOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ReferenceSet;
-//~ mc_imports
+
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.World;
-//? if <1.20 {
+
 import net.minecraft.world.chunk.IChunkProvider;
-//?} else {
-/*import net.minecraft.world.level.chunk.ChunkSource;
-*///?}
+
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.AfterEach;
 import java.lang.reflect.Field;
@@ -32,9 +30,8 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class LongDistanceRelayNodeTest {
-    //~ if >=1.20 'World ' -> 'Level ' {
+
     private World topologyWorld;
-    //~}
 
     @AfterEach
     void resetTopology() {
@@ -42,7 +39,6 @@ class LongDistanceRelayNodeTest {
         MachineBindingIndex.INSTANCE.onServerStop();
     }
 
-    //? if <1.20 {
     private static NBTTagCompound tag(int x, boolean otherDimension) {
         NBTTagCompound tag = new NBTTagCompound();
         tag.setInteger("dim", otherDimension ? -1 : 0);
@@ -50,15 +46,6 @@ class LongDistanceRelayNodeTest {
         tag.setDouble("linkScope", 16);
         return tag;
     }
-    //?} else {
-    /*private static CompoundTag tag(int x, boolean otherDimension) {
-        CompoundTag tag = new CompoundTag();
-        tag.putString("dim", otherDimension ? "minecraft:the_nether" : "minecraft:overworld");
-        tag.putLong("pos", new BlockPos(x, 64, 0).asLong());
-        tag.putDouble("linkScope", 16);
-        return tag;
-    }
-    *///?}
 
     private static LongDistanceRelayNode relay(int x) {
         return new LongDistanceRelayNode(tag(x, false));
@@ -123,7 +110,6 @@ class LongDistanceRelayNodeTest {
         assertEquals(0, restoredA.getLinkScope());
     }
 
-    //? if <1.20 {
     @org.junit.jupiter.api.BeforeAll
     static void initializeHeadlessChargingManager() throws Exception {
         // Forge's mod discovery is absent in this runtime; no accessory mods are loaded.
@@ -261,7 +247,6 @@ class LongDistanceRelayNodeTest {
             else worlds.put(0, previous);
         }
     }
-    //?}
 
     @Test
     void aReplacementAtTheSamePositionDoesNotInheritTheOldConnection() {
@@ -314,22 +299,15 @@ class LongDistanceRelayNodeTest {
 
     @SuppressWarnings("unchecked")
     private void registerTopology(Node... nodes) throws Exception {
-        //? if >=1.20 && <1.21 {
-        /*// Vanilla bootstrap uses the minimal test-only language resource in this headless test runtime.
-        net.minecraft.SharedConstants.tryDetectVersion();
-        net.minecraft.server.Bootstrap.bootStrap();
-        *///?}
+
         // Keep world/chunk I/O outside this graph test while exercising real node lifecycle callbacks.
-        //? if <1.20 {
+
         topologyWorld = mock(World.class);
         Field providerField = World.class.getDeclaredField("provider");
         providerField.setAccessible(true);
         providerField.set(topologyWorld, mock(net.minecraft.world.WorldProvider.class));
         when(topologyWorld.getChunkProvider()).thenReturn(mock(IChunkProvider.class));
-        //?} else {
-        /*topologyWorld = mock(Level.class);
-        when(topologyWorld.getChunkSource()).thenReturn(mock(ChunkSource.class));
-        *///?}
+
         Field worldField = Node.class.getDeclaredField("world");
         worldField.setAccessible(true);
         NetworkManager manager = NetworkManager.INSTANCE;
@@ -355,9 +333,9 @@ class LongDistanceRelayNodeTest {
                 dimension = new Long2ReferenceOpenHashMap<>();
                 positions.put(node.getDimensionId(), dimension);
             }
-            //~ if >=1.20 '.toLong()' -> '.asLong()' {
+
             dimension.put(node.getPos().toLong(), node);
-            //~}
+
         }
     }
 

@@ -6,7 +6,7 @@ import com.circulation.circulation_networks.api.IGrid;
 import com.circulation.circulation_networks.manager.EnergyMachineManager;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
-//~ mc_imports
+
 import net.minecraft.util.math.BlockPos;
 
 import java.util.List;
@@ -107,11 +107,9 @@ final class ConfiguratorInteractionQuery {
         return yOrder != 0 ? yOrder : Integer.compare(left.z, right.z);
     }
 
-    //~ if >=1.20 'BlockPos.fromLong(' -> 'BlockPos.of(' {
     static BlockPos unpack(long packedPosition) {
         return BlockPos.fromLong(packedPosition);
     }
-    //~}
 
     private static void recycleAll(List<RankedInteraction> ranking) {
         for (RankedInteraction entry : ranking) {

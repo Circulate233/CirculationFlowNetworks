@@ -47,7 +47,6 @@ public class TextComponent extends Component {
             return;
         }
 
-        //? if <1.20 {
         Minecraft mc = Minecraft.getMinecraft();
         int textWidth = mc.fontRenderer.getStringWidth(text);
         setSize(maxWidth > 0 ? Math.min(textWidth, maxWidth) : textWidth, FONT_HEIGHT);
@@ -65,23 +64,6 @@ public class TextComponent extends Component {
         } else {
             mc.fontRenderer.drawString(text, getAbsoluteX(), getAbsoluteY(), color, shadow);
         }
-        //?} else {
-        /*Minecraft mc = Minecraft.getInstance();
-        int textWidth = mc.font.width(text);
-        setSize(maxWidth > 0 ? Math.min(textWidth, maxWidth) : textWidth, FONT_HEIGHT);
-        var guiGraphics = getCurrentGuiGraphics();
-        if (guiGraphics == null) return;
-        if (maxWidth > 0 && textWidth > maxWidth) {
-            long tick = ClientAnimationTicker.ticks();
-            float offset = ScrollingTextHelper.getScrollOffset(textWidth, maxWidth, tick, partialTicks);
-            int absX = getAbsoluteX();
-            int absY = getAbsoluteY();
-            guiGraphics.enableScissor(absX, absY, absX + maxWidth, absY + FONT_HEIGHT);
-            guiGraphics.drawString(mc.font, text, absX - (int) offset, absY, color, shadow);
-            guiGraphics.disableScissor();
-        } else {
-            guiGraphics.drawString(mc.font, text, getAbsoluteX(), getAbsoluteY(), color, shadow);
-        }
-        *///?}
+
     }
 }

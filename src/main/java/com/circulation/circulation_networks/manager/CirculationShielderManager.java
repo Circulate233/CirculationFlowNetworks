@@ -16,7 +16,7 @@ import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
 import it.unimi.dsi.fastutil.objects.ReferenceSet;
 import it.unimi.dsi.fastutil.objects.ReferenceSets;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
-//~ mc_imports
+
 import net.minecraft.util.math.BlockPos;
 
 public final class CirculationShielderManager {
@@ -235,9 +235,9 @@ public final class CirculationShielderManager {
         }
         for (INode node : NetworkManager.INSTANCE.getActiveNodes()) {
             if (node.getDimensionId() == dimId && snapshot.contains(node.getPos())) {
-                //~ if >=1.20 '.toLong()' -> '.asLong()' {
+
                 positions.add(node.getPos().toLong());
-                //~}
+
             }
         }
         return LongSets.unmodifiable(positions);

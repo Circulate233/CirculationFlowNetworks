@@ -1,7 +1,7 @@
 package com.circulation.circulation_networks.manager;
 
 import com.circulation.circulation_networks.utils.ChunkCoordUtils;
-//~ mc_imports
+
 import net.minecraft.util.math.BlockPos;
 import org.junit.jupiter.api.Test;
 

@@ -10,7 +10,6 @@ import com.circulation.circulation_networks.api.node.INode;
 import com.circulation.circulation_networks.network.hub.HubCapabilitys;
 import com.circulation.circulation_networks.network.nodes.HubNode;
 import com.circulation.circulation_networks.utils.ChunkCoordUtils;
-import com.circulation.circulation_networks.utils.HubPlatformServices;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
@@ -27,23 +26,12 @@ import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
 import it.unimi.dsi.fastutil.objects.ReferenceSet;
 import it.unimi.dsi.fastutil.objects.ReferenceSets;
-//? if <1.20 {
+
 import baubles.api.BaublesApi;
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.item.ItemStack;
 import net.minecraftforge.fml.common.Loader;
 import net.minecraftforge.fml.common.Optional;
-//?} else if <1.21 {
-/*import net.minecraft.world.entity.player.Player;
-import net.minecraft.world.item.ItemStack;
-import net.minecraftforge.fml.ModList;
-import top.theillusivec4.curios.api.CuriosApi;
-*///?} else {
-/*import net.minecraft.world.entity.player.Player;
-import net.minecraft.world.item.ItemStack;
-import net.neoforged.fml.ModList;
-import top.theillusivec4.curios.api.CuriosApi;
-*///?}
 
 import net.minecraft.server.MinecraftServer;
 
@@ -57,11 +45,9 @@ import static com.circulation.circulation_networks.manager.EnergyMachineManager.
 public final class ChargingManager {
 
     public static final ChargingManager INSTANCE = new ChargingManager();
-    //? if <1.20 {
+
     private static final boolean loadAccessoryIntegration = Loader.isModLoaded("baubles");
-    //?} else {
-    /*private static final boolean loadAccessoryIntegration = ModList.get().isLoaded("curios");
-     *///?}
+
     private static final byte CHARGE_PREF_INVENTORY = 0x01;
     private static final byte CHARGE_PREF_HOTBAR = 0x02;
     private static final byte CHARGE_PREF_MAIN_HAND = 0x04;
@@ -82,7 +68,6 @@ public final class ChargingManager {
     private final ObjectArrayList<ObjectArrayList<EnergyTransferParticipant>> chargeTargetLists = new ObjectArrayList<>();
     private long onlinePlayersVersion = Long.MIN_VALUE;
 
-    //? if <1.20 {
     @Optional.Method(modid = "baubles")
     private static void collectAccessory(Collection<EnergyTransferParticipant> invs,
                                          EntityPlayer player,
@@ -101,32 +86,7 @@ public final class ChargingManager {
             participant.recycle();
         }
     }
-    //?} else {
-    /*private static void collectAccessory(Collection<EnergyTransferParticipant> invs,
-                                         Player player,
-                                         IGrid grid,
-                                         @Nullable HubNode.HubMetadata hubMetadata) {
-        CuriosApi.getCuriosInventory(player).ifPresent(curiosHandler -> {
-            var equippedCurios = curiosHandler.getEquippedCurios();
-            for (int i = 0; i < equippedCurios.getSlots(); i++) {
-                var stack = equippedCurios.getStackInSlot(i);
-                var energyHandler = EnergyHandlerRuntime.bindItem(stack, hubMetadata);
-                if (energyHandler == null) continue;
-                var participant = EnergyTransferParticipant.obtain(energyHandler, grid, hubMetadata);
-                if (canReceiveMore(participant)) {
-                    invs.add(participant);
-                    continue;
-                }
-                participant.recycle();
-            }
-        });
-     }
-    *///?}
-    //~ if >=1.20 ' EntityPlayer player' -> ' Player player' {
-    //~ if >=1.20 '.getHeldItemOffhand()' -> '.getOffhandItem()' {
-    //~ if >=1.20 '.getHeldItemMainhand()' -> '.getMainHandItem()' {
-    //~ if >=1.20 '.inventory.armorInventory' -> '.getInventory().armor' {
-    //~ if >=1.20 '.getUniqueID()' -> '.getUUID()' {
+
     private static void collectChargeablesForGrid(IGrid grid,
                                                   EntityPlayer player,
                                                   PlayerChargeState state,
@@ -189,11 +149,6 @@ public final class ChargingManager {
             collectFromStack(result, items.get(i), grid, hubMetadata);
         }
     }
-    //~}
-    //~}
-    //~}
-    //~}
-    //~}
 
     private static void collectFromStack(Collection<EnergyTransferParticipant> result,
                                          ItemStack stack,
@@ -283,14 +238,6 @@ public final class ChargingManager {
         return dimensional ? ChargingPluginScope.DIMENSIONAL : ChargingPluginScope.WIDE_AREA;
     }
 
-    private static int getDimensionId(INode node) {
-        //? if <1.20 {
-        return node.getDimensionId();
-        //?} else {
-        /*return node.getWorld().dimension().location().hashCode();
-         *///?}
-    }
-
     @Nullable
     private static HubNode.HubMetadata getHubMetadata(@Nullable IGrid grid) {
         if (grid == null) {
@@ -300,11 +247,10 @@ public final class ChargingManager {
         return hubNode != null ? hubNode.getHubData() : null;
     }
 
-    //~ if >=1.20 '.getUniqueID()' -> '.getUUID()' {
     void onServerTick(MinecraftServer server, long epoch) {
         var players = server.getPlayerList().getPlayers();
         prepareChargeTargetScratch();
-        long version = HubPlatformServices.INSTANCE.getOnlinePlayersVersion();
+        long version = HubChannelManager.INSTANCE.getOnlinePlayersVersion();
         if (onlinePlayersVersion != version || activePlayerStates.size() != players.size()) {
             refreshPlayerStates(server, version);
         }
@@ -334,9 +280,7 @@ public final class ChargingManager {
             channelTargetsScratch.clear();
         }
     }
-    //~}
 
-    //~ if >=1.20 '.getUniqueID()' -> '.getUUID()' {
     private void refreshPlayerStates(MinecraftServer server, long version) {
         onlinePlayerIdsScratch.clear();
         activePlayerStates.clear();
@@ -355,7 +299,6 @@ public final class ChargingManager {
         releaseOfflinePlayerStates();
         onlinePlayersVersion = version;
     }
-    //~}
 
     private void collectDimensionalChargeTargets(long epoch) {
         LocalParticipantRoutingIndex localRoutes = LocalParticipantRoutingIndex.INSTANCE;
@@ -377,7 +320,6 @@ public final class ChargingManager {
         }
     }
 
-    //~ if >=1.20 '.getUniqueID()' -> '.getUUID()' {
     private void collectDimensionalChargeTargetsForGrid(IGrid grid) {
         IHubNode hub = grid.getHubNode();
         if (hub == null || !hub.isActive() || getChargingPluginScope(hub) != ChargingPluginScope.DIMENSIONAL) {
@@ -396,13 +338,7 @@ public final class ChargingManager {
             collectGridChargeTargets(grid, player, state);
         }
     }
-    //~}
 
-    //~ if >=1.20 '(EntityPlayer player' -> '(Player player' {
-    //~ if >=1.20 'player.dimension)' -> 'player.level().dimension().location().hashCode())' {
-    //~ if >=1.20 '.getPosition()' -> '.blockPosition()' {
-    //~ if >=1.20 '.inventory.mainInventory' -> '.getInventory().items' {
-    //~ if >=1.20 '.getUniqueID()' -> '.getUUID()' {
     private void collectPlayerChargeTargets(EntityPlayer player,
                                             PlayerChargeState playerState) {
         var reachableGrids = playerState.reachableGrids;
@@ -454,7 +390,6 @@ public final class ChargingManager {
             && (!participants.send().isEmpty() || !participants.storage().isEmpty());
     }
 
-    //~ if >=1.20 'EntityPlayer player' -> 'Player player' {
     private void collectGridChargeTargets(IGrid grid, EntityPlayer player, PlayerChargeState state) {
         try {
             collectChargeablesForGrid(grid, player, state, chargeTargetsScratch);
@@ -469,7 +404,6 @@ public final class ChargingManager {
             chargeTargetsScratch.clear();
         }
     }
-    //~}
 
     private void prepareChargeTargetScratch() {
         if (!activeChargeTargetGrids.isEmpty()) {
@@ -529,7 +463,7 @@ public final class ChargingManager {
         int minChunkZ = (nodeZ - range) >> 4;
         int maxChunkZ = (nodeZ + range) >> 4;
 
-        int dimId = getDimensionId(node);
+        int dimId = (node.getDimensionId());
 
         Long2ObjectMap<ReferenceSet<IChargingNode>> dimScopeMap = scopeNode.get(dimId);
         if (dimScopeMap == null) {
@@ -573,7 +507,7 @@ public final class ChargingManager {
             return;
         }
 
-        int dimId = getDimensionId(node);
+        int dimId = (node.getDimensionId());
 
         Object2ObjectMap<IChargingNode, LongSet> dimNodeScopeMap = nodeScope.get(dimId);
         if (dimNodeScopeMap == null) {
@@ -626,7 +560,7 @@ public final class ChargingManager {
     }
 
     public void refreshWideAreaState(IHubNode hub) {
-        int dimId = getDimensionId(hub);
+        int dimId = (hub.getDimensionId());
         removeWideAreaHub(hub, dimId);
         var scope = getChargingPluginScope(hub);
         if (scope == ChargingPluginScope.WIDE_AREA || scope == ChargingPluginScope.DIMENSIONAL) {
@@ -665,16 +599,13 @@ public final class ChargingManager {
 
     private static final class PlayerChargeState {
         UUID playerId;
-        //~ if >=1.20 'EntityPlayer player' -> 'Player player' {
+
         EntityPlayer player;
-        //~}
+
         List<ItemStack> inventory;
         List<ItemStack> armor;
         final ReferenceSet<IGrid> reachableGrids = new ReferenceOpenHashSet<>();
 
-        //~ if >=1.20 '(EntityPlayer player' -> '(Player player' {
-        //~ if >=1.20 '.inventory.mainInventory' -> '.getInventory().items' {
-        //~ if >=1.20 '.inventory.armorInventory' -> '.getInventory().armor' {
         PlayerChargeState(EntityPlayer player) {
             prepare(player);
         }
@@ -685,9 +616,6 @@ public final class ChargingManager {
             this.inventory = player.inventory.mainInventory;
             this.armor = player.inventory.armorInventory;
         }
-        //~}
-        //~}
-        //~}
 
         void clear() {
             reachableGrids.clear();
@@ -701,9 +629,5 @@ public final class ChargingManager {
             player = null;
         }
     }
-    //~}
-    //~}
-    //~}
-    //~}
-    //~}
+
 }

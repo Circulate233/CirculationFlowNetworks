@@ -1,12 +1,10 @@
 package com.circulation.circulation_networks.manager;
 
 import appeng.api.config.Actionable;
-//? if <1.20 {
+
 import appeng.api.config.PowerUnits;
 import appeng.api.networking.energy.IEnergyGrid;
-//?} else {
-/*import appeng.api.networking.energy.IEnergyService;
-*///?}
+
 import com.circulation.circulation_networks.api.CFNBlockEntityEx;
 import com.circulation.circulation_networks.api.EnergyAmount;
 import com.circulation.circulation_networks.api.HandlerTickResult;
@@ -33,13 +31,10 @@ class AE2WarningTest {
     private final Grid grid = new Grid(UUID.randomUUID());
     private final List<EnergyMachineManager.MachineTransferSlot> slots = new ArrayList<>();
     private final Object2ObjectOpenHashMap<String, LongSet> observers = new Object2ObjectOpenHashMap<>();
-    //? if <1.20 {
+
     private final IEnergyGrid energy = mock(IEnergyGrid.class);
     private final double unitsPerAe = PowerUnits.AE.convertTo(PowerUnits.RF, 1.0D);
-    //?} else {
-    /*private final IEnergyService energy = mock(IEnergyService.class);
-    private final double unitsPerAe = 2.0D;
-    *///?}
+
     private long epoch;
     private long position;
     private double demandUnits = 100.0D;

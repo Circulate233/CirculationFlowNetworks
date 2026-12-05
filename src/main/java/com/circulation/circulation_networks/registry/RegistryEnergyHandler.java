@@ -8,8 +8,7 @@ import com.circulation.circulation_networks.api.IEnergyHandlerManager;
 import com.circulation.circulation_networks.api.IMachineNodeBlockEntity;
 import com.circulation.circulation_networks.CFNConfig;
 import com.circulation.circulation_networks.CirculationFlowNetworks;
-//~ mc_imports
-//? if <1.20
+
 import com.github.bsideup.jabel.Desugar;
 import net.minecraft.item.ItemStack;
 import net.minecraft.tileentity.TileEntity;
@@ -24,10 +23,6 @@ import java.util.concurrent.ConcurrentHashMap;
 
 @SuppressWarnings("unused")
 public final class RegistryEnergyHandler {
-
-    //~ if >=1.20 '(TileEntity ' -> '(BlockEntity ' {
-    //~ if >=1.20 ' TileEntity ' -> ' BlockEntity ' {
-    //~ if >=1.20 '<TileEntity>' -> '<BlockEntity>' {
 
     private static Class<?>[] registeredBlackClassArray;
     private static Class<?>[] registeredSupplyBlackClassArray;
@@ -214,7 +209,7 @@ public final class RegistryEnergyHandler {
 
         collectConfiguredClasses(CFNConfig.classNames, configuredBlackClasses, blackPrefixes);
         collectConfiguredClasses(CFNConfig.supplyClassNames, configuredSupplyBlackClasses, supplyPrefixes);
-        //? if <1.20 {
+
         if (!blackPrefixes.isEmpty() || !supplyPrefixes.isEmpty()) {
             for (var aClass : TileEntity.REGISTRY) {
                 var className = aClass.getName();
@@ -236,7 +231,7 @@ public final class RegistryEnergyHandler {
                 }
             }
         }
-        //?}
+
         blackPrefixArray = blackPrefixes.isEmpty() ? null : blackPrefixes.toArray(new String[0]);
         supplyPrefixArray = supplyPrefixes.isEmpty() ? null : supplyPrefixes.toArray(new String[0]);
         registeredBlackClassArray = registeredBlackClasses.isEmpty()
@@ -303,7 +298,6 @@ public final class RegistryEnergyHandler {
         }
     }
 
-    //? if <1.20
     @Desugar
     public record Pair(double multiplying, String unit, int p) implements Comparable<Pair> {
 
@@ -313,7 +307,4 @@ public final class RegistryEnergyHandler {
         }
     }
 
-    //~}
-    //~}
-    //~}
 }

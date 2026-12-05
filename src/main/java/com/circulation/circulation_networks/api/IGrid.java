@@ -6,7 +6,7 @@ import com.circulation.circulation_networks.manager.EnergyMachineManager;
 import com.circulation.circulation_networks.manager.GridParticipantIndex;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.objects.ReferenceSet;
-//~ mc_imports
+
 import net.minecraft.nbt.NBTTagCompound;
 
 import org.jetbrains.annotations.ApiStatus;
@@ -20,9 +20,7 @@ public interface IGrid {
 
     ReferenceSet<INode> getNodes();
 
-    //~ if >=1.20 'NBTTagCompound ' -> 'CompoundTag ' {
     NBTTagCompound serialize();
-    //~}
 
     /**
      * 获取此网络的中枢节点 / Get the hub node of this network

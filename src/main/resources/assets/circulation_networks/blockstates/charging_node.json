@@ -1,7 +1,7 @@
 {
   "variants": {
-    "": {
-      "model": "circulation_networks:block/charging_node/charging_node"
+    "normal": {
+      "model": "circulation_networks:charging_node/charging_node"
     }
   }
 }

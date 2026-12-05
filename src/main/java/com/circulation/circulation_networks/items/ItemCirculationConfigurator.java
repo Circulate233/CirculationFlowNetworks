@@ -21,18 +21,14 @@ import com.circulation.circulation_networks.packets.ToggleItemFunctionMessage;
 import com.circulation.circulation_networks.registry.RegistryEnergyHandler;
 import com.circulation.circulation_networks.tooltip.LocalizedComponent;
 import com.circulation.circulation_networks.utils.FormatNumberUtils;
-//? if <1.20 {
+
 import com.circulation.circulation_networks.tiles.TileEntityMultiblockShell;
 import net.minecraft.util.math.Vec3d;
-//?} else {
-/*import com.circulation.circulation_networks.tiles.MultiblockShellBlockEntity;
-*///?}
-//~ mc_imports
+
 import net.minecraft.item.ItemStack;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.World;
 
-//? if <1.20 {
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.entity.player.EntityPlayerMP;
 import net.minecraft.util.ActionResult;
@@ -42,17 +38,6 @@ import net.minecraft.util.EnumHand;
 import net.minecraft.util.math.RayTraceResult;
 import net.minecraft.util.text.TextComponentTranslation;
 import net.minecraft.util.text.TextFormatting;
-//?} else {
-/*import net.minecraft.ChatFormatting;
-import net.minecraft.network.chat.Component;
-import net.minecraft.entity.player.EntityPlayerMP;
-import net.minecraft.world.InteractionResult;
-import net.minecraft.world.InteractionHand;
-import net.minecraft.world.InteractionResultHolder;
-import net.minecraft.entity.player.EntityPlayer;
-import net.minecraft.world.item.context.UseOnContext;
-import net.minecraft.world.phys.HitResult;
-*///?}
 
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -61,19 +46,12 @@ import java.util.List;
 
 public class ItemCirculationConfigurator extends BaseItem {
 
-    //? if <1.20 {
     public ItemCirculationConfigurator() {
         super("circulation_configurator");
     }
-    //?} else {
-    /*public ItemCirculationConfigurator(Properties properties) {
-        super(properties);
-    }
-    *///?}
 
-    //~ if >=1.20 'EntityPlayerMP' -> 'ServerPlayer' {
     public static void sendModeMessage(EntityPlayerMP player, CirculationConfiguratorSelection selection) {
-        //? if <1.20 {
+
         TextComponentTranslation modeComponent = new TextComponentTranslation(selection.modeLangKey());
         modeComponent.getStyle().setColor(TextFormatting.GOLD);
         if (!selection.function().hasSubModes()) {
@@ -89,53 +67,25 @@ public class ItemCirculationConfigurator extends BaseItem {
             submodeComponent
         );
         player.sendStatusMessage(message, true);
-        //?} else {
-        /*Component modeComponent = Component.translatable(selection.modeLangKey()).withStyle(ChatFormatting.GOLD);
-        if (!selection.function().hasSubModes()) {
-            player.displayClientMessage(modeComponent, true);
-            return;
-        }
-        player.displayClientMessage(
-            Component.translatable(
-                selection.modeDisplayKey(),
-                modeComponent,
-                Component.translatable(selection.subModeLangKey()).withStyle(ChatFormatting.BLUE)
-            ),
-            true
-        );
-        *///?}
-    }
-    //~}
 
-    //~ if >=1.20 'EntityPlayerMP' -> 'ServerPlayer' {
+    }
+
     private static void sendInteractionMessage(EntityPlayerMP player, String messageKey, Object... args) {
-        //? if <1.20 {
-        player.sendMessage(new TextComponentTranslation(messageKey, args));
-        //?} else {
-        /*player.displayClientMessage(Component.translatable(messageKey, args), false);
-        *///?}
-    }
-    //~}
 
-    //~ if >=1.20 'EntityPlayerMP' -> 'ServerPlayer' {
+        player.sendMessage(new TextComponentTranslation(messageKey, args));
+
+    }
+
     private static void sendFeedbackMessage(EntityPlayerMP player, String messageKey, String detailKey) {
-        //? if <1.20 {
+
         if (detailKey != null) {
             player.sendMessage(new TextComponentTranslation(messageKey, new TextComponentTranslation(detailKey)));
         } else {
             player.sendMessage(new TextComponentTranslation(messageKey));
         }
-        //?} else {
-        /*if (detailKey != null) {
-            player.displayClientMessage(Component.translatable(messageKey, Component.translatable(detailKey)), false);
-        } else {
-            player.displayClientMessage(Component.translatable(messageKey), false);
-        }
-        *///?}
-    }
-    //~}
 
-    //~ if >=1.20 'EntityPlayerMP' -> 'ServerPlayer' {
+    }
+
     public static CirculationConfiguratorSelection toggleFunction(ItemStack stack, EntityPlayerMP player) {
         var toggleResult = CirculationConfiguratorState.toggleFunction(stack);
         var selection = CirculationConfiguratorSelection.fromStack(stack);
@@ -146,21 +96,7 @@ public class ItemCirculationConfigurator extends BaseItem {
         }
         return selection;
     }
-    //~}
 
-    //~ if >=1.20 'World world' -> 'Level world' {
-    //~ if >=1.20 'world.provider.getDimension()' -> 'world.dimension().location().hashCode()' {
-    private static int getDimensionId(World world) {
-        return world.provider.getDimension();
-    }
-    //~}
-    //~}
-
-    //~ if >=1.20 '.toLong()' -> '.asLong()' {
-    private static long packPos(BlockPos pos) {
-        return pos.toLong();
-    }
-    //~}
 
     private static String formatEnergy(EnergyAmount amount) {
         RegistryEnergyHandler.Pair unit = RegistryEnergyHandler.getPair(0);
@@ -170,20 +106,12 @@ public class ItemCirculationConfigurator extends BaseItem {
         return FormatNumberUtils.formatNumber(amount) + " " + unit.unit();
     }
 
-    //~ if >=1.20 'World ' -> 'Level ' {
     private static boolean isChunkResident(World world, BlockPos pos) {
-        //? if <1.20 {
-        return world.getChunkProvider().getLoadedChunk(pos.getX() >> 4, pos.getZ() >> 4) != null;
-        //?} else {
-        /*return world.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4) != null;
-        *///?}
-    }
-    //~}
 
-    //~ if >=1.20 'World ' -> 'Level ' {
-    //~ if >=1.20 'world.getTileEntity(pos)' -> 'world.getBlockEntity(pos)' {
-    //? if <1.20 {
-    //~ if >=1.20 'TileEntityMultiblockShell' -> 'MultiblockShellBlockEntity' {
+        return world.getChunkProvider().getLoadedChunk(pos.getX() >> 4, pos.getZ() >> 4) != null;
+
+    }
+
     private static @Nullable BlockPos resolveResidentOriginPos(World world, BlockPos pos) {
         if (!isChunkResident(world, pos)) {
             return null;
@@ -195,24 +123,7 @@ public class ItemCirculationConfigurator extends BaseItem {
         }
         return pos;
     }
-    //~}
-    //?} else {
-    /*private static @Nullable BlockPos resolveResidentOriginPos(World world, BlockPos pos) {
-        if (!isChunkResident(world, pos)) {
-            return null;
-        }
-        var te = world.getTileEntity(pos);
-        if (te instanceof MultiblockShellBlockEntity shell && shell.canRedirect()) {
-            BlockPos origin = shell.getOriginPos();
-            return isChunkResident(world, origin) ? origin : null;
-        }
-        return pos;
-    }
-    *///?}
-    //~}
-    //~}
 
-    //? if <1.20 {
     @Override
     public @NotNull EnumActionResult onItemUseFirst(@NotNull EntityPlayer player, @NotNull World world, @NotNull BlockPos pos,
                                                     @NotNull EnumFacing side, float hitX, float hitY, float hitZ, @NotNull EnumHand hand) {
@@ -235,33 +146,7 @@ public class ItemCirculationConfigurator extends BaseItem {
             ? EnumActionResult.SUCCESS
             : EnumActionResult.PASS;
     }
-    //?} else {
-    /*@Override
-    public @NotNull InteractionResult onItemUseFirst(@NotNull ItemStack stack, @NotNull UseOnContext context) {
-        Player player = context.getPlayer();
-        if (player == null || player.isShiftKeyDown()) {
-            return InteractionResult.PASS;
-        }
-        if (context.getLevel().isClientSide) {
-            return isChunkResident(context.getLevel(), context.getClickedPos())
-                && API.getNodeAt(context.getLevel(), context.getClickedPos()) != null
-                ? InteractionResult.SUCCESS
-                : InteractionResult.PASS;
-        }
-        BlockPos resolved = resolveResidentOriginPos(context.getLevel(), context.getClickedPos());
-        if (resolved == null) {
-            return InteractionResult.PASS;
-        }
-        if (!resolved.equals(context.getClickedPos())) {
-            return InteractionResult.PASS;
-        }
-        return PocketNodeManager.INSTANCE.removePocketNode(context.getLevel(), context.getClickedPos(), true)
-            ? InteractionResult.SUCCESS
-            : InteractionResult.PASS;
-    }
-    *///?}
 
-    //? if <1.20 {
     @Override
     public @NotNull EnumActionResult onItemUse(@NotNull EntityPlayer player, @NotNull World worldIn, @NotNull BlockPos pos, @NotNull EnumHand hand, @NotNull EnumFacing facing, float hitX, float hitY, float hitZ) {
         if (worldIn.isRemote) {
@@ -301,53 +186,7 @@ public class ItemCirculationConfigurator extends BaseItem {
             case INTERACTION -> executeInteraction(p, worldIn, target);
         };
     }
-    //?} else {
-    /*@Override
-    public @NotNull InteractionResult useOn(@NotNull UseOnContext context) {
-        Player player = context.getPlayer();
-        if (context.getLevel().isClientSide) {
-            if (player == null) {
-                return InteractionResult.PASS;
-            }
-            CirculationConfiguratorSelection selection = CirculationConfiguratorSelection.fromStack(context.getItemInHand());
-            if (player.isShiftKeyDown() && !selection.function().hasSubModes()) {
-                BlockPos target = resolveResidentOriginPos(context.getLevel(), context.getClickedPos());
-                if (target == null) {
-                    return InteractionResult.PASS;
-                }
-                return API.getNodeAt(context.getLevel(), target) != null || context.getLevel().getBlockEntity(target) != null
-                    ? InteractionResult.SUCCESS : InteractionResult.PASS;
-            }
-            return !player.isShiftKeyDown() && isChunkResident(context.getLevel(), context.getClickedPos())
-                && API.getNodeAt(context.getLevel(), context.getClickedPos()) != null
-                ? InteractionResult.SUCCESS : InteractionResult.PASS;
-        }
-        if (!(player instanceof ServerPlayer p)) {
-            return InteractionResult.PASS;
-        }
-        if (!isChunkResident(context.getLevel(), context.getClickedPos())) {
-            return InteractionResult.PASS;
-        }
-        if (!p.isShiftKeyDown() && PocketNodeManager.INSTANCE.removePocketNode(context.getLevel(), context.getClickedPos(), true)) {
-            return InteractionResult.SUCCESS;
-        }
 
-        BlockPos target = resolveResidentOriginPos(context.getLevel(), context.getClickedPos());
-        if (target == null) {
-            return InteractionResult.PASS;
-        }
-        ItemStack stack = context.getItemInHand();
-        CirculationConfiguratorSelection selection = CirculationConfiguratorSelection.fromStack(stack);
-        return switch (selection.function()) {
-            case INSPECTION -> executeInspection(p, context.getLevel(), target);
-            case CONFIGURATION -> executeConfiguration(p, context.getLevel(), target, selection.subMode());
-            case PRIORITY -> executePriority(p, context.getLevel(), target, context.getHand());
-            case INTERACTION -> executeInteraction(p, context.getLevel(), target);
-        };
-    }
-    *///?}
-
-    //? if <1.20 {
     private EnumActionResult executePriority(EntityPlayerMP player, World world, BlockPos pos, EnumHand hand) {
         if (!player.isSneaking()) {
             return EnumActionResult.PASS;
@@ -355,17 +194,7 @@ public class ItemCirculationConfigurator extends BaseItem {
         ContainerMachinePriority.open(player, world, pos, hand);
         return EnumActionResult.SUCCESS;
     }
-    //?} else {
-    /*private InteractionResult executePriority(ServerPlayer player, Level world, BlockPos pos, InteractionHand hand) {
-        if (!player.isShiftKeyDown()) {
-            return InteractionResult.PASS;
-        }
-        ContainerMachinePriority.open(player, world, pos, hand);
-        return InteractionResult.SUCCESS;
-    }
-    *///?}
 
-    //? if <1.20 {
     private EnumActionResult executeInteraction(EntityPlayerMP player, World world, BlockPos pos) {
         if (!player.isSneaking()) {
             return EnumActionResult.PASS;
@@ -373,19 +202,7 @@ public class ItemCirculationConfigurator extends BaseItem {
         return queueInteractionReport(player, world, pos)
             ? EnumActionResult.SUCCESS : EnumActionResult.FAIL;
     }
-    //?} else {
-    /*private InteractionResult executeInteraction(ServerPlayer player, Level world, BlockPos pos) {
-        if (!player.isShiftKeyDown()) {
-            return InteractionResult.PASS;
-        }
-        return queueInteractionReport(player, world, pos)
-            ? InteractionResult.SUCCESS : InteractionResult.FAIL;
-    }
-    *///?}
 
-    //~ if >=1.20 'EntityPlayerMP' -> 'ServerPlayer' {
-    //~ if >=1.20 'World ' -> 'Level ' {
-    //~ if >=1.20 'world.getTileEntity(pos)' -> 'world.getBlockEntity(pos)' {
     private boolean queueInteractionReport(EntityPlayerMP player, World world, BlockPos pos) {
         if (!isChunkResident(world, pos)) {
             return false;
@@ -402,13 +219,7 @@ public class ItemCirculationConfigurator extends BaseItem {
         API.submitMachineInteractionQuery(() -> sendInteractionReport(player, world, pos));
         return true;
     }
-    //~}
-    //~}
-    //~}
 
-    //~ if >=1.20 'EntityPlayerMP' -> 'ServerPlayer' {
-    //~ if >=1.20 'World ' -> 'Level ' {
-    //~ if >=1.20 'world.getTileEntity(pos)' -> 'world.getBlockEntity(pos)' {
     private boolean sendInteractionReport(EntityPlayerMP player, World world, BlockPos pos) {
         if (!isChunkResident(world, pos)) {
             return false;
@@ -455,7 +266,7 @@ public class ItemCirculationConfigurator extends BaseItem {
             return false;
         }
         CirculationFlowNetworks.sendToPlayer(new ConfiguratorInteractionReport(
-            hasMachine, packPos(pos), machineInput, machineOutput, hasNetwork,
+            hasMachine, pos.toLong(), machineInput, machineOutput, hasNetwork,
             inputPositions, inputValues, outputPositions, outputValues
         ), player);
         return true;
@@ -476,9 +287,6 @@ public class ItemCirculationConfigurator extends BaseItem {
         }
         return values;
     }
-    //~}
-    //~}
-    //~}
 
     @Override
     protected List<LocalizedComponent> buildTooltips(ItemStack stack) {
@@ -487,7 +295,6 @@ public class ItemCirculationConfigurator extends BaseItem {
         return tips;
     }
 
-    //? if <1.20 {
     @Override
     public @NotNull ActionResult<ItemStack> onItemRightClick(@NotNull World worldIn, @NotNull EntityPlayer player, @NotNull EnumHand hand) {
         if (player.isSneaking()) {
@@ -507,24 +314,6 @@ public class ItemCirculationConfigurator extends BaseItem {
         return super.onItemRightClick(worldIn, player, hand);
     }
 
-    //?} else {
-    /*@Override
-    public @NotNull InteractionResultHolder<ItemStack> use(@NotNull Level worldIn, @NotNull Player player, @NotNull InteractionHand hand) {
-        if (player.isShiftKeyDown()) {
-            HitResult ray = player.pick(5.0D, 1.0F, false);
-            if (ray == null || ray.getType() == HitResult.Type.MISS) {
-                ItemStack stack = player.getItemInHand(hand);
-                if (worldIn.isClientSide) {
-                    CirculationFlowNetworks.sendToServer(new ToggleItemFunctionMessage());
-                }
-                return InteractionResultHolder.success(stack);
-            }
-        }
-        return super.use(worldIn, player, hand);
-    }
-    *///?}
-
-    //? if <1.20 {
     private EnumActionResult executeInspection(EntityPlayerMP player, World world, BlockPos pos) {
         INode node = API.getNodeAt(world, pos);
         if (node == null) {
@@ -548,33 +337,7 @@ public class ItemCirculationConfigurator extends BaseItem {
         NodeNetworkRendering.addPlayer(node.getGrid(), player);
         return EnumActionResult.SUCCESS;
     }
-    //?} else {
-    /*private InteractionResult executeInspection(ServerPlayer player, Level world, BlockPos pos) {
-        INode node = API.getNodeAt(world, pos);
-        if (node == null) {
-            return InteractionResult.PASS;
-        }
 
-        double energyScope = 0;
-        double chargingScope = 0;
-        if (node instanceof IEnergySupplyNode energySupplyNode) {
-            energyScope = energySupplyNode.getEnergyScope();
-        }
-        if (node instanceof IChargingNode chargingNode) {
-            chargingScope = chargingNode.getChargingScope();
-        }
-
-        CirculationFlowNetworks.sendToPlayer(
-            new SpoceRendering(node.getPos(), node.getLinkScope(), energyScope, chargingScope),
-            player
-        );
-        CirculationFlowNetworks.sendToPlayer(new NodeNetworkRendering(player, node.getGrid()), player);
-        NodeNetworkRendering.addPlayer(node.getGrid(), player);
-        return InteractionResult.SUCCESS;
-    }
-    *///?}
-
-    //? if <1.20 {
     private EnumActionResult executeConfiguration(EntityPlayerMP player, World world, BlockPos pos, int subMode) {
         var manager = EnergyTypeOverrideManager.get();
         if (manager == null) {
@@ -585,9 +348,9 @@ public class ItemCirculationConfigurator extends BaseItem {
         }
 
         INode node = API.getNodeAt(world, pos);
-        //~ if >=1.20 'world.getTileEntity(pos)' -> 'world.getBlockEntity(pos)' {
+
         var blockEntity = world.getTileEntity(pos);
-        //~}
+
         if (node != null) {
             sendFeedbackMessage(player, "item.circulation_networks.circulation_configurator.config.node_blocked", null);
             return EnumActionResult.FAIL;
@@ -601,58 +364,19 @@ public class ItemCirculationConfigurator extends BaseItem {
         }
 
         ConfigurationMode mode = ConfigurationMode.fromID(subMode);
-        int dim = getDimensionId(world);
+        int dim = (world.provider.getDimension());
         if (mode == ConfigurationMode.CLEAR) {
             manager.clearOverride(dim, pos);
-            ConfigOverrideRendering.sendRemove(player, packPos(pos));
+            ConfigOverrideRendering.sendRemove(player, pos.toLong());
             sendFeedbackMessage(player, "item.circulation_networks.circulation_configurator.config.cleared", null);
             return EnumActionResult.SUCCESS;
         }
 
         var energyType = mode.getEnergyType();
         manager.setOverride(dim, pos, energyType);
-        ConfigOverrideRendering.sendAdd(player, packPos(pos), energyType);
+        ConfigOverrideRendering.sendAdd(player, pos.toLong(), energyType);
         sendFeedbackMessage(player, "item.circulation_networks.circulation_configurator.config.set", mode.getLangKey());
         return EnumActionResult.SUCCESS;
     }
-    //?} else {
-    /*private InteractionResult executeConfiguration(ServerPlayer player, Level world, BlockPos pos, int subMode) {
-        var manager = EnergyTypeOverrideManager.get();
-        if (manager == null) {
-            return InteractionResult.FAIL;
-        }
-        if (!isChunkResident(world, pos)) {
-            return InteractionResult.PASS;
-        }
 
-        INode node = API.getNodeAt(world, pos);
-        var blockEntity = world.getBlockEntity(pos);
-        if (node != null) {
-            sendFeedbackMessage(player, "item.circulation_networks.circulation_configurator.config.node_blocked", null);
-            return InteractionResult.FAIL;
-        }
-        if (blockEntity == null) {
-            return InteractionResult.PASS;
-        }
-        if (RegistryEnergyHandler.isBlack(blockEntity) || !RegistryEnergyHandler.isEnergyTileEntity(blockEntity)) {
-            sendFeedbackMessage(player, "item.circulation_networks.circulation_configurator.config.invalid_target", null);
-            return InteractionResult.FAIL;
-        }
-
-        ConfigurationMode mode = ConfigurationMode.fromID(subMode);
-        int dim = getDimensionId(world);
-        if (mode == ConfigurationMode.CLEAR) {
-            manager.clearOverride(dim, pos);
-            ConfigOverrideRendering.sendRemove(player, packPos(pos));
-            sendFeedbackMessage(player, "item.circulation_networks.circulation_configurator.config.cleared", null);
-            return InteractionResult.SUCCESS;
-        }
-
-        var energyType = mode.getEnergyType();
-        manager.setOverride(dim, pos, energyType);
-        ConfigOverrideRendering.sendAdd(player, packPos(pos), energyType);
-        sendFeedbackMessage(player, "item.circulation_networks.circulation_configurator.config.set", mode.getLangKey());
-        return InteractionResult.SUCCESS;
-    }
-    *///?}
 }

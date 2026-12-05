@@ -1,7 +1,5 @@
 package com.circulation.circulation_networks.api.hub;
 
-//~ mc_imports
-
 import net.minecraft.nbt.NBTTagCompound;
 
 public class ChargingPreference {
@@ -36,8 +34,6 @@ public class ChargingPreference {
         return new ChargingPreference((byte) 0b00111111);
     }
 
-    //~ if >=1.20 'NBTTagCompound' -> 'CompoundTag' {
-    //~ if >=1.20 '.setByte(' -> '.putByte(' {
     public static ChargingPreference deserialize(NBTTagCompound nbt) {
         return new ChargingPreference(nbt.getByte("prefs"));
     }
@@ -80,6 +76,5 @@ public class ChargingPreference {
         nbt.setByte("prefs", this.prefs);
         return nbt;
     }
-    //~}
-    //~}
+
 }

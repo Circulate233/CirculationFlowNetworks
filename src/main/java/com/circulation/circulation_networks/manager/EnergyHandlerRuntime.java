@@ -5,15 +5,15 @@ import com.circulation.circulation_networks.api.EnergyAmount;
 import com.circulation.circulation_networks.api.CFNBlockEntityEx;
 import com.circulation.circulation_networks.api.IEnergyHandler;
 import com.circulation.circulation_networks.network.nodes.HubNode;
-//? if <1.20
+
 import com.github.bsideup.jabel.Desugar;
-//~ mc_imports
+
 import it.unimi.dsi.fastutil.objects.Object2LongMap;
 import it.unimi.dsi.fastutil.objects.Object2LongOpenHashMap;
 import net.minecraft.item.ItemStack;
-//~ if >=1.20 'net.minecraft.util.math.BlockPos' -> 'net.minecraft.core.BlockPos' {
+
 import net.minecraft.util.math.BlockPos;
-//~}
+
 import org.jetbrains.annotations.Nullable;
 
 import java.util.Objects;
@@ -299,9 +299,9 @@ final class EnergyHandlerRuntime {
         if (packedPosition == UNKNOWN_POSITION) {
             return "unknown";
         }
-        //~ if >=1.20 '.fromLong(' -> '.of(' {
+
         BlockPos position = BlockPos.fromLong(packedPosition);
-        //~}
+
         return "(" + position.getX() + ", " + position.getY() + ", " + position.getZ() + ")";
     }
 
@@ -346,7 +346,6 @@ final class EnergyHandlerRuntime {
         }
     }
 
-    //? if <1.20
     @Desugar
     private record FailureKey(int dimensionId, long packedPosition, int handlerIdentity, String operation,
                               long bindingGeneration) {

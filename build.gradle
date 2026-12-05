@@ -1,0 +1,73 @@
+plugins {
+    id 'java-library'
+    id 'maven-publish'
+    id 'net.neoforged.moddev.mcpforge' version '2.0.185-legacy'
+    id 'net.darkhax.curseforgegradle' version '1.3.33'
+    id 'idea'
+}
+apply from: 'gradle/git-version.gradle'
+apply from: 'gradle/native-common.gradle'
+java.toolchain.languageVersion = JavaLanguageVersion.of(16)
+java.toolchain.vendor = JvmVendorSpec.AZUL
+mcpForge {
+    accessTransformers.from('src/main/resources/circulation_networks_at.cfg')
+    mixinProvider 'zone.rong:mixinbooter:10.2'
+    enable {
+        forgeVersion = '1.12.2-14.23.5.2860'
+        mcpMappings = 'de.oceanlabs.mcp:mcp_stable:39-1.12@zip'
+    }
+    runs {
+        configureEach { systemProperty 'fml.coreMods.load', 'com.circulation.circulation_networks.mixins.EarlyMixinLoader' }
+        client { client() }
+        server { server(); programArgument 'nogui' }
+    }
+    mods { "${mod_id}" { sourceSet(sourceSets.main) } }
+}
+mixin { config 'mixins.circulation_networks.json'; add 'mixins.circulation_networks.refmap.json' }
+dependencies {
+    annotationProcessor 'com.github.bsideup.jabel:jabel-javac-plugin:1.0.1'
+    annotationProcessor 'net.java.dev.jna:jna-platform:5.13.0'
+    compileOnly('com.github.bsideup.jabel:jabel-javac-plugin:1.0.1') { transitive = false }
+    testAnnotationProcessor 'com.github.bsideup.jabel:jabel-javac-plugin:1.0.1'
+    testCompileOnly('com.github.bsideup.jabel:jabel-javac-plugin:1.0.1') { transitive = false }
+    // Keep ordinary and remapped runtime resolution on the same MixinBooter version.
+    api('zone.rong:mixinbooter:10.2') { transitive = false }
+    modApi('zone.rong:mixinbooter:10.2') { transitive = false }
+    annotationProcessor('zone.rong:mixinbooter:10.2') { transitive = false }
+    annotationProcessor 'org.ow2.asm:asm-debug-all:5.2'
+    annotationProcessor 'com.google.guava:guava:32.1.2-jre'
+    annotationProcessor 'com.google.code.gson:gson:2.8.9'
+}
+apply from: 'dependencies.gradle'
+tasks.withType(JavaCompile).configureEach { sourceCompatibility = '17'; options.release = 8 }
+compileTestJava { sourceCompatibility = '8'; targetCompatibility = '8' }
+// MCPForge adds game classes to the main source set. Unit tests exercise those classes too.
+sourceSets.test.compileClasspath += sourceSets.main.compileClasspath
+sourceSets.test.runtimeClasspath += sourceSets.main.compileClasspath
+test { javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(8); vendor = JvmVendorSpec.AZUL } }
+processResources { rename '(.+_at.cfg)', 'META-INF/$1' }
+jar {
+    archiveClassifier = 'dev'
+    manifest { attributes 'FMLCorePlugin': 'com.circulation.circulation_networks.mixins.EarlyMixinLoader', 'FMLCorePluginContainsFMLMod': true, 'FMLAT': 'circulation_networks_at.cfg' }
+}
+reobfJar { archiveClassifier = '' }
+def tagValues = [version: version.toString(), modId: mod_id, modName: mod_name]
+def tags = tasks.register('generateTags') {
+    inputs.property('version', version.toString())
+    def output = layout.buildDirectory.dir('generated/sources/tags/main/java')
+    outputs.dir(output)
+    doLast {
+        def target = output.get().file('com/circulation/circulation_networks/Tags.java').asFile
+        target.parentFile.mkdirs()
+        target.text = """package com.circulation.circulation_networks;
+public final class Tags {
+    public static final String VERSION = "${tagValues.version}";
+    public static final String MOD_ID = "${tagValues.modId}";
+    public static final String MOD_NAME = "${tagValues.modName}";
+    private Tags() {}
+}
+"""
+    }
+}
+sourceSets.main.java.srcDir(tags)
+apply from: 'gradle/publishing.gradle'

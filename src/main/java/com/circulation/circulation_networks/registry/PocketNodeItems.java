@@ -3,7 +3,7 @@ package com.circulation.circulation_networks.registry;
 import com.circulation.circulation_networks.api.node.NodeType;
 import it.unimi.dsi.fastutil.objects.Object2ReferenceMap;
 import it.unimi.dsi.fastutil.objects.Object2ReferenceOpenHashMap;
-//~ mc_imports
+
 import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
 import org.jetbrains.annotations.Nullable;

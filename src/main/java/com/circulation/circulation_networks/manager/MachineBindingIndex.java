@@ -10,7 +10,7 @@ import com.circulation.circulation_networks.api.node.IHubNode;
 import com.circulation.circulation_networks.api.node.INode;
 import com.circulation.circulation_networks.network.nodes.HubNode;
 import com.circulation.circulation_networks.registry.RegistryEnergyHandler;
-//? if <1.20
+
 import com.github.bsideup.jabel.Desugar;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
@@ -20,14 +20,13 @@ import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.Reference2IntOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
-//~ mc_imports
+
 import net.minecraft.item.ItemStack;
-//~ if >=1.20 'net.minecraft.util.math.BlockPos' -> 'net.minecraft.core.BlockPos' {
+
 import net.minecraft.util.math.BlockPos;
-//~}
-//~ if >=1.20 'net.minecraft.world.World' -> 'net.minecraft.world.level.Level' {
+
 import net.minecraft.world.World;
-//~}
+
 import org.jetbrains.annotations.Nullable;
 
 import java.util.Objects;
@@ -1001,7 +1000,6 @@ public final class MachineBindingIndex {
         return aggregate;
     }
 
-    //? if <1.20
     @Desugar
     private record ProviderReference(MappedEnergyHandlerProvider provider,
                                      IEnergyHandler boundHandler,
@@ -1013,7 +1011,6 @@ public final class MachineBindingIndex {
         }
     }
 
-    //? if <1.20
     @Desugar
     private record ProviderCleanupDebt(ProviderReference reference, String operation, Throwable failure) {
         private ProviderCleanupDebt {
@@ -1023,7 +1020,6 @@ public final class MachineBindingIndex {
         }
     }
 
-    //? if <1.20
     @Desugar
     private record SharedBackendAcquisition(BackendLease lease,
                                             int referenceIndex,
@@ -1040,9 +1036,9 @@ public final class MachineBindingIndex {
             return nodeRecord;
         }
         BlockPos position = node.getPos();
-        //~ if >=1.20 '.toLong()' -> '.asLong()' {
+
         nodeRecord = new NodeRecord(node, node.getDimensionId(), position.toLong(), position.getX() >> 4,
-            //~}
+
             position.getZ() >> 4, node.isActive(), node.getGrid());
         nodes.put(node, nodeRecord);
         addNodePosition(nodeRecord);
@@ -1116,9 +1112,9 @@ public final class MachineBindingIndex {
 
     private static void collectPositionChunks(LongSet positions, LongSet chunks) {
         for (long positionLong : positions) {
-            //~ if >=1.20 '.fromLong(' -> '.of(' {
+
             BlockPos position = BlockPos.fromLong(positionLong);
-            //~}
+
             chunks.add(chunkKey(position.getX() >> 4, position.getZ() >> 4));
         }
     }
@@ -1915,20 +1911,6 @@ public final class MachineBindingIndex {
         return ((long) chunkX << 32) | (chunkZ & 0xffffffffL);
     }
 
-    //~ if >=1.20 'World ' -> 'Level ' {
-    //~ if >=1.20 '.provider.getDimension()' -> '.dimension().location().hashCode()' {
-    private static int getDimensionId(World world) {
-        return world.provider.getDimension();
-    }
-    //~}
-    //~}
-
-    //~ if >=1.20 '.toLong()' -> '.asLong()' {
-    private static long packBlockPosition(BlockPos position) {
-        return position.toLong();
-    }
-    //~}
-
     static final class Binding {
 
         private final MachineBindingIndex owner;
@@ -2275,7 +2257,7 @@ public final class MachineBindingIndex {
                 return EnergyHandlerRuntime.FailureContext.UNKNOWN;
             }
             return EnergyHandlerRuntime.machineContext(
-                getDimensionId(world), packBlockPosition(blockEntity.cfn_getBlockPos()), generation
+                (world.provider.getDimension()), (blockEntity.cfn_getBlockPos().toLong()), generation
             );
         }
 
@@ -2284,7 +2266,7 @@ public final class MachineBindingIndex {
             if (world == null) {
                 return;
             }
-            owner.enqueuePosition(getDimensionId(world), packBlockPosition(blockEntity.cfn_getBlockPos()));
+            owner.enqueuePosition((world.provider.getDimension()), (blockEntity.cfn_getBlockPos().toLong()));
         }
 
         private void advanceGeneration() {
@@ -2637,9 +2619,9 @@ public final class MachineBindingIndex {
             this.dimensionId = dimensionId;
             this.machinePosition = machinePosition;
             this.route = route;
-            //~ if >=1.20 '.fromLong(' -> '.of(' {
+
             BlockPos position = BlockPos.fromLong(machinePosition);
-            //~}
+
             this.chunk = chunkKey(position.getX() >> 4, position.getZ() >> 4);
         }
 

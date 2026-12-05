@@ -1,7 +1,7 @@
 {
   "variants": {
-    "": {
-      "model": "circulation_networks:block/relay_node/relay_node"
+    "normal": {
+      "model": "circulation_networks:relay_node/relay_node"
     }
   }
 }

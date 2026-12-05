@@ -1,7 +1,7 @@
 {
   "variants": {
-    "": {
-      "model": "circulation_networks:block/port_node/port_node"
+    "normal": {
+      "model": "circulation_networks:port_node/port_node"
     }
   }
 }

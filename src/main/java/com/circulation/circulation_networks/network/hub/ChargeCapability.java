@@ -1,7 +1,7 @@
 package com.circulation.circulation_networks.network.hub;
 
 import com.circulation.circulation_networks.registry.CFNItems;
-//~ mc_imports
+
 import net.minecraft.item.ItemStack;
 import org.jetbrains.annotations.NotNull;
 

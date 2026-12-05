@@ -1,7 +1,7 @@
 {
   "variants": {
-    "": {
-      "model": "circulation_networks:block/hub/hub_crystal"
+    "normal": {
+      "model": "circulation_networks:hub/hub_crystal"
     }
   }
 }

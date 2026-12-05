@@ -11,8 +11,7 @@ import com.circulation.circulation_networks.manager.NetworkManager;
 import com.circulation.circulation_networks.registry.RegistryEnergyHandler;
 import com.circulation.circulation_networks.registry.NodeTypes;
 import com.circulation.circulation_networks.registry.PocketNodeItems;
-import static com.circulation.circulation_networks.utils.SideCompat.isClientWorld;
-//~ mc_imports
+
 import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
 import net.minecraft.tileentity.TileEntity;
@@ -36,10 +35,6 @@ import java.util.UUID;
 @SuppressWarnings("unused")
 public final class API {
 
-    //~ if >=1.20 ' World ' -> ' Level ' {
-    //~ if >=1.20 ' TileEntity ' -> ' BlockEntity ' {
-    //~ if >=1.20 '<TileEntity>' -> '<BlockEntity>' {
-
     // -------------------------------------------------------------------------
     // 节点查询 / Node queries
     // -------------------------------------------------------------------------
@@ -55,7 +50,7 @@ public final class API {
      */
     @Nullable
     public static INode getNodeAt(@NotNull World world, @NotNull BlockPos pos) {
-        if (isClientWorld(world)) {
+        if (world.isRemote) {
             INode clientNode = getClientNodeAt(world, pos);
             if (clientNode != null) {
                 return clientNode;
@@ -66,9 +61,9 @@ public final class API {
 
     @Nullable
     private static INode getClientNodeAt(@NotNull World world, @NotNull BlockPos pos) {
-        //~ if >=1.20 'world.getTileEntity(pos)' -> 'world.getBlockEntity(pos)' {
+
         var blockEntity = world.getTileEntity(pos);
-        //~}
+
         if (blockEntity instanceof INodeBlockEntity nodeBlockEntity) {
             return nodeBlockEntity.getNode();
         }
@@ -395,7 +390,5 @@ public final class API {
     public static void registerPocketNodeItem(@NotNull NodeType<? extends INode> nodeType, @NotNull Item item) {
         PocketNodeItems.register(nodeType, item);
     }
-    //~}
-    //~}
-    //~}
+
 }

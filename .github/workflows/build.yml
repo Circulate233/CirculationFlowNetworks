@@ -8,48 +8,40 @@ on:
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: 'true'
+  JDK_ENV: JAVA_HOME_8_X64,JAVA_HOME_16_X64,JAVA_HOME_25_X64
 
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
 
-      - name: Setup Java 25
+      - name: Setup Java toolchains
         uses: actions/setup-java@v5
         with:
           distribution: zulu
-          java-version: 25
+          java-version: |
+            8
+            16
+            25
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v5
 
       - name: Build
-        run: chmod +x gradlew && ./gradlew build
+        run: chmod +x gradlew && ./gradlew build -Dorg.gradle.java.installations.fromEnv="${JDK_ENV}"
 
       - name: Read mod version
         id: props
         run: |
-          version=$(grep -E '^mod_version' gradle.properties | cut -d'=' -f2 | tr -d ' ')
+          version=$(./gradlew -q printModVersion -Dorg.gradle.java.installations.fromEnv="${JDK_ENV}")
           echo "mod_version=$version" >> "$GITHUB_OUTPUT"
 
       - name: Upload 1.12.2 artifact
         uses: actions/upload-artifact@v6
         with:
           name: ${{ github.event.repository.name }}-1.12.2-${{ steps.props.outputs.mod_version }}
-          path: versions/1.12.2/build/libs/*.jar
-          if-no-files-found: error
-
-      - name: Upload 1.20.1 artifact
-        uses: actions/upload-artifact@v6
-        with:
-          name: ${{ github.event.repository.name }}-1.20.1-${{ steps.props.outputs.mod_version }}
-          path: versions/1.20.1/build/libs/*.jar
-          if-no-files-found: error
-
-      - name: Upload 1.21.1 artifact
-        uses: actions/upload-artifact@v6
-        with:
-          name: ${{ github.event.repository.name }}-1.21.1-${{ steps.props.outputs.mod_version }}
-          path: versions/1.21.1/build/libs/*.jar
+          path: build/libs/circulation_networks-1.12.2-${{ steps.props.outputs.mod_version }}.jar
           if-no-files-found: error

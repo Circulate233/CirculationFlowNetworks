@@ -7,7 +7,7 @@ import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongSet;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
-//? if <1.20
+
 import com.github.bsideup.jabel.Desugar;
 
 import java.util.List;
@@ -308,7 +308,6 @@ final class MachineChunkResidencyIndex<R extends MachineChunkResidencyIndex.Posi
         }
     }
 
-    //? if <1.20
     @Desugar
     private record Transition<R extends PositionRecord>(
         int dimensionId,

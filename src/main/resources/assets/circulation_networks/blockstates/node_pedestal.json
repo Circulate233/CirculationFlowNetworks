@@ -1,7 +1,7 @@
 {
   "variants": {
-    "": {
-      "model": "circulation_networks:block/node_pedestal/node_pedestal"
+    "normal": {
+      "model": "circulation_networks:node_pedestal/node_pedestal"
     }
   }
 }

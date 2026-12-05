@@ -14,7 +14,6 @@ import com.circulation.circulation_networks.events.BlockEntityLifeCycleEvent;
 import com.circulation.circulation_networks.network.Grid;
 import com.circulation.circulation_networks.utils.ChunkCoordUtils;
 import com.circulation.circulation_networks.utils.NodeEventHooks;
-import static com.circulation.circulation_networks.utils.SideCompat.isClientWorld;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import java.util.UUID;
@@ -42,21 +41,16 @@ import it.unimi.dsi.fastutil.objects.ReferenceSets;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectMap;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
 import com.circulation.circulation_networks.packets.NodeNetworkRendering;
-//~ mc_imports
+
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.tileentity.TileEntity;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.World;
-//? if <1.20 {
+
 import com.github.bsideup.jabel.Desugar;
 import net.minecraft.nbt.CompressedStreamTools;
 import net.minecraftforge.common.DimensionManager;
-//?} else {
-/*import net.minecraft.nbt.NbtIo;
-import net.minecraft.network.chat.Component;
-import net.minecraft.entity.player.EntityPlayer;
-*///?}
 
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -108,13 +102,9 @@ public final class NetworkManager {
     }
 
     public static boolean isServerAvailable() {
-        //? if <1.20 {
+
         return CirculationFlowNetworks.server != null;
-        //?} else if <1.21 {
-        /*return net.minecraftforge.server.ServerLifecycleHooks.getCurrentServer() != null;
-        *///?} else {
-        /*return net.neoforged.neoforge.server.ServerLifecycleHooks.getCurrentServer() != null;
-        *///?}
+
     }
 
     static void runFileIoAsync(Runnable task) {
@@ -143,17 +133,13 @@ public final class NetworkManager {
     }
 
     private static Path getGridSavePath() {
-        //? if <1.20 {
+
         return DimensionManager.getWorld(0)
                                .getSaveHandler()
                                .getWorldDirectory()
                                .toPath()
                                .resolve("circulation_grids");
-        //?} else {
-        /*return getCurrentServer()
-                .getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT)
-                .resolve("circulation_grids");
-        *///?}
+
     }
 
     static void tryCreateDirectories(Path path) {
@@ -164,7 +150,6 @@ public final class NetworkManager {
         }
     }
 
-    //? if <1.20 {
     static @Nullable NBTTagCompound tryReadCompressedNbt(File file, String context) {
         try {
             return readCompressedNbt(file);
@@ -196,145 +181,6 @@ public final class NetworkManager {
             CompressedStreamTools.safeWrite(nbt, file);
         }
     }
-    //?} else {
-    /*static @Nullable CompoundTag tryReadCompressedNbt(File file, String context) {
-        try {
-            return readCompressedNbt(file);
-        } catch (IOException e) {
-            CirculationFlowNetworks.LOGGER.warn("Failed to read {} from {}", context, file.getAbsolutePath(), e);
-            return null;
-        }
-    }
-
-    static boolean tryWriteCompressedNbt(CompoundTag nbt, File file, String context) {
-        try {
-            writeCompressedNbt(nbt, file);
-            return true;
-        } catch (IOException e) {
-            CirculationFlowNetworks.LOGGER.warn("Failed to write {} to {}", context, file.getAbsolutePath(), e);
-            return false;
-        }
-    }
-
-    static CompoundTag readCompressedNbt(File file) throws IOException {
-        //~ if >=1.21 'NbtIo.readCompressed(file)' -> 'NbtIo.readCompressed(file.toPath(), net.minecraft.nbt.NbtAccounter.unlimitedHeap())' {
-        return NbtIo.readCompressed(file);
-        //~}
-    }
-
-    static void writeCompressedNbt(CompoundTag nbt, File file) throws IOException {
-        synchronized (FILE_IO_LOCK) {
-            //~ if >=1.21 'NbtIo.writeCompressed(nbt, file)' -> 'NbtIo.writeCompressed(nbt, file.toPath())' {
-            NbtIo.writeCompressed(nbt, file);
-            //~}
-        }
-    }
-    *///?}
-
-    //? if >=1.20 {
-    /*private static @Nullable net.minecraft.server.MinecraftServer getCurrentServer() {
-        //~ if >=1.21 'net.minecraftforge.server.ServerLifecycleHooks' -> 'net.neoforged.neoforge.server.ServerLifecycleHooks' {
-        return net.minecraftforge.server.ServerLifecycleHooks.getCurrentServer();
-        //~}
-    }
-
-    private static net.minecraft.resources.ResourceLocation parseDimensionLocation(String dimensionKey) {
-        //~ if >=1.21 'new net.minecraft.resources.ResourceLocation(dimensionKey)' -> 'net.minecraft.resources.ResourceLocation.parse(dimensionKey)' {
-        return new net.minecraft.resources.ResourceLocation(dimensionKey);
-        //~}
-    }
-    *///?}
-
-    //? if <1.20 {
-    private static int getDimensionId(World world) {
-        return world.provider.getDimension();
-    }
-
-    private static int getDimensionId(INode node) {
-        return node.getDimensionId();
-    }
-
-    private @Nullable World resolveWorld(int dimId) {
-        return DimensionManager.getWorld(dimId);
-    }
-
-    private static List<EntityPlayer> getPlayers(World world) {
-        return world.playerEntities;
-    }
-
-    private static BlockPos blockPosFromLong(long posLong) {
-        return BlockPos.fromLong(posLong);
-    }
-
-    @Nullable
-    private static TileEntity getBlockEntity(World world, BlockPos pos) {
-        return world.getTileEntity(pos);
-    }
-
-    private static void destroyBlock(World world, BlockPos pos) {
-        world.destroyBlock(pos, true);
-    }
-
-    private static boolean isRegisteredDimension(int dimId) {
-        return DimensionManager.isDimensionRegistered(dimId);
-    }
-    //?} else {
-    /*private static int getDimensionId(Level world) {
-        return world.dimension().location().hashCode();
-    }
-
-    private static int getDimensionId(INode node) {
-        return node.getDimensionId();
-    }
-
-    private @Nullable Level resolveWorld(int dimId) {
-        var server = getCurrentServer();
-        if (server == null) {
-            return null;
-        }
-
-        String dimensionKey = serializedDimensionKeys.get(dimId);
-        if (dimensionKey != null && !dimensionKey.isEmpty()) {
-            var level = server.getLevel(
-                net.minecraft.resources.ResourceKey.create(
-                    net.minecraft.core.registries.Registries.DIMENSION,
-                    parseDimensionLocation(dimensionKey)
-                )
-            );
-            if (level != null) {
-                return level;
-            }
-        }
-
-        for (Level level : server.getAllLevels()) {
-            if (level.dimension().location().hashCode() == dimId) {
-                return level;
-            }
-        }
-        return null;
-    }
-
-    private static List<? extends Player> getPlayers(Level world) {
-        return world.players();
-    }
-
-    private static BlockPos blockPosFromLong(long posLong) {
-        return BlockPos.of(posLong);
-    }
-
-    @Nullable
-    private static BlockEntity getBlockEntity(Level world, BlockPos pos) {
-        return world.getBlockEntity(pos);
-    }
-
-    private static void destroyBlock(Level world, BlockPos pos) {
-        world.destroyBlock(pos, true, null);
-    }
-
-    private static boolean isRegisteredDimension(int dimId) {
-        return true;
-    }
-    *///?}
 
     public ReferenceSet<INode> getActiveNodes() {
         return activeNodes;
@@ -370,9 +216,8 @@ public final class NetworkManager {
     private void registerNodeIndices(int dimId, INode node) {
         rememberSerializedDimensionKey(dimId, node);
         BlockPos pos = node.getPos();
-        //~ if >=1.20 '.toLong()' -> '.asLong()' {
+
         long posLong = pos.toLong();
-        //~}
 
         long ownChunkCoord = ChunkCoordUtils.mergeChunkCoords(pos);
         var locMap = nodeLocation.get(dimId);
@@ -438,12 +283,11 @@ public final class NetworkManager {
 
     private void unregisterNodeIndices(int dimId, INode node) {
         var pMap = posNodes.get(dimId);
-        //~ if >=1.20 '.toLong()' -> '.asLong()' {
+
         long posLong = node.getPos().toLong();
         if (pMap != posNodes.defaultReturnValue() && pMap.get(posLong) == node) {
             pMap.remove(posLong);
         }
-        //~}
 
         long ownChunkCoord = ChunkCoordUtils.mergeChunkCoords(node.getPos());
         var locMap = nodeLocation.get(dimId);
@@ -470,19 +314,15 @@ public final class NetworkManager {
         }
     }
 
-    //~ if >=1.20 '(World ' -> '(Level ' {
-    //~ if >=1.20 '.toLong()' -> '.asLong()' {
     public @Nullable INode getNodeFromPos(World world, BlockPos pos) {
-        return posNodes.get(getDimensionId(world)).get(pos.toLong());
+        return posNodes.get((world.provider.getDimension())).get(pos.toLong());
     }
-    //~}
-    //~}
 
     public void onBlockEntityValidate(BlockEntityLifeCycleEvent.Validate event) {
-        if (isClientWorld(event.getWorld())) return;
+        if (event.getWorld().isRemote) return;
         var blockEntity = event.getBlockEntity();
         if (blockEntity instanceof INodeBlockEntity<?> nbe) {
-            int dimId = getDimensionId(event.getWorld());
+            int dimId = (event.getWorld().provider.getDimension());
             if (!init) {
                 validationTracker.markEarly(dimId, event.getPos());
                 return;
@@ -505,23 +345,22 @@ public final class NetworkManager {
     }
 
     public void onBlockEntityInvalidate(BlockEntityLifeCycleEvent.Invalidate event) {
-        if (isClientWorld(event.getWorld())) return;
-        int dimId = getDimensionId(event.getWorld());
+        if (event.getWorld().isRemote) return;
+        int dimId = (event.getWorld().provider.getDimension());
         validationTracker.clearEarly(dimId, event.getPos());
         validationTracker.removePending(dimId, event.getPos());
         removeNode(dimId, event.getPos());
     }
 
-    //~ if >=1.20 '(World ' -> '(Level ' {
     public void validatePendingNodesInChunk(World world, int x, int z) {
         validatePendingNodesInChunk(world, ChunkCoordUtils.mergeChunkCoords(x, z));
     }
 
     public void validatePendingNodesInChunk(World world, long chunkCoord) {
-        //~}
-        if (isClientWorld(world)) return;
 
-        int dimId = getDimensionId(world);
+        if (world.isRemote) return;
+
+        int dimId = (world.provider.getDimension());
         LongSet pending = validationTracker.getChunkPositions(dimId, chunkCoord);
         if (pending == null || pending.isEmpty()) {
             return;
@@ -531,9 +370,9 @@ public final class NetworkManager {
         LongArrayList toRemove = new LongArrayList();
         for (int idx = 0; idx < pendingSnapshot.size(); idx++) {
             long posLong = pendingSnapshot.getLong(idx);
-            var pos = blockPosFromLong(posLong);
+            var pos = (BlockPos.fromLong((posLong)));
             INode mapped = posNodes.get(dimId).get(posLong);
-            var blockEntity = getBlockEntity(world, pos);
+            var blockEntity = (world.getTileEntity((pos)));
 
             if (blockEntity instanceof INodeBlockEntity<?> nbe) {
                 nbe.syncNodeAfterNetworkInit();
@@ -568,15 +407,14 @@ public final class NetworkManager {
         validationTracker.batchRemovePending(dimId, toRemove);
     }
 
-    //~ if >=1.20 '(World ' -> '(Level ' {
     public void validatePendingNodesInLoadedWorlds() {
         if (!init || validationTracker.isPendingEmpty()) {
             return;
         }
 
         for (int dimId : validationTracker.pendingDimensionsSnapshot()) {
-            var world = resolveWorld(dimId);
-            if (world == null || isClientWorld(world)) {
+            var world = (DimensionManager.getWorld((dimId)));
+            if (world == null || world.isRemote) {
                 continue;
             }
 
@@ -584,7 +422,7 @@ public final class NetworkManager {
             for (long chunkCoord : validationTracker.pendingChunksSnapshot(dimId)) {
                 int chunkX = (int) (chunkCoord >> 32);
                 int chunkZ = (int) chunkCoord;
-                if (ChunkCoordUtils.isChunkLoaded(world, chunkX, chunkZ)) {
+                if ((world.getChunkProvider().getLoadedChunk(chunkX, chunkZ) != null)) {
                     loadedChunkCoords.add(chunkCoord);
                 }
             }
@@ -595,34 +433,31 @@ public final class NetworkManager {
             }
         }
     }
-    //~}
 
-    //~ if >=1.20 '(World ' -> '(Level ' {
     public @NotNull ReferenceSet<INode> getNodesCoveringPosition(World world, BlockPos pos) {
-        return scopeNode.get(getDimensionId(world)).get(ChunkCoordUtils.mergeChunkCoords(pos));
+        return scopeNode.get((world.provider.getDimension())).get(ChunkCoordUtils.mergeChunkCoords(pos));
     }
 
     public @NotNull ReferenceSet<INode> getNodesCoveringPosition(World world, int chunkX, int chunkY) {
-        return scopeNode.get(getDimensionId(world)).get(ChunkCoordUtils.mergeChunkCoords(chunkX, chunkY));
+        return scopeNode.get((world.provider.getDimension())).get(ChunkCoordUtils.mergeChunkCoords(chunkX, chunkY));
     }
 
     public @NotNull ReferenceSet<INode> getNodesInChunk(World world, int chunkX, int chunkZ) {
-        var map = nodeLocation.get(getDimensionId(world));
+        var map = nodeLocation.get((world.provider.getDimension()));
         return map.get(ChunkCoordUtils.mergeChunkCoords(chunkX, chunkZ));
     }
-    //~}
 
     public synchronized void removeNode(int dim, BlockPos pos) {
         MachineBindingIndex.INSTANCE.beginTopologyTransaction();
         try {
             var pMap = posNodes.get(dim);
             if (pMap != null && pMap != posNodes.defaultReturnValue()) {
-                //~ if >=1.20 '.toLong()' -> '.asLong()' {
+
                 INode removedNode = pMap.get(pos.toLong());
                 if (removedNode != null) {
                     removeNodeInternal(removedNode);
                 }
-                //~}
+
             }
         } finally {
             MachineBindingIndex.INSTANCE.endTopologyTransaction();
@@ -634,7 +469,7 @@ public final class NetworkManager {
 
         if (removedNode instanceof LongDistanceRelayNode relay) {
             for (long peerPos : relay.getPeerPositions().toLongArray()) {
-                INode peer = getIndexedNode(relay.getDimensionId(), blockPosFromLong(peerPos));
+                INode peer = getIndexedNode(relay.getDimensionId(), (BlockPos.fromLong((peerPos))));
                 if (peer instanceof LongDistanceRelayNode other && relay.canLinkTo(other)) {
                     other.forgetPeer(relay);
                     relay.forgetPeer(other);
@@ -644,7 +479,7 @@ public final class NetworkManager {
         }
 
         NodeEventHooks.postRemoveNodePre(removedNode);
-        int dimId = getDimensionId(removedNode);
+        int dimId = (removedNode.getDimensionId());
         validationTracker.removePending(dimId, removedNode.getPos());
 
         var players = NodeNetworkRendering.getPlayers(removedNode.getGrid());
@@ -793,13 +628,12 @@ public final class NetworkManager {
         return canAddNode(newNode, null);
     }
 
-    //~ if >=1.20 'TileEntity' -> 'BlockEntity' {
     public @NotNull AddNodeResult canAddNode(INode newNode, @Nullable TileEntity blockEntity) {
-        //~}
+
         if (newNode == null) {
             return AddNodeResult.failure(AddNodeResult.Status.NULL_NODE);
         }
-        if (isClientWorld(newNode.getWorld())) {
+        if (newNode.getWorld().isRemote) {
             return AddNodeResult.failure(AddNodeResult.Status.CLIENT_WORLD);
         }
         if (!newNode.isActive()) {
@@ -817,9 +651,8 @@ public final class NetworkManager {
         return AddNodeResult.success(null);
     }
 
-    //~ if >=1.20 'TileEntity' -> 'BlockEntity' {
     public synchronized @NotNull AddNodeResult addNode(INode newNode, @Nullable TileEntity blockEntity) {
-        //~}
+
         AddNodeResult validation = canAddNode(newNode, blockEntity);
         if (!validation.isSuccess()) {
             return validation;
@@ -832,10 +665,9 @@ public final class NetworkManager {
         }
     }
 
-    //~ if >=1.20 'TileEntity' -> 'BlockEntity' {
     private @NotNull AddNodeResult performAddNode(INode newNode, @Nullable TileEntity blockEntity) {
-        //~}
-        int dimId = getDimensionId(newNode);
+
+        int dimId = (newNode.getDimensionId());
         INode replacedNode = getIndexedNode(dimId, newNode.getPos());
         if (replacedNode != null && replacedNode != newNode) {
             removeNodeInternal(replacedNode);
@@ -903,7 +735,7 @@ public final class NetworkManager {
 
     private boolean hasHubConflict(INode newNode) {
         int hubCount = (newNode instanceof IHubNode) ? 1 : 0;
-        INode replacedNode = getIndexedNode(getDimensionId(newNode), newNode.getPos());
+        INode replacedNode = getIndexedNode((newNode.getDimensionId()), newNode.getPos());
         ReferenceSet<IGrid> countedGrids = new ReferenceOpenHashSet<>();
         for (INode existing : getLinkedNodesForNode(newNode)) {
             if (isSamePositionNode(newNode, existing)) {
@@ -1011,7 +843,7 @@ public final class NetworkManager {
                 ? java.util.Collections.emptySet() : watchingPlayers);
             int removed = relay.getPeerPositions().size();
             for (long peerPos : relay.getPeerPositions().toLongArray()) {
-                INode peer = getIndexedNode(relay.getDimensionId(), blockPosFromLong(peerPos));
+                INode peer = getIndexedNode(relay.getDimensionId(), (BlockPos.fromLong((peerPos))));
                 if (peer instanceof LongDistanceRelayNode other
                     && relay.getSerializedDimensionKey().equals(other.getSerializedDimensionKey())) {
                     other.forgetPeer(relay);
@@ -1039,14 +871,12 @@ public final class NetworkManager {
             markGridDirty(relay.getGrid());
         }
         var world = relay.getWorld();
-        if (ChunkCoordUtils.isChunkLoaded(world, relay.getPos())) {
-            var blockEntity = getBlockEntity(world, relay.getPos());
+        if ((world.getChunkProvider().getLoadedChunk(relay.getPos().getX() >> 4, relay.getPos().getZ() >> 4) != null)) {
+            var blockEntity = (world.getTileEntity((relay.getPos())));
             if (blockEntity != null) {
-                //? if <1.20 {
+
                 blockEntity.markDirty();
-                //?} else {
-                /*blockEntity.setChanged();
-                *///?}
+
             }
         }
     }
@@ -1054,7 +884,7 @@ public final class NetworkManager {
     private void addExplicitRelayCandidates(INode node, ReferenceSet<INode> candidates) {
         if (node instanceof LongDistanceRelayNode relay) {
             for (long peerPos : relay.getPeerPositions()) {
-                INode peer = getIndexedNode(relay.getDimensionId(), blockPosFromLong(peerPos));
+                INode peer = getIndexedNode(relay.getDimensionId(), (BlockPos.fromLong((peerPos))));
                 if (peer != null && peer.isActive() && relay.canLinkTo(peer)) candidates.add(peer);
             }
         }
@@ -1066,9 +896,9 @@ public final class NetworkManager {
         if (pMap == posNodes.defaultReturnValue()) {
             return null;
         }
-        //~ if >=1.20 '.toLong()' -> '.asLong()' {
+
         return pMap.get(pos.toLong());
-        //~}
+
     }
 
     private static boolean isSamePositionNode(INode a, INode b) {
@@ -1076,7 +906,7 @@ public final class NetworkManager {
     }
 
     private @NotNull ReferenceSet<INode> getLinkedNodesForNode(INode newNode) {
-        int dimId = getDimensionId(newNode);
+        int dimId = (newNode.getDimensionId());
         ReferenceSet<INode> linkedNodes = new ReferenceOpenHashSet<>();
         addExplicitRelayCandidates(newNode, linkedNodes);
         var scopeMap = scopeNode.get(dimId);
@@ -1194,17 +1024,9 @@ public final class NetworkManager {
             if (nbt == null) {
                 continue;
             }
-            //? if <1.20 {
+
             if (!nbt.hasKey("dim")) continue;
-            //?} else {
-            /*if (!nbt.contains("dim")) continue;
-            var dimLoc = parseDimensionLocation(nbt.getString("dim"));
-            var dimResKey = net.minecraft.resources.ResourceKey.create(
-                net.minecraft.core.registries.Registries.DIMENSION, dimLoc);
-            var server = getCurrentServer();
-            if (server == null || server.getLevel(dimResKey) == null) continue;
-            int dimId = dimLoc.hashCode();
-            *///?}
+
             var grid = Grid.deserialize(nbt);
             if (grid == null) continue;
             if (grid.getNodes().isEmpty()) {
@@ -1215,7 +1037,7 @@ public final class NetworkManager {
             }
 
             Integer resolvedDimId = resolveGridDimension(grid);
-            if (resolvedDimId == null || !isRegisteredDimension(resolvedDimId)) {
+            if (resolvedDimId == null || !(DimensionManager.isDimensionRegistered((resolvedDimId)))) {
                 CirculationFlowNetworks.LOGGER.warn("Skipping grid {} due to inconsistent or unavailable dimension data", file.getName());
                 continue;
             }
@@ -1230,9 +1052,9 @@ public final class NetworkManager {
             boolean collision = false;
             for (INode node : grid.getNodes()) {
                 var l = posNodes.get(entry.dimId);
-                //~ if >=1.20 '.toLong()' -> '.asLong()' {
+
                 var p = node.getPos().toLong();
-                //~}
+
                 if (l.containsKey(p)) {
                     collision = true;
                     break;
@@ -1277,17 +1099,17 @@ public final class NetworkManager {
             if (positions == null) {
                 early.put(dimId, positions = new LongOpenHashSet());
             }
-            //~ if >=1.20 '.toLong()' -> '.asLong()' {
+
             positions.add(pos.toLong());
-            //~}
+
         }
 
         void clearEarly(int dimId, BlockPos pos) {
             var positions = early.get(dimId);
             if (positions != null) {
-                //~ if >=1.20 '.toLong()' -> '.asLong()' {
+
                 positions.remove(pos.toLong());
-                //~}
+
                 if (positions.isEmpty()) {
                     early.remove(dimId);
                 }
@@ -1298,9 +1120,9 @@ public final class NetworkManager {
             for (var entry : early.int2ObjectEntrySet()) {
                 int dimId = entry.getIntKey();
                 for (long posLong : entry.getValue()) {
-                    //~ if >=1.20 '.fromLong(' -> '.of(' {
+
                     markPending(dimId, BlockPos.fromLong(posLong));
-                    //~}
+
                 }
             }
             early.clear();
@@ -1318,23 +1140,23 @@ public final class NetworkManager {
             if (positions == dimMap.defaultReturnValue()) {
                 dimMap.put(chunkCoord, positions = new LongOpenHashSet());
             }
-            //~ if >=1.20 '.toLong()' -> '.asLong()' {
+
             positions.add(pos.toLong());
-            //~}
+
         }
 
         void removePending(int dimId, BlockPos pos) {
-            //~ if >=1.20 '.toLong()' -> '.asLong()' {
+
             long posLong = pos.toLong();
-            //~}
+
             long chunkCoord = ChunkCoordUtils.mergeChunkCoords(pos);
             removePendingInternal(dimId, posLong, chunkCoord);
         }
 
         void removePending(int dimId, long posLong) {
-            //~ if >=1.20 '.fromLong(' -> '.of(' {
+
             long chunkCoord = ChunkCoordUtils.mergeChunkCoords(BlockPos.fromLong(posLong));
-            //~}
+
             removePendingInternal(dimId, posLong, chunkCoord);
         }
 
@@ -1349,9 +1171,9 @@ public final class NetworkManager {
         }
 
         void removeIfRegistered(int dimId, BlockPos pos, Long2ReferenceMap<INode> posNodesForDim, INode node) {
-            //~ if >=1.20 '.toLong()' -> '.asLong()' {
+
             if (node != null && posNodesForDim.get(pos.toLong()) == node) {
-                //~}
+
                 removePending(dimId, pos);
             }
         }
@@ -1429,9 +1251,8 @@ public final class NetworkManager {
         }
     }
 
-    //? if <1.20 {
     @Desugar
-        //?}
+
     record GridEntry(int dimId, IGrid grid) {
     }
 }

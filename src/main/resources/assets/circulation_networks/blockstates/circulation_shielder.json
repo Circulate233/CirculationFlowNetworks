@@ -1,7 +1,7 @@
 {
   "variants": {
-    "": {
-      "model": "circulation_networks:block/circulation_shielder"
+    "normal": {
+      "model": "circulation_networks:circulation_shielder"
     }
   }
 }

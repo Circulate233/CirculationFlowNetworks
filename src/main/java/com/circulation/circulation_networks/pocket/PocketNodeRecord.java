@@ -3,24 +3,19 @@ package com.circulation.circulation_networks.pocket;
 import com.circulation.circulation_networks.api.node.NodeContext;
 import com.circulation.circulation_networks.api.node.NodeType;
 import com.circulation.circulation_networks.registry.NodeTypes;
-//~ mc_imports
+
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.World;
-//? if <1.20 {
+
 import net.minecraft.util.EnumFacing;
-//?} else {
-/*import net.minecraft.core.Direction;
- *///?}
 
 import org.jetbrains.annotations.Nullable;
 
-//? if <1.20 {
 import com.github.bsideup.jabel.Desugar;
 
 @Desugar
-//?}
-//~ if >=1.20 'EnumFacing' -> 'Direction' {
+
 public record PocketNodeRecord(int dimensionId, BlockPos pos, NodeType<?> nodeType, @Nullable EnumFacing attachmentFace,
                                @Nullable String customName, @Nullable String hostBlockId) {
 
@@ -40,10 +35,6 @@ public record PocketNodeRecord(int dimensionId, BlockPos pos, NodeType<?> nodeTy
         return attachmentFace;
     }
 
-    //~ if >=1.20 'NBTTagCompound' -> 'CompoundTag' {
-    //~ if >=1.20 '.hasKey(' -> '.contains(' {
-    //~ if >=1.20 '.getInteger(' -> '.getInt(' {
-    //~ if >=1.20 'BlockPos.fromLong(' -> 'BlockPos.of(' {
     public static @Nullable PocketNodeRecord deserialize(@Nullable NBTTagCompound tag) {
         if (tag == null) {
             return null;
@@ -65,45 +56,30 @@ public record PocketNodeRecord(int dimensionId, BlockPos pos, NodeType<?> nodeTy
             tag.hasKey("hostBlockId") ? tag.getString("hostBlockId") : null
         );
     }
-    //~}
-    //~}
-    //~}
-    //~}
 
     private static String serializeFace(EnumFacing face) {
-        //? if <1.20 {
+
         return face.getName2();
-        //?} else {
-        /*return face.getName();
-         *///?}
+
     }
 
     private static @Nullable EnumFacing deserializeFace(@Nullable String name) {
         if (name == null || name.isEmpty()) {
             return null;
         }
-        //? if <1.20 {
+
         return EnumFacing.byName(name);
-        //?} else {
-        /*return EnumFacing.byName(name);
-         *///?}
+
     }
 
-    //~ if >=1.20 'World ' -> 'Level ' {
     public NodeContext createNodeContext(World world) {
         return NodeContext.fromWorld(world, pos);
     }
-    //~}
 
     public PocketNodeRecord withHostBlockId(@Nullable String newHostBlockId) {
         return new PocketNodeRecord(dimensionId, pos, nodeType, attachmentFace, customName, newHostBlockId);
     }
 
-    //~ if >=1.20 'NBTTagCompound' -> 'CompoundTag' {
-    //~ if >=1.20 'BlockPos.fromLong(' -> 'BlockPos.of(' {
-    //~ if >=1.20 '.set' -> '.put' {
-    //~ if >=1.20 '.setInteger(' -> '.putInt(' {
-    //~ if >=1.20 '.toLong()' -> '.asLong()' {
     public NBTTagCompound serialize() {
         NBTTagCompound tag = new NBTTagCompound();
         tag.setInteger("dim", dimensionId);
@@ -120,10 +96,5 @@ public record PocketNodeRecord(int dimensionId, BlockPos pos, NodeType<?> nodeTy
         }
         return tag;
     }
-    //~}
-    //~}
-    //~}
-    //~}
-    //~}
-//~}
+
 }

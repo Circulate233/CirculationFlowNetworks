@@ -1,2 +1,53 @@
+// Both bindings define GL11..GL45. Resolve the optional LWJGL 3 core classes after Forge's LWJGL 2 API.
+configurations.create("nodeLwjgl3Bindings") { transitive = false }
+tasks.named("compileJava", JavaCompile) {
+    classpath = classpath + configurations.nodeLwjgl3Bindings
+}
+
+// Forge provides Minecraft and LWJGL at game launch. The optional offscreen test needs that same classpath.
+tasks.named("test", Test) {
+    inputs.property("nodeGlTest", providers.environmentVariable("CFN_LWJGL2_NATIVES").orElse(""))
+    if (System.getenv("CFN_LWJGL2_NATIVES")) {
+        classpath = (classpath + sourceSets.main.compileClasspath).filter {
+            !it.name.startsWith("lwjgl-3.") // The LWJGL 2 jar seals org.lwjgl.
+        }
+    }
+}
+
 dependencies {
+    // 1.12.2-only dependencies migrated from the current implementation.
+    runtimeOnly 'com.cleanroommc:strip-latest-forge-requirements:1.0'
+    runtimeOnly 'com.cleanroommc:osxnarratorblocker:1.0'
+
+    compileOnly("org.lwjgl:lwjgl:3.3.6")
+    nodeLwjgl3Bindings("org.lwjgl:lwjgl-opengl:3.3.3")
+
+    implementation 'CraftTweaker2:CraftTweaker2-MC1120-Main:1.12-4.1.20.711'
+    implementation("info.loenwind.autosave:AutoSave:1.12.2-1.0.11")
+    implementation("info.loenwind.autoconfig:AutoConfig:1.12.2-1.0.2")
+    modImplementation("com.enderio.core:EnderCore:1.12.2-0.5.78:core")
+    modImplementation("com.enderio.core:EnderCore:1.12.2-0.5.78")
+    modImplementation("com.enderio:EnderIO:1.12.2-5.3.72") {
+        transitive = false
+    }
+    modImplementation "cofh:RedstoneFlux:1.12-2.0.0.1:universal"
+    implementation 'com.cleanroommc:configanytime:1.0'
+    modImplementation("curse.maven:top-245211:2667280")
+    modImplementation("curse.maven:modularmachinery-community-edition-817377:7372951")
+    modImplementation("curse.maven:industrialcraft-2-242638:3078604")
+    modImplementation("curse.maven:baubles-227083:2518667")
+    modImplementation("curse.maven:ftb-library-237167:2985811")
+    modImplementation("curse.maven:ftb-utilities-237102:3157548")
+    modRuntimeOnly("curse.maven:supermartijn642s-core-lib-454372:7521738")
+    modRuntimeOnly("curse.maven:supermartijn642s-config-lib-438332:4715393")
+    modRuntimeOnly("curse.maven:trash-cans-394535:4606884")
+    modRuntimeOnly("curse.maven:building-gadgets-298187:3005950")
+    modCompileOnly("curse.maven:had-enough-items-557549:8405357")
+    modRuntimeOnly("curse.maven:ender-utilities-224320:2977010")
+    modRuntimeOnly("curse.maven:flare-692142:6598523")
+    modImplementation("curse.maven:mekanism-268560:2835175")
+    modImplementation("curse.maven:brandons-core-231382:3408276")
+    modImplementation("curse.maven:draconic-evolution-223565:3431261")
+    modRuntimeOnly("curse.maven:CodeChickenLib-242818:2779848")
+    modImplementation("curse.maven:ae2-extended-life-570458:6302098")
 }

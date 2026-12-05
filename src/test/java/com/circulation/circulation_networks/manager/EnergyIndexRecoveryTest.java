@@ -71,11 +71,9 @@ class EnergyIndexRecoveryTest {
     }
 
     private static long pack(int x, int y, int z) throws Exception {
-        //? if <1.20 {
+
         return ((x & 0x3ffffffL) << 38) | ((y & 0xfffL) << 26) | (z & 0x3ffffffL);
-        //?} else {
-        /*return ((x & 0x3ffffffL) << 38) | ((z & 0x3ffffffL) << 12) | (y & 0xfffL);
-        *///?}
+
     }
 
     private static final class Box {

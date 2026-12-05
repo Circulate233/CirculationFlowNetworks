@@ -11,24 +11,14 @@ import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectList;
 import net.minecraft.client.Minecraft;
-//~ mc_imports
+
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.World;
-//? if <1.20 {
+
 import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
 import net.minecraftforge.fml.relauncher.Side;
 import net.minecraftforge.fml.relauncher.SideOnly;
-//?} else if <1.21 {
-/*import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
-import net.minecraftforge.fml.relauncher.Side;
-import net.minecraftforge.fml.relauncher.SideOnly;
-*///?} else {
-/*import net.neoforged.bus.api.SubscribeEvent;
-import net.neoforged.api.distmarker.Dist;
-import net.neoforged.api.distmarker.OnlyIn;
-*///?}
 
-//? if <1.20 {
 import net.minecraft.client.entity.EntityPlayerSP;
 import net.minecraft.client.renderer.GlStateManager;
 import net.minecraft.client.renderer.OpenGlHelper;
@@ -39,27 +29,11 @@ import net.minecraft.util.EnumFacing;
 import net.minecraftforge.client.ForgeHooksClient;
 import net.minecraftforge.client.event.RenderWorldLastEvent;
 import org.lwjgl.opengl.GL11;
-//?} else {
-/*import com.mojang.blaze3d.vertex.PoseStack;
-import com.mojang.blaze3d.vertex.VertexConsumer;
-import net.minecraft.client.player.LocalPlayer;
-import net.minecraft.client.renderer.LightTexture;
-import net.minecraft.client.renderer.LevelRenderer;
-import net.minecraft.client.renderer.MultiBufferSource;
-import net.minecraft.client.renderer.RenderType;
-import net.minecraft.client.renderer.texture.OverlayTexture;
-import net.minecraft.client.resources.model.BakedModel;
-import net.minecraft.core.Direction;
-import net.minecraft.world.inventory.InventoryMenu;
-import net.minecraft.world.item.ItemDisplayContext;
-//~ neo_imports
-import net.minecraftforge.client.event.RenderLevelStageEvent;
-*///?}
+
 import org.jetbrains.annotations.Nullable;
 
-//~ if >=1.20 '@SideOnly(Side.CLIENT)' -> '@OnlyIn(Dist.CLIENT)' {
 @SideOnly(Side.CLIENT)
-//~}
+
 public final class PocketNodeRenderingHandler {
 
     public static final PocketNodeRenderingHandler INSTANCE = new PocketNodeRenderingHandler();
@@ -79,22 +53,16 @@ public final class PocketNodeRenderingHandler {
     }
 
     private static long pack(BlockPos pos) {
-        //? if <1.20 {
+
         return pos.toLong();
-        //?} else {
-        /*return pos.asLong();
-         *///?}
+
     }
 
-    //? if <1.20 {
     private static void applyFullBrightLight() {
         OpenGlHelper.setLightmapTextureCoords(OpenGlHelper.lightmapTexUnit, 240.0F, 240.0F);
         GlStateManager.setActiveTexture(OpenGlHelper.defaultTexUnit);
     }
 
-    //?}
-
-    //? if <1.20 {
     private static void applyFaceTransform(EnumFacing face) {
         EnumFacing resolved = face == null ? EnumFacing.UP : face;
         switch (resolved) {
@@ -123,39 +91,22 @@ public final class PocketNodeRenderingHandler {
         }
         GlStateManager.scale(FACE_SCALE, FACE_SCALE, FACE_SCALE);
     }
-    //?}
 
     private Long2ObjectMap<PocketNodeClientHost> getDimHosts(int dimId) {
         return hosts.computeIfAbsent(dimId, ignored -> new Long2ObjectOpenHashMap<>());
     }
 
-    private static int getDimensionId(
-        //? if <1.20 {
-        World world
-        //?} else {
-        /*Level world
-        *///?}
-    ) {
-        //? if <1.20 {
-        return world.provider.getDimension();
-        //?} else {
-        /*return world.dimension().location().hashCode();
-        *///?}
-    }
-
     @Nullable
     private PocketNodeClientHost getHost(
-        //? if <1.20 {
+
         World world,
-        //?} else {
-        /*Level world,
-        *///?}
+
         BlockPos pos
     ) {
         if (pos == null) {
             return null;
         }
-        Long2ObjectMap<PocketNodeClientHost> dimHosts = hosts.get(getDimensionId(world));
+        Long2ObjectMap<PocketNodeClientHost> dimHosts = hosts.get((world.provider.getDimension()));
         return dimHosts == null ? null : dimHosts.get(pack(pos));
     }
 
@@ -202,7 +153,6 @@ public final class PocketNodeRenderingHandler {
         hosts.clear();
     }
 
-    //? if <1.20 {
     /** Returns whether the current client dimension owns any pocket-node host records. */
     public boolean hasWorldRenderHosts() {
         Minecraft minecraft = Minecraft.getMinecraft();
@@ -213,85 +163,18 @@ public final class PocketNodeRenderingHandler {
         Long2ObjectMap<PocketNodeClientHost> dimHosts = hosts.get(player.dimension);
         return dimHosts != null && !dimHosts.isEmpty();
     }
-    //?}
-
-    //? if >=1.20 {
-    /*@SubscribeEvent
-    public void renderWorldLastEvent(RenderLevelStageEvent event) {
-        if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_TRANSLUCENT_BLOCKS) {
-            return;
-        }
-        Minecraft mc = Minecraft.getInstance();
-        LocalPlayer player = mc.player;
-        if (player == null || mc.level == null) {
-            return;
-        }
-
-        int dimId = mc.level.dimension().location().hashCode();
-        Long2ObjectMap<PocketNodeClientHost> dimHosts = hosts.get(dimId);
-        if (dimHosts == null || dimHosts.isEmpty()) {
-            return;
-        }
-
-        var cameraPos = event.getCamera().getPosition();
-        double cameraX = cameraPos.x;
-        double cameraY = cameraPos.y;
-        double cameraZ = cameraPos.z;
-
-        MultiBufferSource.BufferSource bufferSource = mc.renderBuffers().bufferSource();
-        RenderType layer = RenderType.entityTranslucent(InventoryMenu.BLOCK_ATLAS);
-        VertexConsumer consumer = null;
-        for (var host : dimHosts.values()) {
-            if (host.getRenderStack().isEmpty()) {
-                continue;
-            }
-
-            BlockPos pos = host.getRecord().getPos();
-            double dx = pos.getX() + 0.5D - cameraX;
-            double dy = pos.getY() + 0.5D - cameraY;
-            double dz = pos.getZ() + 0.5D - cameraZ;
-            if (dx * dx + dy * dy + dz * dz > MAX_RENDER_DISTANCE_SQ) {
-                continue;
-            }
-            PoseStack poseStack = event.getPoseStack();
-            poseStack.pushPose();
-            poseStack.translate(pos.getX() + 0.5D - cameraX, pos.getY() + 0.5D - cameraY, pos.getZ() + 0.5D - cameraZ);
-            applyFaceTransform(poseStack, host.getRecord().getAttachmentFace());
-            poseStack.scale(16.0F, 16.0F, 16.0F);
-            if (host.isGui3d()) {
-                poseStack.scale(1.0F, 1.0F, 0.002F);
-            }
-
-            BakedModel itemModel = PocketNodeItemStackRenderer.toBrightItemModel(PocketNodeModelCache.get(host.getRenderStack()));
-            itemModel.getTransforms().getTransform(ItemDisplayContext.GUI).apply(false, poseStack);
-            poseStack.translate(-0.5F, -0.5F, -0.5F);
-            if (consumer == null) consumer = bufferSource.getBuffer(layer);
-            mc.getBlockRenderer().getModelRenderer().renderModel(
-                poseStack.last(), consumer, null, itemModel, 1.0F, 1.0F, 1.0F,
-                LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY
-            );
-            poseStack.popPose();
-        }
-        if (consumer != null) {
-            bufferSource.endBatch(layer);
-        }
-    }
-    *///?}
 
     @Nullable
     public INode getNode(
-        //? if <1.20 {
+
         World world,
-        //?} else {
-        /*Level world,
-        *///?}
+
         BlockPos pos
     ) {
         PocketNodeClientHost host = getHost(world, pos);
         return host == null ? null : host.getNode(world);
     }
 
-    //? if <1.20 {
     @SubscribeEvent
     public void renderWorldLastEvent(RenderWorldLastEvent event) {
         Minecraft mc = Minecraft.getMinecraft();
@@ -354,34 +237,5 @@ public final class PocketNodeRenderingHandler {
             }
         }
     }
-    //?} else {
-    /*private static void applyFaceTransform(PoseStack poseStack, Direction face) {
-        Direction resolved = face == null ? Direction.UP : face;
-        switch (resolved) {
-            case DOWN -> {
-                poseStack.translate(0.0D, -FACE_OFFSET, 0.0D);
-                poseStack.mulPose(com.mojang.math.Axis.XP.rotationDegrees(90.0F));
-                poseStack.mulPose(com.mojang.math.Axis.ZP.rotationDegrees(180.0F));
-            }
-            case NORTH -> {
-                poseStack.translate(0.0D, 0.0D, -FACE_OFFSET);
-                poseStack.mulPose(com.mojang.math.Axis.YP.rotationDegrees(180.0F));
-            }
-            case SOUTH -> poseStack.translate(0.0D, 0.0D, FACE_OFFSET);
-            case WEST -> {
-                poseStack.translate(-FACE_OFFSET, 0.0D, 0.0D);
-                poseStack.mulPose(com.mojang.math.Axis.YN.rotationDegrees(90.0F));
-            }
-            case EAST -> {
-                poseStack.translate(FACE_OFFSET, 0.0D, 0.0D);
-                poseStack.mulPose(com.mojang.math.Axis.YP.rotationDegrees(90.0F));
-            }
-            default -> {
-                poseStack.translate(0.0D, FACE_OFFSET, 0.0D);
-                poseStack.mulPose(com.mojang.math.Axis.XP.rotationDegrees(-90.0F));
-            }
-        }
-        poseStack.scale(FACE_SCALE, FACE_SCALE, FACE_SCALE);
-    }
-    *///?}
+
 }

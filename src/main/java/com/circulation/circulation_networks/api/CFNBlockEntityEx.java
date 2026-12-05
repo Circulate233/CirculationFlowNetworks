@@ -1,10 +1,9 @@
 package com.circulation.circulation_networks.api;
 
-//~ mc_imports
 import net.minecraft.util.math.BlockPos;
-//~ if >=1.20 'net.minecraft.world.World' -> 'net.minecraft.world.level.Level' {
+
 import net.minecraft.world.World;
-//~}
+
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.Nullable;
 import com.circulation.circulation_networks.manager.HandlerInvalidationSink;
@@ -53,9 +52,8 @@ public interface CFNBlockEntityEx {
      * Returns the world currently owning this block entity, or {@code null} before attachment and after removal.
      */
     @Nullable
-    //~ if >=1.20 'World ' -> 'Level ' {
+
     World cfn_getWorld();
-    //~}
 
     /**
      * Returns the dimension identifier used by CFN's version-independent indexes.
