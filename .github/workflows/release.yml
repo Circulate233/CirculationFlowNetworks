@@ -40,7 +40,7 @@ jobs:
             echo "::error::Expected a v<major>.<minor>.<patch>-1.21.1 release tag."
             exit 1
           fi
-          mod_version="${GITHUB_REF_NAME#v}"
+          mod_version=$(bash ./gradlew -q printModVersion -Dorg.gradle.java.installations.fromEnv="${JDK_ENV}")
 
           {
             echo "MOD_ID=${mod_id}"
