@@ -1,12 +1,13 @@
 package com.circulation.circulation_networks.client.render;
 
 import com.circulation.circulation_networks.CirculationFlowNetworks;
+import com.mojang.blaze3d.PrimitiveTopology;
 import com.mojang.blaze3d.buffers.GpuBuffer;
+import com.mojang.blaze3d.pipeline.BindGroupLayout;
 import com.mojang.blaze3d.pipeline.RenderPipeline;
 import com.mojang.blaze3d.shaders.UniformType;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
-import com.mojang.blaze3d.vertex.VertexFormat;
 import com.mojang.logging.LogUtils;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.DynamicUniformStorage;
@@ -18,24 +19,21 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.util.LightCoordsUtil;
 import net.neoforged.fml.ModList;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
-import org.joml.Matrix4f;
-import org.joml.Vector3f;
-import org.joml.Vector4f;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.IdentityHashMap;
+import java.util.Optional;
 import java.util.OptionalDouble;
-import java.util.OptionalInt;
 
 public final class NodeInstanceBatch {
     // std140: mat4, three padded columns of mat3, then vec4 light coordinates.
     static final int STRIDE = 32;
     static final int PAGE_SIZE = 64;
     private static final Identifier ENTITY_SHADER = Identifier.withDefaultNamespace("shaders/core/entity.vsh");
-    private static final Layer CULLED = new Layer(Sheets.cutoutBlockSheet(), "node_instances_cull");
+    private static final Layer CULLED = new Layer(RenderTypes.entityCutoutCull(Sheets.BLOCKS_MAPPER.sheet()), "node_instances_cull");
     private static final Layer TWO_SIDED = new Layer(RenderTypes.entityCutout(Sheets.BLOCKS_MAPPER.sheet()), "node_instances_no_cull");
     private static DynamicUniformStorage<Page> uniforms;
     private static SubmitNodeCollector worldCollector;
@@ -44,10 +42,10 @@ public final class NodeInstanceBatch {
     private NodeInstanceBatch() {
     }
 
-    public static void begin(RenderLevelStageEvent.AfterOpaqueBlocks event) {
+    public static void begin(SubmitNodeCollector collector) {
         CULLED.resetFrame();
         TWO_SIDED.resetFrame();
-        worldCollector = Minecraft.getInstance().gameRenderer.getSubmitNodeStorage();
+        worldCollector = collector;
     }
 
     static boolean add(SubmitNodeCollector collector, RenderType type, NodeGeometry mesh, PoseStack.Pose pose, int light) {
@@ -105,7 +103,7 @@ public final class NodeInstanceBatch {
             pipeline = type.pipeline().toBuilder()
                 .withLocation(Identifier.fromNamespaceAndPath(CirculationFlowNetworks.MOD_ID, name))
                 .withVertexShader(Identifier.fromNamespaceAndPath(CirculationFlowNetworks.MOD_ID, "core/node_instances"))
-                .withUniform("NodeInstances", UniformType.UNIFORM_BUFFER).build();
+                .withBindGroupLayout(BindGroupLayout.builder().withUniform("NodeInstances", UniformType.UNIFORM_BUFFER).build()).build();
         }
 
         boolean add(NodeGeometry mesh, PoseStack.Pose pose, int light) {
@@ -153,24 +151,22 @@ public final class NodeInstanceBatch {
                 }
             }
             var slices = uniforms.writeUniforms(pages.toArray(Page[]::new));
-            var sequence = RenderSystem.getSequentialBuffer(VertexFormat.Mode.QUADS);
+            var sequence = RenderSystem.getSequentialBuffer(PrimitiveTopology.QUADS);
             var indices = sequence.getBuffer(largestMesh);
-            var transforms = RenderSystem.getDynamicUniforms().writeTransform(RenderSystem.getModelViewMatrix(),
-                new Vector4f(1), new Vector3f(), new Matrix4f());
-            var textures = type.state.getTextures();
+            var prepared = type.prepare();
             var target = type.outputTarget().getRenderTarget();
             try (var pass = RenderSystem.getDevice().createCommandEncoder().createRenderPass(() -> "CFN node instances",
-                    target.getColorTextureView(), OptionalInt.empty(), target.getDepthTextureView(), OptionalDouble.empty())) {
+                    target.getColorTextureView(), Optional.empty(), target.getDepthTextureView(), OptionalDouble.empty())) {
                 pass.setPipeline(pipeline);
                 RenderSystem.bindDefaultUniforms(pass);
-                pass.setUniform("DynamicTransforms", transforms);
-                textures.forEach((name, texture) -> pass.bindTexture(name, texture.textureView(), texture.sampler()));
+                pass.setUniform("DynamicTransforms", prepared.dynamicTransforms());
+                prepared.textures().forEach(texture -> pass.bindTexture(texture.name(), texture.textureView(), texture.sampler()));
                 pass.setIndexBuffer(indices, sequence.type());
                 for (int i = 0; i < pages.size(); i++) {
                     Page page = pages.get(i);
-                    pass.setVertexBuffer(0, page.group.vertices);
+                    pass.setVertexBuffer(0, page.group.vertices.slice());
                     pass.setUniform("NodeInstances", slices[i]);
-                    pass.drawIndexed(0, 0, page.group.indices, page.count);
+                    pass.drawIndexed(page.group.indices, page.count, 0, 0, 0);
                 }
             }
         }

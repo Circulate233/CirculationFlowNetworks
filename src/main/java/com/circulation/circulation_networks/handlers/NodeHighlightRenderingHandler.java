@@ -7,14 +7,14 @@ import com.mojang.blaze3d.pipeline.RenderPipeline;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderPipelines;
+import net.minecraft.client.renderer.SubmitNodeCollector;
 import net.minecraft.client.renderer.rendertype.RenderSetup;
 import net.minecraft.client.renderer.rendertype.RenderType;
 import net.minecraft.core.BlockPos;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
-import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
+import net.neoforged.neoforge.client.event.SubmitCustomGeometryEvent;
 import org.joml.Matrix4f;
 
 import java.util.Optional;
@@ -77,7 +77,7 @@ public final class NodeHighlightRenderingHandler {
     }
 
     @SubscribeEvent
-    public void onRenderWorldLast(RenderLevelStageEvent.AfterTranslucentParticles event) {
+    public void onRenderWorldLast(SubmitCustomGeometryEvent event) {
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null || mc.player == null || targetPos == null) {
             return;
@@ -94,20 +94,17 @@ public final class NodeHighlightRenderingHandler {
         if (blinkPhase >= BLINK_HALF_PERIOD) {
             return;
         }
-        var cameraPos = mc.gameRenderer.getMainCamera().position();
-        renderHighlight(event.getPoseStack(), mc.renderBuffers().bufferSource(), cameraPos.x, cameraPos.y, cameraPos.z, targetPos);
+        var cameraPos = mc.gameRenderer.mainCamera().position();
+        renderHighlight(event.getPoseStack(), event.getSubmitNodeCollector(), cameraPos.x, cameraPos.y, cameraPos.z, targetPos);
     }
 
-    private void renderHighlight(PoseStack poseStack, MultiBufferSource.BufferSource bufferSource, double camX, double camY, double camZ, BlockPos pos) {
+    private void renderHighlight(PoseStack poseStack, SubmitNodeCollector collector, double camX, double camY, double camZ, BlockPos pos) {
         double x = pos.getX() - camX;
         double y = pos.getY() - camY;
         double z = pos.getZ() - camZ;
 
         poseStack.pushPose();
         poseStack.translate(x, y, z);
-
-        var matrix = poseStack.last().pose();
-        var pose = poseStack.last();
 
         float minX = (float) (0.0D - EXPAND);
         float minY = (float) (0.0D - EXPAND);
@@ -118,20 +115,21 @@ public final class NodeHighlightRenderingHandler {
 
         int ri = (int) (BOX_R * 255), gi = (int) (BOX_G * 255), bi = (int) (BOX_B * 255), ai = (int) (BOX_ALPHA * 255);
 
-        VertexConsumer builder = bufferSource.getBuffer(HIGHLIGHT_RENDER_TYPE);
-        addLine(builder, pose, matrix, minX, minY, minZ, maxX, minY, minZ, ri, gi, bi, ai);
-        addLine(builder, pose, matrix, maxX, minY, minZ, maxX, minY, maxZ, ri, gi, bi, ai);
-        addLine(builder, pose, matrix, maxX, minY, maxZ, minX, minY, maxZ, ri, gi, bi, ai);
-        addLine(builder, pose, matrix, minX, minY, maxZ, minX, minY, minZ, ri, gi, bi, ai);
-        addLine(builder, pose, matrix, minX, maxY, minZ, maxX, maxY, minZ, ri, gi, bi, ai);
-        addLine(builder, pose, matrix, maxX, maxY, minZ, maxX, maxY, maxZ, ri, gi, bi, ai);
-        addLine(builder, pose, matrix, maxX, maxY, maxZ, minX, maxY, maxZ, ri, gi, bi, ai);
-        addLine(builder, pose, matrix, minX, maxY, maxZ, minX, maxY, minZ, ri, gi, bi, ai);
-        addLine(builder, pose, matrix, minX, minY, minZ, minX, maxY, minZ, ri, gi, bi, ai);
-        addLine(builder, pose, matrix, maxX, minY, minZ, maxX, maxY, minZ, ri, gi, bi, ai);
-        addLine(builder, pose, matrix, maxX, minY, maxZ, maxX, maxY, maxZ, ri, gi, bi, ai);
-        addLine(builder, pose, matrix, minX, minY, maxZ, minX, maxY, maxZ, ri, gi, bi, ai);
-        bufferSource.endBatch(HIGHLIGHT_RENDER_TYPE);
+        collector.submitCustomGeometry(poseStack, HIGHLIGHT_RENDER_TYPE, (pose, builder) -> {
+            var matrix = pose.pose();
+            addLine(builder, pose, matrix, minX, minY, minZ, maxX, minY, minZ, ri, gi, bi, ai);
+            addLine(builder, pose, matrix, maxX, minY, minZ, maxX, minY, maxZ, ri, gi, bi, ai);
+            addLine(builder, pose, matrix, maxX, minY, maxZ, minX, minY, maxZ, ri, gi, bi, ai);
+            addLine(builder, pose, matrix, minX, minY, maxZ, minX, minY, minZ, ri, gi, bi, ai);
+            addLine(builder, pose, matrix, minX, maxY, minZ, maxX, maxY, minZ, ri, gi, bi, ai);
+            addLine(builder, pose, matrix, maxX, maxY, minZ, maxX, maxY, maxZ, ri, gi, bi, ai);
+            addLine(builder, pose, matrix, maxX, maxY, maxZ, minX, maxY, maxZ, ri, gi, bi, ai);
+            addLine(builder, pose, matrix, minX, maxY, maxZ, minX, maxY, minZ, ri, gi, bi, ai);
+            addLine(builder, pose, matrix, minX, minY, minZ, minX, maxY, minZ, ri, gi, bi, ai);
+            addLine(builder, pose, matrix, maxX, minY, minZ, maxX, maxY, minZ, ri, gi, bi, ai);
+            addLine(builder, pose, matrix, maxX, minY, maxZ, maxX, maxY, maxZ, ri, gi, bi, ai);
+            addLine(builder, pose, matrix, minX, minY, maxZ, minX, maxY, maxZ, ri, gi, bi, ai);
+        });
         poseStack.popPose();
     }
 }

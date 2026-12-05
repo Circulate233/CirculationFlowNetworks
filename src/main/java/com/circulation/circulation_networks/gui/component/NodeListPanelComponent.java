@@ -470,8 +470,8 @@ public final class NodeListPanelComponent extends DraggableComponent implements 
                     entry.x(), entry.y(), entry.z())
             ));
         }
-        if (mc.screen != null) {
-            mc.screen.onClose();
+        if (mc.gui.screen() != null) {
+            mc.gui.screen().onClose();
         } else if (mc.player != null) {
             mc.player.closeContainer();
         }

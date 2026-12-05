@@ -103,7 +103,7 @@ public final class EnergyWarningRenderingHandler {
             return;
         }
 
-        var cameraPos = mc.gameRenderer.getMainCamera().position();
+        var cameraPos = mc.gameRenderer.mainCamera().position();
         double cameraX = cameraPos.x;
         double cameraY = cameraPos.y;
         double cameraZ = cameraPos.z;
@@ -149,7 +149,7 @@ public final class EnergyWarningRenderingHandler {
         var mvStack = RenderSystem.getModelViewStack();
         mvStack.pushMatrix();
         mvStack.translate(pos.getX() + 0.5F, (float) (pos.getY() + ICON_HEIGHT), pos.getZ() + 0.5F);
-        mvStack.rotate(mc.gameRenderer.getMainCamera().rotation());
+        mvStack.rotate(mc.gameRenderer.mainCamera().rotation());
         mvStack.scale(-ICON_SIZE, -ICON_SIZE, ICON_SIZE);
         AtlasRenderHelper.drawRegion(ComponentAtlas.INSTANCE, warningRegion, -1.0F, -1.0F, 2.0F, 2.0F);
         mvStack.popMatrix();

@@ -99,7 +99,7 @@ public final class CirculationShielderRenderingHandler {
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null || mc.player == null) return;
 
-        var cameraPos = mc.gameRenderer.getMainCamera().position();
+        var cameraPos = mc.gameRenderer.mainCamera().position();
         double playerX = cameraPos.x;
         double playerY = cameraPos.y;
         double playerZ = cameraPos.z;

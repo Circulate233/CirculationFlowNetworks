@@ -3,6 +3,7 @@ package com.circulation.circulation_networks.handlers;
 import com.circulation.circulation_networks.CirculationFlowNetworks;
 import com.circulation.circulation_networks.api.API;
 import com.circulation.circulation_networks.client.render.ClientAnimationTicker;
+import com.circulation.circulation_networks.client.render.ImmediateGeometry;
 import com.circulation.circulation_networks.items.CirculationConfiguratorModeModel.InspectionMode;
 import com.circulation.circulation_networks.items.CirculationConfiguratorModeModel.ToolFunction;
 import com.circulation.circulation_networks.items.CirculationConfiguratorState;
@@ -12,6 +13,9 @@ import com.circulation.circulation_networks.utils.AnimationUtils;
 import com.circulation.circulation_networks.utils.BuckyBallGeometry;
 import com.circulation.circulation_networks.utils.RenderingGeometryCore;
 import com.circulation.circulation_networks.utils.RenderingUtils;
+import com.mojang.blaze3d.PrimitiveTopology;
+import com.mojang.blaze3d.buffers.GpuBuffer;
+import com.mojang.blaze3d.pipeline.BindGroupLayout;
 import com.mojang.blaze3d.pipeline.BlendFunction;
 import com.mojang.blaze3d.pipeline.ColorTargetState;
 import com.mojang.blaze3d.pipeline.MainTarget;
@@ -22,12 +26,10 @@ import com.mojang.blaze3d.textures.FilterMode;
 import com.mojang.blaze3d.vertex.BufferBuilder;
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.MeshData;
-import com.mojang.blaze3d.vertex.Tesselator;
-import com.mojang.blaze3d.vertex.VertexFormat;
 import com.mojang.math.Axis;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
-import net.minecraft.client.renderer.RenderPipelines;
+import net.minecraft.client.renderer.BindGroupLayouts;
 import net.minecraft.client.renderer.rendertype.RenderTypes;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.Identifier;
@@ -39,11 +41,9 @@ import net.neoforged.neoforge.client.event.RegisterRenderPipelinesEvent;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import org.joml.Matrix4f;
 import org.joml.Matrix4fStack;
-import org.joml.Vector3f;
-import org.joml.Vector4f;
 
 import java.util.Arrays;
-import java.util.OptionalInt;
+import java.util.Optional;
 
 @SuppressWarnings("SameParameterValue")
 public class SpoceRenderingHandler {
@@ -52,15 +52,17 @@ public class SpoceRenderingHandler {
     private static final Identifier INTERSECTION_PIPELINE_ID =
         Identifier.fromNamespaceAndPath(CirculationFlowNetworks.MOD_ID, "scope_intersection");
     private static final float[] UNIT_SPHERE_VERTICES = RenderingGeometryCore.buildUnitSphereVertices(32, 32);
-    private static final RenderPipeline INTERSECTION_PIPELINE = RenderPipeline.builder(RenderPipelines.MATRICES_PROJECTION_SNIPPET)
-                                                                              .withLocation(INTERSECTION_PIPELINE_ID)
-                                                                              .withVertexShader(Identifier.fromNamespaceAndPath(CirculationFlowNetworks.MOD_ID, "core/sphere_depth"))
-                                                                              .withFragmentShader(Identifier.fromNamespaceAndPath(CirculationFlowNetworks.MOD_ID, "core/sphere_depth"))
-                                                                              .withSampler("DepthSampler")
-                                                                              .withColorTargetState(new ColorTargetState(BlendFunction.ADDITIVE))
-                                                                              .withCull(false)
-                                                                              .withVertexFormat(DefaultVertexFormat.POSITION_COLOR, VertexFormat.Mode.TRIANGLES)
-                                                                              .build();
+    private static final RenderPipeline INTERSECTION_PIPELINE = RenderPipeline.builder()
+        .withBindGroupLayout(BindGroupLayouts.MATRICES_PROJECTION)
+        .withLocation(INTERSECTION_PIPELINE_ID)
+        .withVertexShader(Identifier.fromNamespaceAndPath(CirculationFlowNetworks.MOD_ID, "core/sphere_depth"))
+        .withFragmentShader(Identifier.fromNamespaceAndPath(CirculationFlowNetworks.MOD_ID, "core/sphere_depth"))
+        .withBindGroupLayout(BindGroupLayout.builder().withSampler("DepthSampler").build())
+        .withColorTargetState(new ColorTargetState(BlendFunction.ADDITIVE))
+        .withCull(false)
+        .withVertexBinding(0, DefaultVertexFormat.POSITION_COLOR)
+        .withPrimitiveTopology(PrimitiveTopology.TRIANGLES)
+        .build();
 
     public static SpoceRenderingHandler INSTANCE;
 
@@ -92,7 +94,7 @@ public class SpoceRenderingHandler {
 
     private void captureSceneDepth() {
         Minecraft mc = Minecraft.getInstance();
-        RenderTarget mainRenderTarget = mc.getMainRenderTarget();
+        RenderTarget mainRenderTarget = mc.gameRenderer.mainRenderTarget();
         if (mainRenderTarget == null || mainRenderTarget.getDepthTexture() == null) {
             return;
         }
@@ -140,7 +142,7 @@ public class SpoceRenderingHandler {
 
     private void drawIntersectionOverlay(float radius) {
         Minecraft mc = Minecraft.getInstance();
-        RenderTarget mainRenderTarget = mc.getMainRenderTarget();
+        RenderTarget mainRenderTarget = mc.gameRenderer.mainRenderTarget();
         if (depthCopyTarget == null
             || depthCopyTarget.getDepthTextureView() == null
             || mainRenderTarget == null
@@ -151,7 +153,7 @@ public class SpoceRenderingHandler {
         Matrix4fStack modelViewStack = RenderSystem.getModelViewStack();
         Matrix4f modelView = new Matrix4f(modelViewStack).scale(radius);
 
-        BufferBuilder buffer = Tesselator.getInstance().begin(VertexFormat.Mode.TRIANGLES, DefaultVertexFormat.POSITION_COLOR);
+        BufferBuilder buffer = ImmediateGeometry.begin(PrimitiveTopology.TRIANGLES, DefaultVertexFormat.POSITION_COLOR);
         int ri = RenderingGeometryCore.toColorComponent(pendingIntersectionR);
         int gi = RenderingGeometryCore.toColorComponent(pendingIntersectionG);
         int bi = RenderingGeometryCore.toColorComponent(pendingIntersectionB);
@@ -166,11 +168,9 @@ public class SpoceRenderingHandler {
         }
 
         try (MeshData mesh = buffer.buildOrThrow()) {
-            var vertices = DefaultVertexFormat.POSITION_COLOR.uploadImmediateVertexBuffer(mesh.vertexBuffer());
+            var vertices = RenderSystem.getDevice().createCommandEncoder().transientMemory().uploadGpu(mesh.vertexBuffer(), 4, GpuBuffer.USAGE_VERTEX);
             var dynamicTransforms = RenderSystem.getDynamicUniforms().writeTransform(
                 modelView,
-                new Vector4f(1.0F, 1.0F, 1.0F, 1.0F),
-                new Vector3f(),
                 new Matrix4f()
             );
             try (var renderPass = RenderSystem.getDevice()
@@ -178,7 +178,7 @@ public class SpoceRenderingHandler {
                                               .createRenderPass(
                                                   () -> "CFN scope intersection",
                                                   mainRenderTarget.getColorTextureView(),
-                                                  OptionalInt.empty()
+                                                  Optional.empty()
                                               )) {
                 renderPass.setPipeline(INTERSECTION_PIPELINE);
                 RenderSystem.bindDefaultUniforms(renderPass);
@@ -189,13 +189,13 @@ public class SpoceRenderingHandler {
                     RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST)
                 );
                 renderPass.setVertexBuffer(0, vertices);
-                renderPass.draw(0, mesh.drawState().vertexCount());
+                renderPass.draw(mesh.drawState().vertexCount(), 1, 0, 0);
             }
         }
     }
 
     private void drawBuckyBallWireframe(float r, float g, float b, float alpha) {
-        BufferBuilder buffer = Tesselator.getInstance().begin(VertexFormat.Mode.LINES, DefaultVertexFormat.POSITION_COLOR_NORMAL_LINE_WIDTH);
+        BufferBuilder buffer = ImmediateGeometry.begin(PrimitiveTopology.LINES, DefaultVertexFormat.POSITION_COLOR_NORMAL_LINE_WIDTH);
         int ri = RenderingGeometryCore.toColorComponent(r);
         int gi = RenderingGeometryCore.toColorComponent(g);
         int bi = RenderingGeometryCore.toColorComponent(b);
@@ -209,7 +209,7 @@ public class SpoceRenderingHandler {
             buffer.addVertex((float) v1.x, (float) v1.y, (float) v1.z).setColor(ri, gi, bi, ai).setNormal(nx, ny, nz).setLineWidth(BUCKY_LINE_WIDTH);
             buffer.addVertex((float) v2.x, (float) v2.y, (float) v2.z).setColor(ri, gi, bi, ai).setNormal(nx, ny, nz).setLineWidth(BUCKY_LINE_WIDTH);
         }
-        RenderTypes.linesTranslucent().draw(buffer.buildOrThrow());
+        ImmediateGeometry.draw(RenderTypes.linesTranslucent(), buffer.buildOrThrow());
     }
 
     public void setStaus(BlockEntity te, double linkScope, double energyScope, double chargingScope) {
@@ -291,7 +291,7 @@ public class SpoceRenderingHandler {
         }
 
         float partial = mc.getDeltaTracker().getGameTimeDeltaPartialTick(false);
-        var cameraPos = mc.gameRenderer.getMainCamera().position();
+        var cameraPos = mc.gameRenderer.mainCamera().position();
         float tx = (float) (pos.getX() + 0.5D - cameraPos.x);
         float ty = (float) (pos.getY() + 0.5D - cameraPos.y);
         float tz = (float) (pos.getZ() + 0.5D - cameraPos.z);

@@ -21,6 +21,7 @@ public class TextFieldComponent extends Component {
     private final EditBox textField;
     private Predicate<Character> inputAllowed = ALLOW_ALL_INPUT;
     private int maxLength;
+    private String acceptedText = "";
     private int textInsetLeft = 0;
     private int textInsetTop = 0;
     private int textInsetRight = 0;
@@ -61,7 +62,15 @@ public class TextFieldComponent extends Component {
     }
 
     public TextFieldComponent setTextFilter(Predicate<String> textFilter) {
-        textField.setFilter(textFilter != null ? textFilter : ignored -> true);
+        acceptedText = textField.getValue();
+        textField.setResponder(value -> {
+            if (value.equals(acceptedText)) return;
+            if (textFilter == null || textFilter.test(value)) {
+                acceptedText = textField.getValue();
+            } else {
+                textField.setValue(acceptedText);
+            }
+        });
         return this;
     }
 

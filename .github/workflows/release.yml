@@ -2,13 +2,13 @@ name: Release
 
 on:
   push:
-    tags: [ 'v*-26.1.2' ]
+    tags: [ 'v*-26.2' ]
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: 'true'
   CURSEFORGE_TOKEN: ${{ secrets.CURSEFORGE_TOKEN }}
   # The single version line built by this branch.
-  VERSION: '26.1.2'
+  VERSION: '26.2'
 
 permissions:
   contents: write
@@ -33,8 +33,8 @@ jobs:
       - name: Resolve release metadata
         run: |
           mod_id=$(grep -E '^mod_id' gradle.properties | cut -d'=' -f2 | tr -d ' ')
-          if [[ ! "${GITHUB_REF_NAME}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-26\.1\.2$ ]]; then
-            echo "::error::Expected a v<major>.<minor>.<patch>-26.1.2 release tag."
+          if [[ ! "${GITHUB_REF_NAME}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-26\.2$ ]]; then
+            echo "::error::Expected a v<major>.<minor>.<patch>-26.2 release tag."
             exit 1
           fi
           mod_version="${GITHUB_REF_NAME#v}"

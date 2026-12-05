@@ -48,7 +48,7 @@ public final class ConfigOverrideRenderingHandler {
             && CirculationConfiguratorState.getFunction(stack) == ToolFunction.CONFIGURATION))
             return;
 
-        var cameraPos = mc.gameRenderer.getMainCamera().position();
+        var cameraPos = mc.gameRenderer.mainCamera().position();
         double doubleX = cameraPos.x;
         double doubleY = cameraPos.y;
         double doubleZ = cameraPos.z;

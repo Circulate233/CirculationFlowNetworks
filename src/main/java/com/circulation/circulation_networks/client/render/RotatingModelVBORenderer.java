@@ -2,7 +2,6 @@ package com.circulation.circulation_networks.client.render;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import net.minecraft.client.multiplayer.ClientLevel;
-import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.renderer.Sheets;
 import net.minecraft.client.renderer.SubmitNodeCollector;
 import net.minecraft.client.renderer.blockentity.state.BlockEntityRenderState;
@@ -24,7 +23,7 @@ public final class RotatingModelVBORenderer {
     private static final Map<Identifier, NodeGeometry> GEOMETRY = new HashMap<>();
 
     private static final Quaternionf ROTATION = new Quaternionf();
-    private static final RenderType WORLD_CUTOUT_RENDER_TYPE = Sheets.cutoutBlockSheet();
+    private static final RenderType WORLD_CUTOUT_RENDER_TYPE = RenderTypes.entityCutoutCull(Sheets.BLOCKS_MAPPER.sheet());
     private static final RenderType WORLD_TRANSLUCENT_RENDER_TYPE = NeoForgeRenderTypes.BLOCK_ITEM_UNSORTED_TRANSLUCENT.get();
     private static final RenderType WORLD_CUTOUT_NO_CULL_RENDER_TYPE = RenderTypes.entityCutout(Sheets.BLOCKS_MAPPER.sheet());
     private static final RenderType WORLD_TRANSLUCENT_NO_CULL_RENDER_TYPE = RenderTypes.entityTranslucent(Sheets.BLOCKS_MAPPER.sheet());
@@ -120,7 +119,7 @@ public final class RotatingModelVBORenderer {
         }
         BlockEntityRenderState worldState = currentSession.state;
         int light = worldState != null && worldState.blockPos.equals(lightSamplePos)
-            ? worldState.lightCoords : LevelRenderer.getLightCoords(clientLevel, lightSamplePos);
+            ? worldState.lightCoords : LightCoordsUtil.getLightCoords(clientLevel, lightSamplePos);
         submitParts(poseStack, submitNodeCollector, modelLocation, light,
             noCull ? WORLD_CUTOUT_NO_CULL_RENDER_TYPE : WORLD_CUTOUT_RENDER_TYPE,
             noCull ? WORLD_TRANSLUCENT_NO_CULL_RENDER_TYPE : WORLD_TRANSLUCENT_RENDER_TYPE, true,

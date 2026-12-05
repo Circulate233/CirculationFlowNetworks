@@ -35,9 +35,9 @@ jobs:
           version=$(./gradlew -q printModVersion)
           echo "mod_version=$version" >> "$GITHUB_OUTPUT"
 
-      - name: Upload 26.1.2 artifact
+      - name: Upload 26.2 artifact
         uses: actions/upload-artifact@v6
         with:
-          name: ${{ github.event.repository.name }}-26.1.2-${{ steps.props.outputs.mod_version }}
-          path: build/libs/circulation_networks-26.1.2-${{ steps.props.outputs.mod_version }}.jar
+          name: ${{ github.event.repository.name }}-26.2-${{ steps.props.outputs.mod_version }}
+          path: build/libs/circulation_networks-26.2-${{ steps.props.outputs.mod_version }}.jar
           if-no-files-found: error
