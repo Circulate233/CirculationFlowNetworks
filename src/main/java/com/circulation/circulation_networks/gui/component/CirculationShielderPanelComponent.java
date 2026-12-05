@@ -1,7 +1,7 @@
 package com.circulation.circulation_networks.gui.component;
 
+import net.minecraft.client.Minecraft;
 import com.circulation.circulation_networks.CirculationFlowNetworks;
-import com.circulation.circulation_networks.client.compat.FontCompat;
 import com.circulation.circulation_networks.container.ContainerCirculationShielder;
 import com.circulation.circulation_networks.gui.CFNBaseGui;
 import com.circulation.circulation_networks.gui.component.base.Component;
@@ -106,7 +106,7 @@ public class CirculationShielderPanelComponent extends Component implements Hori
     }
 
     private static String trimToWidth(String text, int width) {
-        return FontCompat.trimToWidth(text, width);
+        return Minecraft.getInstance().font.plainSubstrByWidth(text == null ? "" : text, width);
     }
 
     @Override

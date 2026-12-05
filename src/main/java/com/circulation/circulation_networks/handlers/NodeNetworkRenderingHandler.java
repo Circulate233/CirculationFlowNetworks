@@ -1,6 +1,5 @@
 package com.circulation.circulation_networks.handlers;
 
-import com.circulation.circulation_networks.client.compat.RenderSystemCompat;
 import com.circulation.circulation_networks.items.CirculationConfiguratorModeModel.InspectionMode;
 import com.circulation.circulation_networks.items.CirculationConfiguratorModeModel.ToolFunction;
 import com.circulation.circulation_networks.items.CirculationConfiguratorState;
@@ -139,7 +138,6 @@ public final class NodeNetworkRenderingHandler {
         mvStack.pushMatrix();
         mvStack.set(event.getModelViewMatrix());
         mvStack.translate((float) -doubleX, (float) -doubleY, (float) -doubleZ);
-        RenderSystemCompat.applyModelViewMatrix();
 
         if (showNodes) {
             for (var link : nodeLinks) {
@@ -164,7 +162,6 @@ public final class NodeNetworkRenderingHandler {
                 boolean alsoMachine = showMachines && machinePoss.contains(pos);
                 mvStack.pushMatrix();
                 mvStack.translate((float) pos.x, (float) pos.y, (float) pos.z);
-                RenderSystemCompat.applyModelViewMatrix();
                 if (alsoMachine) {
                     drawSphere(1.0f, 0.0f, 1.0f, SPHERE_GLOW_RADIUS, 0.3f);
                     drawSphere(1.0f, 0.0f, 1.0f, SPHERE_CORE_RADIUS, 0.9f);
@@ -173,7 +170,6 @@ public final class NodeNetworkRenderingHandler {
                     drawSphere(0.0f, 0.0f, 1.0f, SPHERE_CORE_RADIUS, 0.9f);
                 }
                 mvStack.popMatrix();
-                RenderSystemCompat.applyModelViewMatrix();
             }
         }
         if (showMachines) {
@@ -182,16 +178,13 @@ public final class NodeNetworkRenderingHandler {
                 if (distanceSqToPoint(doubleX, doubleY, doubleZ, pos) > MAX_RENDER_DISTANCE_SQ) continue;
                 mvStack.pushMatrix();
                 mvStack.translate((float) pos.x, (float) pos.y, (float) pos.z);
-                RenderSystemCompat.applyModelViewMatrix();
                 drawSphere(1.0f, 0.0f, 0.0f, SPHERE_GLOW_RADIUS, 0.3f);
                 drawSphere(1.0f, 0.0f, 0.0f, SPHERE_CORE_RADIUS, 0.9f);
                 mvStack.popMatrix();
-                RenderSystemCompat.applyModelViewMatrix();
             }
         }
 
         mvStack.popMatrix();
-        RenderSystemCompat.applyModelViewMatrix();
     }
 
     private record Line(Pos from, Pos to, int hash, double centerX, double centerY, double centerZ, double maxReachSq) {

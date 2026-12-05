@@ -5,7 +5,6 @@ import com.circulation.circulation_networks.api.hub.HubPermissionLevel;
 import com.circulation.circulation_networks.container.ContainerHub;
 import com.circulation.circulation_networks.manager.HubChannelManager;
 import com.circulation.circulation_networks.network.hub.HubCapabilitys;
-import com.circulation.circulation_networks.utils.HubPlatformServices;
 import com.circulation.circulation_networks.utils.Packet;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
@@ -64,7 +63,7 @@ public final class UpdateHubChannelPermission implements Packet<UpdateHubChannel
                 sender.getUUID(),
                 new UUID(message.mostSigBits, message.leastSigBits),
                 HubPermissionLevel.fromId(message.permissionId),
-                HubPlatformServices.INSTANCE.hasChannelManagementOverride(sender)
+                HubChannelManager.hasChannelManagementOverride(sender)
             );
         });
     }

@@ -3,8 +3,6 @@ package com.circulation.circulation_networks.pocket;
 import com.circulation.circulation_networks.api.node.NodeContext;
 import com.circulation.circulation_networks.api.node.NodeType;
 import com.circulation.circulation_networks.registry.NodeTypes;
-import com.circulation.circulation_networks.utils.BlockPosCompat;
-import com.circulation.circulation_networks.utils.NbtCompat;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.nbt.CompoundTag;
@@ -21,21 +19,21 @@ public record PocketNodeRecord(String dimensionId, BlockPos pos, NodeType<?> nod
         if (tag == null) {
             return null;
         }
-        if (!NbtCompat.contains(tag, "dim") || !NbtCompat.contains(tag, "pos") || !NbtCompat.contains(tag, "type")) {
+        if (!tag.contains("dim") || !tag.contains("pos") || !tag.contains("type")) {
             return null;
         }
-        NodeType<?> nodeType = NodeTypes.getById(NbtCompat.getStringOr(tag, "type", ""));
+        NodeType<?> nodeType = NodeTypes.getById(tag.getString("type").orElse(""));
         if (nodeType == null || !nodeType.allowsPocketNode()) {
             return null;
         }
-        String customName = NbtCompat.contains(tag, "customName") ? NbtCompat.getStringOr(tag, "customName", "") : null;
+        String customName = tag.contains("customName") ? tag.getString("customName").orElse("") : null;
         return new PocketNodeRecord(
-            NbtCompat.getStringOr(tag, "dim", "minecraft:overworld"),
-            BlockPosCompat.fromLong(NbtCompat.getLongOr(tag, "pos", 0L)),
+            tag.getString("dim").orElse("minecraft:overworld"),
+            BlockPos.of(tag.getLong("pos").orElse(0L)),
             nodeType,
-            deserializeFace(NbtCompat.contains(tag, "face") ? NbtCompat.getStringOr(tag, "face", "") : null),
+            deserializeFace(tag.contains("face") ? tag.getString("face").orElse("") : null),
             customName == null || customName.isEmpty() ? null : customName,
-            NbtCompat.contains(tag, "hostBlockId") ? NbtCompat.getStringOr(tag, "hostBlockId", "") : null
+            tag.contains("hostBlockId") ? tag.getString("hostBlockId").orElse("") : null
         );
     }
 
@@ -84,17 +82,17 @@ public record PocketNodeRecord(String dimensionId, BlockPos pos, NodeType<?> nod
 
     public CompoundTag serialize() {
         CompoundTag tag = new CompoundTag();
-        NbtCompat.putString(tag, "dim", dimensionId);
-        NbtCompat.putLong(tag, "pos", BlockPosCompat.toLong(pos));
-        NbtCompat.putString(tag, "type", nodeType.id());
+        tag.putString("dim", dimensionId);
+        tag.putLong("pos", pos.asLong());
+        tag.putString("type", nodeType.id());
         if (attachmentFace != null) {
-            NbtCompat.putString(tag, "face", serializeFace(attachmentFace));
+            tag.putString("face", serializeFace(attachmentFace));
         }
         if (customName != null && !customName.isEmpty()) {
-            NbtCompat.putString(tag, "customName", customName);
+            tag.putString("customName", customName);
         }
         if (hostBlockId != null && !hostBlockId.isEmpty()) {
-            NbtCompat.putString(tag, "hostBlockId", hostBlockId);
+            tag.putString("hostBlockId", hostBlockId);
         }
         return tag;
     }

@@ -11,8 +11,6 @@ import com.circulation.circulation_networks.manager.HubChannelManager;
 import com.circulation.circulation_networks.network.hub.HubChannel;
 import com.circulation.circulation_networks.network.hub.HubPluginCapability;
 import com.circulation.circulation_networks.registry.NodeTypes;
-import com.circulation.circulation_networks.utils.NbtCompat;
-import com.circulation.circulation_networks.utils.WorldResolveCompat;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Reference2ReferenceMap;
@@ -57,8 +55,8 @@ public final class HubNode extends Node implements IHubNode {
 
     public HubNode(CompoundTag tag) {
         super(NodeTypes.HUB, tag);
-        this.energyScope = NbtCompat.getDoubleOr(tag, "energyScope", 0.0D);
-        this.chargingScope = NbtCompat.getDoubleOr(tag, "chargingScope", 0.0D);
+        this.energyScope = tag.getDouble("energyScope").orElse(0.0D);
+        this.chargingScope = tag.getDouble("chargingScope").orElse(0.0D);
         this.energyScopeSq = energyScope * energyScope;
         this.chargingScopeSq = chargingScope * chargingScope;
         deserializeHubData(tag);
@@ -302,7 +300,7 @@ public final class HubNode extends Node implements IHubNode {
 
     private boolean shouldSyncChannelManager() {
         try {
-            return WorldResolveCompat.isServerWorld(getWorld());
+            return !getWorld().isClientSide();
         } catch (IllegalStateException ignored) {
             return false;
         }
@@ -342,11 +340,11 @@ public final class HubNode extends Node implements IHubNode {
     }
 
     private void deserializeHubData(CompoundTag nbt) {
-        permissionMode = PermissionMode.fromId(NbtCompat.getIntOr(nbt, "permissionMode", PermissionMode.PUBLIC.getId()));
+        permissionMode = PermissionMode.fromId(nbt.getInt("permissionMode").orElse(PermissionMode.PUBLIC.getId()));
 
         if (nbt.contains("ownerUUID")) {
             try {
-                owner = UUID.fromString(NbtCompat.getStringOr(nbt, "ownerUUID", ""));
+                owner = UUID.fromString(nbt.getString("ownerUUID").orElse(""));
             } catch (IllegalArgumentException ignored) {
                 owner = null;
             }
@@ -354,15 +352,15 @@ public final class HubNode extends Node implements IHubNode {
 
         explicitPermissions.clear();
         if (nbt.contains("hubPermissions")) {
-            ListTag permissionList = NbtCompat.getListOrEmpty(nbt, "hubPermissions");
+            ListTag permissionList = nbt.getList("hubPermissions").orElseGet(ListTag::new);
             for (int i = 0; i < permissionList.size(); i++) {
-                CompoundTag permissionNbt = NbtCompat.getCompoundOrEmpty(permissionList, i);
+                CompoundTag permissionNbt = permissionList.getCompound(i).orElseGet(CompoundTag::new);
                 if (!permissionNbt.contains("playerUUID")) {
                     continue;
                 }
                 try {
-                    UUID playerId = UUID.fromString(NbtCompat.getStringOr(permissionNbt, "playerUUID", ""));
-                    HubPermissionLevel permission = HubPermissionLevel.fromId(NbtCompat.getIntOr(permissionNbt, "permission", HubPermissionLevel.NONE.getId()));
+                    UUID playerId = UUID.fromString(permissionNbt.getString("playerUUID").orElse(""));
+                    HubPermissionLevel permission = HubPermissionLevel.fromId(permissionNbt.getInt("permission").orElse(HubPermissionLevel.NONE.getId()));
                     explicitPermissions.put(playerId, permission);
                 } catch (IllegalArgumentException ignored) {
                 }
@@ -371,12 +369,12 @@ public final class HubNode extends Node implements IHubNode {
 
         playerPreferences.clear();
         if (nbt.contains("chargingPreferences")) {
-            ListTag prefList = NbtCompat.getListOrEmpty(nbt, "chargingPreferences");
+            ListTag prefList = nbt.getList("chargingPreferences").orElseGet(ListTag::new);
             for (int i = 0; i < prefList.size(); i++) {
-                CompoundTag prefNbt = NbtCompat.getCompoundOrEmpty(prefList, i);
+                CompoundTag prefNbt = prefList.getCompound(i).orElseGet(CompoundTag::new);
                 if (prefNbt.contains("playerUUID")) {
                     try {
-                        UUID playerId = UUID.fromString(NbtCompat.getStringOr(prefNbt, "playerUUID", ""));
+                        UUID playerId = UUID.fromString(prefNbt.getString("playerUUID").orElse(""));
                         playerPreferences.put(playerId, ChargingPreference.deserialize(prefNbt));
                     } catch (IllegalArgumentException ignored) {
                     }

@@ -1,5 +1,10 @@
 package com.circulation.circulation_networks.network.nodes;
 
+import net.neoforged.neoforge.server.ServerLifecycleHooks;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.resources.Identifier;
+import net.minecraft.core.registries.Registries;
+
 import com.circulation.circulation_networks.api.IGrid;
 import com.circulation.circulation_networks.api.node.INode;
 import com.circulation.circulation_networks.api.node.NodeContext;
@@ -8,9 +13,6 @@ import com.circulation.circulation_networks.manager.MachineBindingIndex;
 import com.circulation.circulation_networks.math.Vec3d;
 import com.circulation.circulation_networks.math.Vec3i;
 import com.circulation.circulation_networks.registry.NodeTypes;
-import com.circulation.circulation_networks.utils.BlockPosCompat;
-import com.circulation.circulation_networks.utils.NbtCompat;
-import com.circulation.circulation_networks.utils.WorldResolveCompat;
 import it.unimi.dsi.fastutil.objects.Reference2DoubleMap;
 import it.unimi.dsi.fastutil.objects.Reference2DoubleOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
@@ -27,7 +29,6 @@ import org.jetbrains.annotations.Nullable;
 import java.lang.ref.WeakReference;
 import java.util.Objects;
 
-import static com.circulation.circulation_networks.utils.SideCompat.isServerWorld;
 
 public class Node implements INode {
 
@@ -53,19 +54,21 @@ public class Node implements INode {
 
     public Node(NodeType<?> nodeType, CompoundTag nbt) {
         this.nodeType = nodeType;
-        this.dimensionKey = NbtCompat.getStringOr(nbt, "dim", "minecraft:overworld");
-        this.world = new WeakReference<>(WorldResolveCompat.resolveWorld(dimensionKey));
-        this.pos = BlockPosCompat.fromLong(NbtCompat.getLongOr(nbt, "pos", 0L));
+        this.dimensionKey = nbt.getString("dim").orElse("minecraft:overworld");
+        var server = ServerLifecycleHooks.getCurrentServer();
+        this.world = new WeakReference<>(server == null || dimensionKey == null || dimensionKey.isEmpty()
+            ? null : server.getLevel(ResourceKey.create(Registries.DIMENSION, Identifier.parse(dimensionKey))));
+        this.pos = BlockPos.of(nbt.getLong("pos").orElse(0L));
         this.vec3d = Vec3d.ofCenter(new Vec3i(pos.getX(), pos.getY(), pos.getZ()));
-        this.linkScope = NbtCompat.getDoubleOr(nbt, "linkScope", 0.0D);
+        this.linkScope = nbt.getDouble("linkScope").orElse(0.0D);
         this.linkScopeSq = linkScope * linkScope;
-        this.visualId = normalizeVisualId(NbtCompat.contains(nbt, "visualId") ? NbtCompat.getStringOr(nbt, "visualId", "") : null);
-        this.customName = normalizeCustomName(NbtCompat.contains(nbt, "customName") ? NbtCompat.getStringOr(nbt, "customName", "") : null);
+        this.visualId = normalizeVisualId(nbt.contains("visualId") ? nbt.getString("visualId").orElse("") : null);
+        this.customName = normalizeCustomName(nbt.contains("customName") ? nbt.getString("customName").orElse("") : null);
     }
 
     public Node(NodeType<?> nodeType, NodeContext context, double linkScope) {
         this.nodeType = nodeType;
-        this.dimensionKey = WorldResolveCompat.getDimensionId(context.getWorld());
+        this.dimensionKey = context.getWorld().dimension().identifier().toString();
         this.world = new WeakReference<>(context.getWorld());
         this.pos = context.getPos();
         this.vec3d = Vec3d.ofCenter(new Vec3i(pos.getX(), pos.getY(), pos.getZ()));
@@ -98,7 +101,7 @@ public class Node implements INode {
     }
 
     private static NodeType<?> resolveNodeType(CompoundTag nbt) {
-        NodeType<?> resolved = NodeTypes.getById(NbtCompat.getStringOr(nbt, "type", ""));
+        NodeType<?> resolved = NodeTypes.getById(nbt.getString("type").orElse(""));
         return resolved != null ? resolved : NodeTypes.RELAY_NODE;
     }
 
@@ -130,7 +133,7 @@ public class Node implements INode {
         }
         boolean oldActive = this.active;
         IGrid oldGrid = grid;
-        if (isServerWorld(getWorld())) {
+        if (!getWorld().isClientSide()) {
             MachineBindingIndex.INSTANCE.onNodeActiveChanged(this, oldActive, active, oldGrid);
         }
         this.active = active;
@@ -143,18 +146,18 @@ public class Node implements INode {
     @Override
     public CompoundTag serialize() {
         var nbt = new CompoundTag();
-        NbtCompat.putString(nbt, "type", nodeType.id());
-        NbtCompat.putLong(nbt, "pos", BlockPosCompat.toLong(pos));
-        NbtCompat.putString(nbt, "dim", dimensionKey);
+        nbt.putString("type", nodeType.id());
+        nbt.putLong("pos", pos.asLong());
+        nbt.putString("dim", dimensionKey);
         var list = new ListTag();
-        neighbors.forEach(neighbor -> list.add(LongTag.valueOf(BlockPosCompat.toLong(neighbor.getPos()))));
+        neighbors.forEach(neighbor -> list.add(LongTag.valueOf(neighbor.getPos().asLong())));
         nbt.put("neighbors", list);
-        NbtCompat.putDouble(nbt, "linkScope", linkScope);
+        nbt.putDouble("linkScope", linkScope);
         if (!visualId.isEmpty()) {
-            NbtCompat.putString(nbt, "visualId", visualId);
+            nbt.putString("visualId", visualId);
         }
         if (customName != null) {
-            NbtCompat.putString(nbt, "customName", customName);
+            nbt.putString("customName", customName);
         }
         return nbt;
     }
@@ -164,7 +167,9 @@ public class Node implements INode {
         if (cachedWorld != null) {
             return cachedWorld;
         }
-        var resolvedWorld = WorldResolveCompat.resolveWorld(dimensionKey);
+        var server = ServerLifecycleHooks.getCurrentServer();
+        var resolvedWorld = server == null || dimensionKey == null || dimensionKey.isEmpty()
+            ? null : server.getLevel(ResourceKey.create(Registries.DIMENSION, Identifier.parse(dimensionKey)));
         if (resolvedWorld != null) {
             return resolvedWorld;
         }
@@ -212,7 +217,7 @@ public class Node implements INode {
         if (oldGrid == grid) {
             return;
         }
-        if (isServerWorld(getWorld())) {
+        if (!getWorld().isClientSide()) {
             MachineBindingIndex.INSTANCE.onNodeGridChanged(this, oldGrid, grid);
         }
         this.grid = grid;

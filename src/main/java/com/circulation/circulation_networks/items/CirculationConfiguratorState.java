@@ -2,7 +2,6 @@ package com.circulation.circulation_networks.items;
 
 import com.circulation.circulation_networks.items.CirculationConfiguratorModeModel.ToolFunction;
 import com.circulation.circulation_networks.utils.Functions;
-import com.circulation.circulation_networks.utils.NbtCompat;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.core.component.DataComponents;
@@ -55,7 +54,7 @@ public final class CirculationConfiguratorState {
     }
 
     private static int getInt(CompoundTag nbt, String key) {
-        return NbtCompat.getIntOr(nbt, key, 0);
+        return nbt.getInt(key).orElse(0);
     }
 
     private static void putInt(CompoundTag nbt, String key, int value) {

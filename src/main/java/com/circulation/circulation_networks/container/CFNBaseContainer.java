@@ -1,5 +1,11 @@
 package com.circulation.circulation_networks.container;
 
+import com.circulation.circulation_networks.utils.SyncSender;
+import com.circulation.circulation_networks.CirculationFlowNetworks;
+import com.circulation.circulation_networks.packets.ContainerValueConfig;
+import com.circulation.circulation_networks.packets.ContainerProgressBar;
+import net.minecraft.server.level.ServerPlayer;
+
 import com.circulation.circulation_networks.utils.GuiSyncManager;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectList;
@@ -16,6 +22,7 @@ public abstract class CFNBaseContainer extends AbstractContainerMenu {
 
     protected final Player player;
     private final GuiSyncManager guiSyncManager = new GuiSyncManager();
+    private final SyncSender syncSender = createSyncSender();
     private final ObjectList<LayoutEntry> layouts = new ObjectArrayList<>();
 
     {
@@ -41,18 +48,18 @@ public abstract class CFNBaseContainer extends AbstractContainerMenu {
     }
 
     private void registerLayoutInternal(ComponentSlotLayout layout, boolean isPlayerInventory) {
-        int start = ContainerMenuCompat.getSlotCount(this);
-        layout.registerInto(slot -> ContainerMenuCompat.addSlot(this, slot));
-        int end = ContainerMenuCompat.getSlotCount(this);
+        int start = slots.size();
+        layout.registerInto(this::addSlot);
+        int end = slots.size();
         layouts.add(new LayoutEntry(layout, start, end, isPlayerInventory));
     }
 
     @Override
     public @NotNull ItemStack quickMoveStack(@NotNull Player playerIn, int index) {
-        Slot slot = ContainerMenuCompat.getSlot(this, index);
-        if (slot == null || !ContainerMenuCompat.hasItem(slot)) return ItemStack.EMPTY;
+        Slot slot = slots.get(index);
+        if (slot == null || !slot.hasItem()) return ItemStack.EMPTY;
 
-        ItemStack stack = ContainerMenuCompat.getItem(slot);
+        ItemStack stack = slot.getItem();
         ItemStack result = stack.copy();
 
         if (slot instanceof FilterComponentSlot) return result;
@@ -70,49 +77,41 @@ public abstract class CFNBaseContainer extends AbstractContainerMenu {
         if (slot instanceof OutputComponentSlot) {
             for (LayoutEntry e : layouts) {
                 if (e.isPlayerInventory) {
-                    merged = mergeStack(stack, e.start, e.end, true);
+                    merged = moveItemStackTo(stack, e.start, e.end, true);
                     if (merged) break;
                 }
             }
-            if (merged) ContainerMenuCompat.onQuickTransfer(slot, stack, result);
+            if (merged) slot.onQuickCraft(stack, result);
         } else if (source != null && source.isPlayerInventory) {
             for (LayoutEntry e : layouts) {
                 if (!e.isPlayerInventory) {
-                    merged = mergeStack(stack, e.start, e.end, false);
+                    merged = moveItemStackTo(stack, e.start, e.end, false);
                     if (merged) break;
                 }
             }
         } else {
             for (LayoutEntry e : layouts) {
                 if (e.isPlayerInventory) {
-                    merged = mergeStack(stack, e.start, e.end, false);
+                    merged = moveItemStackTo(stack, e.start, e.end, false);
                     if (merged) break;
                 }
             }
         }
 
         if (!merged) return ItemStack.EMPTY;
-        ContainerMenuCompat.updateSlotAfterTransfer(slot, stack);
+        if (stack.isEmpty()) {
+            slot.set(ItemStack.EMPTY);
+        } else {
+            slot.setChanged();
+        }
         if (stack.getCount() == result.getCount()) return ItemStack.EMPTY;
         slot.onTake(playerIn, stack);
         return result;
     }
 
-    private boolean mergeStack(ItemStack stack, int start, int end, boolean reverseDirection) {
-        return ContainerMenuCompat.moveItemStack(this, stack, start, end, reverseDirection);
-    }
-
-    void cfnAddSlot(Slot slot) {
-        addSlot(slot);
-    }
-
-    boolean cfnMoveItemStack(ItemStack stack, int start, int end, boolean reverseDirection) {
-        return moveItemStackTo(stack, start, end, reverseDirection);
-    }
-
     private boolean handleFilterSlotClick(int slotId, int button, ContainerInput clickType, ItemStack carried) {
-        if (slotId < 0 || slotId >= ContainerMenuCompat.getSlotCount(this)) return false;
-        Slot slot = ContainerMenuCompat.getSlot(this, slotId);
+        if (slotId < 0 || slotId >= slots.size()) return false;
+        Slot slot = slots.get(slotId);
         if (!(slot instanceof FilterComponentSlot)) return false;
         if (clickType == ContainerInput.PICKUP) {
             ((FilterComponentSlot) slot).ghostClickWith(carried, button);
@@ -134,7 +133,7 @@ public abstract class CFNBaseContainer extends AbstractContainerMenu {
     @Override
     public void broadcastChanges() {
         if (isServer()) {
-            ContainerSyncCompat.detectAndSendChanges(this, guiSyncManager);
+            guiSyncManager.detectAndSendChanges(syncSender);
         }
         super.broadcastChanges();
     }
@@ -173,5 +172,58 @@ public abstract class CFNBaseContainer extends AbstractContainerMenu {
 
 
     private record LayoutEntry(ComponentSlotLayout layout, int start, int end, boolean isPlayerInventory) {
+    }
+
+    private SyncSender createSyncSender() {
+        return new SyncSender() {
+            @Override
+            public void sendInt(int channel, int value) {
+                sendProgress(channel, value);
+            }
+
+            @Override
+            public void sendLong(int channel, long value) {
+                sendProgress(channel, value);
+            }
+
+            @Override
+            public void sendByte(int channel, byte value) {
+                sendProgress(channel, value);
+            }
+
+            @Override
+            public void sendShort(int channel, short value) {
+                sendProgress(channel, value);
+            }
+
+            @Override
+            public void sendString(int channel, String value) {
+                if (CFNBaseContainer.this.player instanceof ServerPlayer player) {
+                    CirculationFlowNetworks.sendToPlayer(
+                        new ContainerValueConfig((short) channel, value),
+                        player
+                    );
+                }
+            }
+
+            @Override
+            public void sendBytes(int channel, byte[] value) {
+                if (CFNBaseContainer.this.player instanceof ServerPlayer player) {
+                    CirculationFlowNetworks.sendToPlayer(
+                        new ContainerValueConfig((short) channel, value),
+                        player
+                    );
+                }
+            }
+
+            private void sendProgress(int channel, long value) {
+                if (CFNBaseContainer.this.player instanceof ServerPlayer player) {
+                    CirculationFlowNetworks.sendToPlayer(
+                        new ContainerProgressBar((short) channel, value),
+                        player
+                    );
+                }
+            }
+        };
     }
 }

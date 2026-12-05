@@ -10,7 +10,6 @@ import it.unimi.dsi.fastutil.longs.LongSets;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import java.util.UUID;
-import com.circulation.circulation_networks.utils.NbtCompat;
 
 
 public final class LongDistanceRelayNode extends Node {
@@ -76,7 +75,7 @@ public final class LongDistanceRelayNode extends Node {
 
     public void readLinkData(CompoundTag tag) {
         persistentState = true;
-        String id = NbtCompat.getStringOr(tag, "relayId", "");
+        String id = tag.getString("relayId").orElse("");
         if (!id.isEmpty()) {
             try {
                 relayId = UUID.fromString(id);
@@ -86,11 +85,11 @@ public final class LongDistanceRelayNode extends Node {
             }
         }
         peers.clear();
-        ListTag list = NbtCompat.getListOrEmpty(tag, "relayPeers");
+        ListTag list = tag.getList("relayPeers").orElseGet(ListTag::new);
         for (int i = 0; i < list.size(); i++) {
-            CompoundTag entry = NbtCompat.getCompoundOrEmpty(list, i);
+            CompoundTag entry = list.getCompound(i).orElseGet(CompoundTag::new);
             try {
-                peers.put(NbtCompat.getLongOr(entry, "pos", 0L), UUID.fromString(NbtCompat.getStringOr(entry, "id", "")));
+                peers.put(entry.getLong("pos").orElse(0L), UUID.fromString(entry.getString("id").orElse("")));
             } catch (IllegalArgumentException ignored) {
                 // Ignore malformed saved peers independently.
             }

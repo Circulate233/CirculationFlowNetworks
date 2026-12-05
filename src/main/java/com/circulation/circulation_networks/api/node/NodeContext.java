@@ -1,8 +1,7 @@
 package com.circulation.circulation_networks.api.node;
 
-import com.circulation.circulation_networks.utils.WorldResolveCompat;
-
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.level.Level;
 
 import org.jetbrains.annotations.NotNull;
@@ -35,7 +34,7 @@ public final class NodeContext {
     }
 
     private static String resolveVisualId(Level world, BlockPos pos) {
-        return WorldResolveCompat.getBlockVisualId(world, pos);
+        return BuiltInRegistries.BLOCK.getKey(world.getBlockState(pos).getBlock()).toString();
     }
 
     public @NotNull Level getWorld() {

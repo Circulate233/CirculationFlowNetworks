@@ -1,7 +1,6 @@
 package com.circulation.circulation_networks.handlers;
 
 import com.circulation.circulation_networks.api.ICirculationShielderBlockEntity;
-import com.circulation.circulation_networks.client.compat.RenderSystemCompat;
 import com.circulation.circulation_networks.utils.AnimationUtils;
 import com.circulation.circulation_networks.utils.RenderingUtils;
 import com.mojang.blaze3d.systems.RenderSystem;
@@ -72,7 +71,6 @@ public final class CirculationShielderRenderingHandler {
         modelViewStack.set(cachedEventViewMatrix);
 
         modelViewStack.translate((float) -playerX, (float) -playerY, (float) -playerZ);
-        RenderSystemCompat.applyModelViewMatrix();
 
         try {
             int scope = shielder.getScope();
@@ -93,7 +91,6 @@ public final class CirculationShielderRenderingHandler {
             );
         } finally {
             modelViewStack.popMatrix();
-            RenderSystemCompat.applyModelViewMatrix();
         }
     }
 

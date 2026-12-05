@@ -1,6 +1,5 @@
 package com.circulation.circulation_networks.inventory;
 
-import com.circulation.circulation_networks.utils.NbtCompat;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.util.ProblemReporter;
@@ -285,7 +284,7 @@ public class CFNInternalInventory extends ItemStacksResourceHandler implements I
 
     public void readFromNBT(final CompoundTag data, final String name, HolderLookup.Provider provider) {
         if (data.contains(name)) {
-            readFromNBT(NbtCompat.getCompoundOrEmpty(data, name), provider);
+            readFromNBT(data.getCompound(name).orElseGet(CompoundTag::new), provider);
         }
     }
 

@@ -1,7 +1,6 @@
 package com.circulation.circulation_networks.handlers;
 
 import com.circulation.circulation_networks.client.render.ClientAnimationTicker;
-import com.circulation.circulation_networks.utils.WorldResolveCompat;
 import com.mojang.blaze3d.pipeline.BlendFunction;
 import com.mojang.blaze3d.pipeline.ColorTargetState;
 import com.mojang.blaze3d.pipeline.RenderPipeline;
@@ -83,7 +82,7 @@ public final class NodeHighlightRenderingHandler {
         if (mc.level == null || mc.player == null || targetPos == null) {
             return;
         }
-        if (!WorldResolveCompat.getDimensionId(mc.level).equals(targetDimId)) {
+        if (!mc.level.dimension().identifier().toString().equals(targetDimId)) {
             return;
         }
         long clientTick = ClientAnimationTicker.ticks();

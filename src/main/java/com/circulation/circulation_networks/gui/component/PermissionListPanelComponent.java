@@ -5,7 +5,6 @@ import com.circulation.circulation_networks.api.hub.ChannelSnapshotEntry;
 import com.circulation.circulation_networks.api.hub.HubPermissionLevel;
 import com.circulation.circulation_networks.api.hub.PermissionSnapshotEntry;
 import com.circulation.circulation_networks.api.hub.PermissionSnapshotList;
-import com.circulation.circulation_networks.client.compat.GuiGraphicsCompat;
 import com.circulation.circulation_networks.container.ContainerHub;
 import com.circulation.circulation_networks.gui.CFNBaseGui;
 import com.circulation.circulation_networks.gui.component.base.Component;
@@ -135,7 +134,6 @@ public final class PermissionListPanelComponent extends DraggableComponent imple
 
     @Override
     protected void render(int mouseX, int mouseY, float partialTicks) {
-        restoreGuiRenderState();
         renderPanelFallback();
         renderSearchBox();
 
@@ -167,7 +165,6 @@ public final class PermissionListPanelComponent extends DraggableComponent imple
             if (guiGraphics != null) {
                 guiGraphics.disableScissor();
             }
-            restoreGuiRenderState();
         }
     }
 
@@ -190,7 +187,6 @@ public final class PermissionListPanelComponent extends DraggableComponent imple
             if (guiGraphics != null) {
                 guiGraphics.fill(getAbsoluteX(), getAbsoluteY(), getAbsoluteX() + width, getAbsoluteY() + height, 0xCC1E3447);
             }
-            restoreGuiRenderState();
         }
     }
 
@@ -201,7 +197,6 @@ public final class PermissionListPanelComponent extends DraggableComponent imple
     }
 
     private void renderEntry(PermissionSnapshotEntry entry, boolean expanded, int x, int y, int mouseX, int mouseY) {
-        restoreGuiRenderState();
         String sprite = expanded ? "permission_entry_expanded" : "permission_entry_collapsed";
         if (ComponentAtlas.INSTANCE.getRegion(sprite) != null) {
             renderAtlasSprite(sprite, x, y, ENTRY_WIDTH, expanded ? ENTRY_EXPANDED_HEIGHT : ENTRY_COLLAPSED_HEIGHT);
@@ -210,7 +205,6 @@ public final class PermissionListPanelComponent extends DraggableComponent imple
             if (guiGraphics != null) {
                 guiGraphics.fill(x, y, x + ENTRY_WIDTH, y + (expanded ? ENTRY_EXPANDED_HEIGHT : ENTRY_COLLAPSED_HEIGHT), 0xCC314E64);
             }
-            restoreGuiRenderState();
         }
 
         drawCenteredText(trimToWidth(entry.name()), x + 4, alignTextY(y, ENTRY_COLLAPSED_HEIGHT));
@@ -226,7 +220,6 @@ public final class PermissionListPanelComponent extends DraggableComponent imple
     }
 
     private void renderPermissionButton(int x, int y, HubPermissionLevel buttonPermission, HubPermissionLevel currentPermission, boolean enabled) {
-        restoreGuiRenderState();
         boolean active = currentPermission == buttonPermission;
         String sprite = active ? "switch_marker_on" : "switch_marker_off";
         if (ComponentAtlas.INSTANCE.getRegion(sprite) != null) {
@@ -235,7 +228,6 @@ public final class PermissionListPanelComponent extends DraggableComponent imple
     }
 
     private void renderToggleButton(boolean expanded, int x, int y, int mouseX, int mouseY) {
-        restoreGuiRenderState();
         boolean hovered = mouseX >= x && mouseX < x + TOGGLE_SIZE && mouseY >= y && mouseY < y + TOGGLE_SIZE;
         String sprite = expanded
             ? (hovered ? "permission_toggle_on_hovered" : "permission_toggle_on")
@@ -379,7 +371,7 @@ public final class PermissionListPanelComponent extends DraggableComponent imple
             return;
         }
         int drawX = x + Math.max(0, (PermissionListPanelComponent.NAME_WIDTH - mc.font.width(text)) / 2);
-        GuiGraphicsCompat.drawString(guiGraphics, mc.font, text, drawX, y, 0xE8F6FF, false);
+        guiGraphics.text(mc.font, text, drawX, y, 0xFFE8F6FF, false);
     }
 
     private String trimToWidth(String text) {

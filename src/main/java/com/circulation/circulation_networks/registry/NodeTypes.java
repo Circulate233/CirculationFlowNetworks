@@ -1,5 +1,10 @@
 package com.circulation.circulation_networks.registry;
 
+import net.neoforged.neoforge.server.ServerLifecycleHooks;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.resources.Identifier;
+import net.minecraft.core.registries.Registries;
+
 import com.circulation.circulation_networks.CFNConfig;
 import com.circulation.circulation_networks.api.NodeCreator;
 import com.circulation.circulation_networks.api.NodeDeserializer;
@@ -13,8 +18,6 @@ import com.circulation.circulation_networks.network.nodes.PortNode;
 import com.circulation.circulation_networks.network.nodes.machine_node.ConsumerNode;
 import com.circulation.circulation_networks.network.nodes.machine_node.GeneratorNode;
 import com.circulation.circulation_networks.network.nodes.machine_node.StorageNode;
-import com.circulation.circulation_networks.utils.NbtCompat;
-import com.circulation.circulation_networks.utils.WorldResolveCompat;
 import it.unimi.dsi.fastutil.objects.Object2ReferenceMap;
 import it.unimi.dsi.fastutil.objects.Object2ReferenceOpenHashMap;
 import net.minecraft.nbt.CompoundTag;
@@ -69,11 +72,11 @@ public final class NodeTypes {
         if (!tag.contains("type")) {
             return null;
         }
-        if (!tag.contains("dim") || !isRegisteredDimension(NbtCompat.getStringOr(tag, "dim", ""))) {
+        if (!tag.contains("dim") || !isRegisteredDimension(tag.getString("dim").orElse(""))) {
             return null;
         }
 
-        NodeDeserializer deserializer = DESERIALIZERS_BY_TYPE_ID.get(NbtCompat.getStringOr(tag, "type", ""));
+        NodeDeserializer deserializer = DESERIALIZERS_BY_TYPE_ID.get(tag.getString("type").orElse(""));
         return deserializer == null ? null : deserializer.apply(tag);
     }    public static final NodeType<PortNode> PORT_NODE = type("port_node", PortNode.class, true, PortNode::new,
         ctx -> new PortNode(ctx, CFNConfig.NODE.portNode.energyScope, CFNConfig.NODE.portNode.linkScope));
@@ -95,7 +98,8 @@ public final class NodeTypes {
     }
 
     private static boolean isRegisteredDimension(String dimKey) {
-        return WorldResolveCompat.isRegisteredDimension(dimKey);
+        var server = ServerLifecycleHooks.getCurrentServer();
+        return server != null && server.getLevel(ResourceKey.create(Registries.DIMENSION, Identifier.parse(dimKey))) != null;
     }
 
     private record SimpleNodeType<N extends INode>(String id, Class<N> nodeClass,

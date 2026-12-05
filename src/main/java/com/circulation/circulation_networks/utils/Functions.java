@@ -47,7 +47,7 @@ public final class Functions {
     }
 
     public static boolean isChunkLoaded(Level world, int chunkX, int chunkZ) {
-        return WorldResolveCompat.isChunkLoaded(world, chunkX, chunkZ);
+        return world.getChunkSource().hasChunk(chunkX, chunkZ);
     }
 
     public static boolean isChunkLoaded(Level world, BlockPos pos) {

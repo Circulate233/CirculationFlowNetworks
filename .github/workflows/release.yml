@@ -33,15 +33,11 @@ jobs:
       - name: Resolve release metadata
         run: |
           mod_id=$(grep -E '^mod_id' gradle.properties | cut -d'=' -f2 | tr -d ' ')
-          mod_version=$(grep -E '^mod_version' gradle.properties | cut -d'=' -f2 | tr -d ' ')
-
-          # gradle.properties is the single source of truth for the version, the tag only triggers.
-          # The -26.1.2 suffix keeps this branch's tags distinct from the main line's: git tags are
-          # repository wide, so a bare v<version> is already taken by a main line release.
-          if [ "${GITHUB_REF_NAME}" != "v${mod_version}-26.1.2" ]; then
-            echo "::error::Tag ${GITHUB_REF_NAME} must be v${mod_version}-26.1.2 (mod_version in gradle.properties is ${mod_version})."
+          if [[ ! "${GITHUB_REF_NAME}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-26\.1\.2$ ]]; then
+            echo "::error::Expected a v<major>.<minor>.<patch>-26.1.2 release tag."
             exit 1
           fi
+          mod_version="${GITHUB_REF_NAME#v}"
 
           {
             echo "MOD_ID=${mod_id}"

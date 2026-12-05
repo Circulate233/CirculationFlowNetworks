@@ -1,5 +1,9 @@
 package com.circulation.circulation_networks.manager;
 
+import net.neoforged.neoforge.server.ServerLifecycleHooks;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.core.registries.Registries;
+
 import com.circulation.circulation_networks.CirculationFlowNetworks;
 import com.circulation.circulation_networks.api.API;
 import com.circulation.circulation_networks.api.INodeBlockEntity;
@@ -12,7 +16,6 @@ import com.circulation.circulation_networks.pocket.PocketNodeRecord;
 import com.circulation.circulation_networks.registry.NodeTypes;
 import com.circulation.circulation_networks.registry.PocketNodeItems;
 import com.circulation.circulation_networks.utils.Functions;
-import com.circulation.circulation_networks.utils.WorldResolveCompat;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
@@ -37,7 +40,6 @@ import org.jetbrains.annotations.Nullable;
 import java.io.File;
 import java.util.Objects;
 
-import static com.circulation.circulation_networks.utils.WorldResolveCompat.isClientWorld;
 
 @SuppressWarnings("resource")
 public final class PocketNodeManager {
@@ -137,11 +139,11 @@ public final class PocketNodeManager {
     }
 
     private static @Nullable Level resolveWorld(String dimId) {
-        return WorldResolveCompat.resolveWorld(dimId);
-    }
-
-    private static String getDimensionId(Level world) {
-        return world.dimension().identifier().toString();
+        var server = ServerLifecycleHooks.getCurrentServer();
+        if (server == null || dimId == null || dimId.isEmpty()) {
+            return null;
+        }
+        return server.getLevel(ResourceKey.create(Registries.DIMENSION, Identifier.parse(dimId)));
     }
 
     private static boolean isHostChunkLoaded(Level world, BlockPos pos) {
@@ -259,10 +261,10 @@ public final class PocketNodeManager {
     }
 
     public void onChunkLoad(Level world, int chunkX, int chunkZ) {
-        if (!loaded || isClientWorld(world)) {
+        if (!loaded || world.isClientSide()) {
             return;
         }
-        String dimId = getDimensionId(world);
+        String dimId = world.dimension().identifier().toString();
         long chunkCoord = Functions.mergeChunkCoords(chunkX, chunkZ);
 
         LongSet activePositions = getChunkPositions(activeChunkIndex.get(dimId), chunkCoord);
@@ -300,11 +302,11 @@ public final class PocketNodeManager {
     }
 
     public RegisterPocketNodeResult registerPocketNodeDetailed(Level world, BlockPos pos, NodeType<?> nodeType, @Nullable Direction attachmentFace, @Nullable String customName) {
-        if (isClientWorld(world) || nodeType == null || !nodeType.allowsPocketNode() || NodeTypes.getById(nodeType.id()) != nodeType) {
+        if (world.isClientSide() || nodeType == null || !nodeType.allowsPocketNode() || NodeTypes.getById(nodeType.id()) != nodeType) {
             return RegisterPocketNodeResult.FAILED;
         }
 
-        String dimId = getDimensionId(world);
+        String dimId = world.dimension().identifier().toString();
         long posLong = pos.asLong();
         if (hasActiveHost(dimId, posLong) || pendingHosts.contains(dimId, posLong)) {
             return RegisterPocketNodeResult.OCCUPIED;
@@ -334,7 +336,7 @@ public final class PocketNodeManager {
         if (!loaded) {
             return false;
         }
-        String dimId = getDimensionId(world);
+        String dimId = world.dimension().identifier().toString();
         long posLong = pos.asLong();
         PocketNodeHost activeHost = removeActiveHost(dimId, posLong);
         if (activeHost != null) {
@@ -359,18 +361,18 @@ public final class PocketNodeManager {
     }
 
     public void onHostBlockBroken(Level world, BlockPos pos) {
-        if (!loaded || isClientWorld(world)) {
+        if (!loaded || world.isClientSide()) {
             return;
         }
         onHostBlockStateChanged(world, pos);
     }
 
     public void onHostBlockStateChanged(Level world, BlockPos pos) {
-        if (!loaded || isClientWorld(world)) {
+        if (!loaded || world.isClientSide()) {
             return;
         }
         if (activeHosts.isEmpty() && pendingHosts.isEmpty()) return;
-        String dimId = getDimensionId(world);
+        String dimId = world.dimension().identifier().toString();
         long posLong = pos.asLong();
 
         Long2ObjectMap<PocketNodeHost> activeDimMap = activeHosts.get(dimId);
@@ -416,10 +418,10 @@ public final class PocketNodeManager {
     }
 
     public boolean isActivePocketNode(Level world, BlockPos pos, @Nullable NodeType<?> nodeType) {
-        if (!loaded || world == null || isClientWorld(world)) {
+        if (!loaded || world == null || world.isClientSide()) {
             return false;
         }
-        return isActivePocketNode(getDimensionId(world), pos, nodeType);
+        return isActivePocketNode(world.dimension().identifier().toString(), pos, nodeType);
     }
 
     public boolean isActivePocketNode(String dimId, BlockPos pos, @Nullable NodeType<?> nodeType) {
@@ -592,10 +594,10 @@ public final class PocketNodeManager {
     private void recoverPocketHostsFromLoadedNodes() {
         for (INode node : new ObjectArrayList<>(NetworkManager.INSTANCE.getActiveNodes())) {
             var world = node.getWorld();
-            if (world == null || isClientWorld(world) || !isRecoverablePocketNode(world, node)) {
+            if (world == null || world.isClientSide() || !isRecoverablePocketNode(world, node)) {
                 continue;
             }
-            String dimId = getDimensionId(world);
+            String dimId = world.dimension().identifier().toString();
             long posLong = node.getPos().asLong();
             if (hasActiveHost(dimId, posLong) || pendingHosts.contains(dimId, posLong)) {
                 continue;

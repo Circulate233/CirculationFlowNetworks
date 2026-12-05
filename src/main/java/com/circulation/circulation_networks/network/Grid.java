@@ -1,12 +1,13 @@
 package com.circulation.circulation_networks.network;
 
+import net.minecraft.nbt.LongTag;
+import net.minecraft.core.UUIDUtil;
 import com.circulation.circulation_networks.api.IGrid;
 import com.circulation.circulation_networks.api.node.IHubNode;
 import com.circulation.circulation_networks.api.node.INode;
 import com.circulation.circulation_networks.manager.EnergyMachineManager;
 import com.circulation.circulation_networks.manager.GridParticipantIndex;
 import com.circulation.circulation_networks.registry.NodeTypes;
-import com.circulation.circulation_networks.utils.NbtCompat;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.longs.Long2ReferenceOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
@@ -32,12 +33,12 @@ public final class Grid implements IGrid {
     }
 
     public static Grid deserialize(CompoundTag nbt) {
-        UUID id = NbtCompat.getUuidOrNull(nbt, "id");
+        UUID id = nbt.getIntArray("id").map(UUIDUtil::uuidFromIntArray).orElse(null);
         if (id == null) {
             throw new IllegalArgumentException("Missing UUID tag: id");
         }
         var grid = new Grid(id);
-        var list = NbtCompat.getListOrEmpty(nbt, "nodes");
+        var list = nbt.getList("nodes").orElseGet(ListTag::new);
 
         var posMap = new Long2ReferenceOpenHashMap<INode>();
         for (var nbtBase : list) {
@@ -47,7 +48,7 @@ public final class Grid implements IGrid {
                 node.setGrid(grid);
                 node.setActive(true);
                 grid.nodes.add(node);
-                posMap.put(NbtCompat.getLongOr(nodeNbt, "pos", 0L), node);
+                posMap.put(nodeNbt.getLong("pos").orElse(0L), node);
                 if (node instanceof IHubNode hub) {
                     grid.setHubNode(hub);
                 }
@@ -55,11 +56,11 @@ public final class Grid implements IGrid {
         }
         for (var nbtBase : list) {
             var nodeNbt = (CompoundTag) nbtBase;
-            var node = posMap.get(NbtCompat.getLongOr(nodeNbt, "pos", 0L));
+            var node = posMap.get(nodeNbt.getLong("pos").orElse(0L));
             if (node == null) continue;
-            var neighborList = NbtCompat.getListOrEmpty(nodeNbt, "neighbors");
+            var neighborList = nodeNbt.getList("neighbors").orElseGet(ListTag::new);
             for (var nb : neighborList) {
-                var neighbor = posMap.get(NbtCompat.getLongValue(nb));
+                var neighbor = posMap.get((nb instanceof LongTag longTag ? longTag.longValue() : 0L));
                 if (neighbor != null) {
                     node.addNeighbor(neighbor);
                 }
@@ -116,7 +117,7 @@ public final class Grid implements IGrid {
     public CompoundTag serialize() {
         var nbt = new CompoundTag();
         var list = new ListTag();
-        NbtCompat.putUuid(nbt, "id", id);
+        nbt.putIntArray("id", UUIDUtil.uuidToIntArray(id));
         if (!nodes.isEmpty()) {
             for (var node : nodes) {
                 nbt.putString("dim", node.getDimensionId());

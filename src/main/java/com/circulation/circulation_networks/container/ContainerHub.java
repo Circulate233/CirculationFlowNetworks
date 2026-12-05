@@ -8,7 +8,6 @@ import com.circulation.circulation_networks.api.node.IHubNode;
 import com.circulation.circulation_networks.manager.HubChannelManager;
 import com.circulation.circulation_networks.network.hub.HubCapabilitys;
 import com.circulation.circulation_networks.utils.GuiSync;
-import com.circulation.circulation_networks.utils.HubPlatformServices;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.MenuType;
 import org.jetbrains.annotations.NotNull;
@@ -126,9 +125,9 @@ public class ContainerHub extends CFNBaseContainer {
                 onlinePlayersSnapshot = EMPTY_PERMISSION_SNAPSHOT.clone();
             }
             onlinePlayersChannelVersion = channelSnapshotVersion;
-            onlinePlayersPlatformVersion = HubPlatformServices.INSTANCE.getOnlinePlayersVersion();
+            onlinePlayersPlatformVersion = HubChannelManager.INSTANCE.getOnlinePlayersVersion();
         } else {
-            long platformVersion = HubPlatformServices.INSTANCE.getOnlinePlayersVersion();
+            long platformVersion = HubChannelManager.INSTANCE.getOnlinePlayersVersion();
             if (force || onlinePlayersChannelVersion != channelSnapshotVersion || onlinePlayersPlatformVersion != platformVersion) {
                 onlinePlayers = HubChannelManager.INSTANCE.getOnlinePlayerSnapshots(channelId);
                 onlinePlayersSnapshot = onlinePlayers.toBytes();
@@ -194,7 +193,7 @@ public class ContainerHub extends CFNBaseContainer {
         if (node.hasPluginCapability(HubCapabilitys.CHANNEL_CAPABILITY)) {
             flags |= CHANNEL_CAPABILITY_FLAG;
         }
-        if (HubPlatformServices.INSTANCE.hasChannelManagementOverride(player)) {
+        if (HubChannelManager.hasChannelManagementOverride(player)) {
             flags |= CHANNEL_MANAGEMENT_OVERRIDE_FLAG;
         }
         if ((flags & CHANNEL_MANAGEMENT_OVERRIDE_FLAG) != 0 || channelId.equals(EMPTY) || node.canEditPermissions(playerId)) {

@@ -8,7 +8,7 @@ plugins {
     id 'idea'
 }
 
-version = mod_version
+apply from: 'gradle/git-version.gradle'
 group = mod_group_id
 base.archivesName = "${mod_id}-${minecraft_version}"
 java.toolchain.languageVersion = JavaLanguageVersion.of(25)
@@ -67,7 +67,7 @@ dependencies {
 }
 
 def metadata = tasks.register('generateModMetadata', ProcessResources) {
-    def values = [mod_id: mod_id, mod_name: mod_name, mod_version: mod_version, mod_license: mod_license,
+    def values = [mod_id: mod_id, mod_name: mod_name, mod_version: project.version.toString(), mod_license: mod_license,
                   mod_authors: mod_authors, mod_description: mod_description, minecraft_version_range: minecraft_version_range,
                   neo_version: neo_version]
     inputs.properties(values)

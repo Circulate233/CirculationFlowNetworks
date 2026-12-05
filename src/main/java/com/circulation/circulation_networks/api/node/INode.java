@@ -2,7 +2,6 @@ package com.circulation.circulation_networks.api.node;
 
 import com.circulation.circulation_networks.api.IGrid;
 import com.circulation.circulation_networks.math.Vec3d;
-import com.circulation.circulation_networks.utils.WorldResolveCompat;
 import it.unimi.dsi.fastutil.objects.ReferenceSet;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
@@ -23,7 +22,7 @@ public interface INode {
 
     @NotNull
     default String getDimensionId() {
-        return WorldResolveCompat.getDimensionId(getWorld());
+        return getWorld().dimension().identifier().toString();
     }
 
     @NotNull

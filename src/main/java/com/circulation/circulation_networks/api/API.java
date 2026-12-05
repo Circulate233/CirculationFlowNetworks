@@ -11,7 +11,6 @@ import com.circulation.circulation_networks.manager.NetworkManager;
 import com.circulation.circulation_networks.registry.RegistryEnergyHandler;
 import com.circulation.circulation_networks.registry.NodeTypes;
 import com.circulation.circulation_networks.registry.PocketNodeItems;
-import static com.circulation.circulation_networks.utils.SideCompat.isClientWorld;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.entity.BlockEntity;
@@ -51,7 +50,7 @@ public final class API {
      */
     @Nullable
     public static INode getNodeAt(@NotNull Level world, @NotNull BlockPos pos) {
-        if (isClientWorld(world)) {
+        if (world.isClientSide()) {
             INode clientNode = getClientNodeAt(world, pos);
             if (clientNode != null) {
                 return clientNode;

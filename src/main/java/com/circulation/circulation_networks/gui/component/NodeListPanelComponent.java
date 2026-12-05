@@ -3,7 +3,6 @@ package com.circulation.circulation_networks.gui.component;
 import com.circulation.circulation_networks.CirculationFlowNetworks;
 import com.circulation.circulation_networks.api.hub.NodeSnapshotEntry;
 import com.circulation.circulation_networks.api.hub.NodeSnapshotList;
-import com.circulation.circulation_networks.client.compat.GuiGraphicsCompat;
 import com.circulation.circulation_networks.client.render.ClientAnimationTicker;
 import com.circulation.circulation_networks.container.ContainerHub;
 import com.circulation.circulation_networks.gui.CFNBaseGui;
@@ -15,7 +14,6 @@ import com.circulation.circulation_networks.packets.UpdateNodeCustomName;
 import com.circulation.circulation_networks.tooltip.LocalizedComponent;
 import com.circulation.circulation_networks.utils.CI18n;
 import com.circulation.circulation_networks.utils.FormatNumberUtils;
-import com.circulation.circulation_networks.utils.WorldResolveCompat;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectLists;
@@ -77,7 +75,7 @@ public final class NodeListPanelComponent extends DraggableComponent implements 
     private static final int COORD_X = 4;
     private static final int COORD_Y = 19;
     private static final int COORD_WIDTH = 76;
-    private static final int TEXT_COLOR = 0xE8F6FF;
+    private static final int TEXT_COLOR = 0xFFE8F6FF;
     private static final int FALLBACK_PANEL_COLOR = 0xCC243949;
     private static final int FALLBACK_ENTRY_COLOR = 0xCC36586D;
 
@@ -278,7 +276,7 @@ public final class NodeListPanelComponent extends DraggableComponent implements 
         String text = CI18n.format("gui.hub.node_count", FormatNumberUtils.formatNumber(getEntries().size()));
         int textWidth = mc.font.width(text);
         int drawX = x + Math.max(0, (HEADER_COUNT_WIDTH - textWidth) / 2);
-        GuiGraphicsCompat.drawString(guiGraphics, mc.font, text, drawX, y, TEXT_COLOR, false);
+        guiGraphics.text(mc.font, text, drawX, y, TEXT_COLOR, false);
     }
 
     private void renderEntry(NodeSnapshotEntry entry, int entryAbsoluteX, int entryAbsoluteY) {
@@ -307,15 +305,12 @@ public final class NodeListPanelComponent extends DraggableComponent implements 
         if (guiGraphics == null) {
             return;
         }
-
-        restoreGuiRenderState();
-        GuiGraphicsCompat.pushPose(guiGraphics);
-        GuiGraphicsCompat.translate(guiGraphics, x + ITEM_RENDER_SHIFT_X, y + ITEM_RENDER_SHIFT_Y, 150.0F);
-        GuiGraphicsCompat.scale(guiGraphics, ITEM_RENDER_SCALE, ITEM_RENDER_SCALE, 1.0F);
-        GuiGraphicsCompat.renderItem(guiGraphics, stack, 0, 0);
-        GuiGraphicsCompat.renderItemDecorations(guiGraphics, Minecraft.getInstance().font, stack, 0, 0, getItemCountOverlayText(stack));
-        GuiGraphicsCompat.popPose(guiGraphics);
-        restoreGuiRenderState();
+        guiGraphics.pose().pushMatrix();
+        guiGraphics.pose().translate(x + ITEM_RENDER_SHIFT_X, y + ITEM_RENDER_SHIFT_Y);
+        guiGraphics.pose().scale(ITEM_RENDER_SCALE, ITEM_RENDER_SCALE);
+        guiGraphics.item(stack, 0, 0);
+        guiGraphics.itemDecorations(Minecraft.getInstance().font, stack, 0, 0, getItemCountOverlayText(stack));
+        guiGraphics.pose().popMatrix();
     }
 
     private void drawCenteredText(String text, int x, int y, Minecraft mc) {
@@ -328,7 +323,7 @@ public final class NodeListPanelComponent extends DraggableComponent implements 
         }
         int textWidth = mc.font.width(text);
         int drawX = x + Math.max(0, (NodeListPanelComponent.COORD_WIDTH - textWidth) / 2);
-        GuiGraphicsCompat.drawString(guiGraphics, mc.font, text, drawX, y, TEXT_COLOR, false);
+        guiGraphics.text(mc.font, text, drawX, y, TEXT_COLOR, false);
     }
 
     private void syncScrollState() {
@@ -469,7 +464,7 @@ public final class NodeListPanelComponent extends DraggableComponent implements 
 
         Minecraft mc = Minecraft.getInstance();
         if (mc.player != null) {
-            NodeHighlightRenderingHandler.INSTANCE.highlight(pos, WorldResolveCompat.getDimensionId(mc.player.level()));
+            NodeHighlightRenderingHandler.INSTANCE.highlight(pos, mc.player.level().dimension().identifier().toString());
             mc.player.sendSystemMessage(net.minecraft.network.chat.Component.literal(
                 "§e[CFN] §r" + I18n.get("message.circulation_networks.node_location",
                     entry.x(), entry.y(), entry.z())

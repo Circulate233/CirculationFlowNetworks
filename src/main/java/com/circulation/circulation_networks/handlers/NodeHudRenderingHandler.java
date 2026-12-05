@@ -4,7 +4,6 @@ import com.circulation.circulation_networks.CirculationFlowNetworks;
 import com.circulation.circulation_networks.api.API;
 import com.circulation.circulation_networks.api.EnergyAmount;
 import com.circulation.circulation_networks.blocks.MultiblockShellBlock;
-import com.circulation.circulation_networks.client.compat.RenderSystemCompat;
 import com.circulation.circulation_networks.client.render.ClientAnimationTicker;
 import com.circulation.circulation_networks.gui.GuiHub;
 import com.circulation.circulation_networks.gui.component.base.AtlasRegion;
@@ -176,7 +175,7 @@ public final class NodeHudRenderingHandler {
         modelViewStack.set(event.getModelViewMatrix());
         double factor = hitDist > 1e-6 ? 1.0 - HUD_PULL_DIST / hitDist : 1.0;
         modelViewStack.translate((float) (hitX * factor), (float) (hitY * factor), (float) (hitZ * factor));
-        modelViewStack.rotate(RenderSystemCompat.getCameraOrientation(mc));
+        modelViewStack.rotate(mc.gameRenderer.getMainCamera().rotation());
         modelViewStack.rotate(Axis.YP.rotationDegrees(TILT_ANGLE));
         modelViewStack.scale(scaleFactor, -scaleFactor, scaleFactor);
 
@@ -235,8 +234,9 @@ public final class NodeHudRenderingHandler {
     }
 
     private void enableHudScissor(float hudX, float hudY, int width) {
+        Minecraft minecraft = Minecraft.getInstance();
         Matrix4f mv = new Matrix4f(RenderSystem.getModelViewStack());
-        Matrix4f mvp = RenderSystemCompat.getProjectionMatrix().mul(mv);
+        Matrix4f mvp = new Matrix4f(minecraft.gameRenderer.getGameRenderState().levelRenderState.cameraRenderState.projectionMatrix).mul(mv);
         Vector4f c1 = mvp.transform(new Vector4f(hudX, hudY, 0, 1));
         Vector4f c2 = mvp.transform(new Vector4f(hudX + width, hudY, 0, 1));
         Vector4f c3 = mvp.transform(new Vector4f(hudX + width, hudY + 9, 0, 1));
@@ -245,7 +245,6 @@ public final class NodeHudRenderingHandler {
         c2.div(c2.w);
         c3.div(c3.w);
         c4.div(c4.w);
-        Minecraft minecraft = Minecraft.getInstance();
         int viewportWidth = minecraft.getWindow().getWidth();
         int viewportHeight = minecraft.getWindow().getHeight();
         float sx1 = viewportWidth * (c1.x + 1.0F) * 0.5F;

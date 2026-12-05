@@ -16,7 +16,6 @@ import com.circulation.circulation_networks.network.nodes.HubNode;
 import com.circulation.circulation_networks.packets.EnergyWarningRendering;
 import com.circulation.circulation_networks.packets.NodeNetworkRendering;
 import com.circulation.circulation_networks.utils.ChunkCoordUtils;
-import com.circulation.circulation_networks.utils.HubPlatformServices;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
@@ -56,7 +55,6 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 
-import static com.circulation.circulation_networks.utils.SideCompat.isClientWorld;
 
 public final class EnergyMachineManager {
 
@@ -230,12 +228,12 @@ public final class EnergyMachineManager {
     }
 
     public void onBlockEntityValidate(BlockEntityLifeCycleEvent.Validate event) {
-        if (isClientWorld(event.getWorld())) return;
+        if (event.getWorld().isClientSide()) return;
         submitLifecycle(event, MachineLifecyclePositionIndex.Action.DISCOVERED);
     }
 
     public void onBlockEntityInvalidate(BlockEntityLifeCycleEvent.Invalidate event) {
-        if (isClientWorld(event.getWorld())) return;
+        if (event.getWorld().isClientSide()) return;
         submitLifecycle(event, MachineLifecyclePositionIndex.Action.INVALIDATE);
     }
 
@@ -1443,7 +1441,7 @@ public final class EnergyMachineManager {
                                          BlockPos position,
                                          MachineLifecyclePositionIndex.Action action,
                                          @Nullable IEnergyHandlerManager excludedManager) {
-        if (isClientWorld(world)) {
+        if (world.isClientSide()) {
             return;
         }
         synchronized (lifecycleLock) {
@@ -2127,7 +2125,7 @@ public final class EnergyMachineManager {
      */
     private void refreshWarningObserverChunks(MinecraftServer server) {
         var players = server.getPlayerList().getPlayers();
-        long version = HubPlatformServices.INSTANCE.getOnlinePlayersVersion();
+        long version = HubChannelManager.INSTANCE.getOnlinePlayersVersion();
         boolean rosterChanged = warningPlayersVersion != version || warningPlayerCount != players.size();
         if (rosterChanged) {
             onlineWarningPlayerIdsScratch.clear();

@@ -1,12 +1,12 @@
 package com.circulation.circulation_networks.packets;
 
+import com.circulation.circulation_networks.manager.HubChannelManager;
 import com.circulation.circulation_networks.CirculationFlowNetworks;
 import com.circulation.circulation_networks.api.API;
 import com.circulation.circulation_networks.api.node.IHubNode;
 import com.circulation.circulation_networks.api.node.INode;
 import com.circulation.circulation_networks.container.ContainerHub;
 import com.circulation.circulation_networks.manager.PocketNodeManager;
-import com.circulation.circulation_networks.utils.HubPlatformServices;
 import com.circulation.circulation_networks.utils.Packet;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.RegistryFriendlyByteBuf;
@@ -59,7 +59,7 @@ public final class UpdateNodeCustomName implements Packet<UpdateNodeCustomName> 
             if (hubNode == null || hubNode.getWorld() == null || hubNode.getGrid() == null)
                 return;
             if (!hubNode.canEditPermissions(sender.getUUID())
-                && !HubPlatformServices.INSTANCE.hasChannelManagementOverride(sender)) return;
+                && !HubChannelManager.hasChannelManagementOverride(sender)) return;
 
             BlockPos pos = BlockPos.of(message.posLong);
             INode node = API.getNodeAt(hubNode.getWorld(), pos);

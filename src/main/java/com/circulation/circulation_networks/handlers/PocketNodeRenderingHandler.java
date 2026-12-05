@@ -4,7 +4,6 @@ import com.circulation.circulation_networks.api.node.INode;
 import com.circulation.circulation_networks.client.render.PocketNodeModelCache;
 import com.circulation.circulation_networks.pocket.PocketNodeClientHost;
 import com.circulation.circulation_networks.pocket.PocketNodeRecord;
-import com.circulation.circulation_networks.utils.WorldResolveCompat;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.math.Axis;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
@@ -53,12 +52,6 @@ public final class PocketNodeRenderingHandler {
         return pos.asLong();
     }
 
-    private static String getDimensionId(
-        Level world
-    ) {
-        return WorldResolveCompat.getDimensionId(world);
-    }
-
     private static void applyFaceTransform(PoseStack poseStack, Direction face) {
         Direction resolved = face == null ? Direction.UP : face;
         switch (resolved) {
@@ -100,7 +93,7 @@ public final class PocketNodeRenderingHandler {
         if (pos == null) {
             return null;
         }
-        Long2ObjectMap<PocketNodeClientHost> dimHosts = hosts.get(getDimensionId(world));
+        Long2ObjectMap<PocketNodeClientHost> dimHosts = hosts.get(world.dimension().identifier().toString());
         return dimHosts == null ? null : dimHosts.get(pack(pos));
     }
 
@@ -155,7 +148,7 @@ public final class PocketNodeRenderingHandler {
             return;
         }
 
-        String dimId = getDimensionId(mc.level);
+        String dimId = mc.level.dimension().identifier().toString();
         Long2ObjectMap<PocketNodeClientHost> dimHosts = hosts.get(dimId);
         if (dimHosts == null || dimHosts.isEmpty()) {
             return;

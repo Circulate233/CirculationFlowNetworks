@@ -2,6 +2,13 @@ package com.circulation.circulation_networks.gui.component;
 
 import com.circulation.circulation_networks.gui.CFNBaseGui;
 import com.circulation.circulation_networks.gui.component.base.Component;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.input.CharacterEvent;
+import net.minecraft.client.input.KeyEvent;
+import net.minecraft.client.input.MouseButtonEvent;
+import net.minecraft.client.input.MouseButtonInfo;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.function.Predicate;
@@ -11,7 +18,7 @@ public class TextFieldComponent extends Component {
 
     private static final Predicate<Character> ALLOW_ALL_INPUT = ignored -> true;
 
-    private final TextFieldPlatformServices.NativeTextField textField;
+    private final EditBox textField;
     private Predicate<Character> inputAllowed = ALLOW_ALL_INPUT;
     private int maxLength;
     private int textInsetLeft = 0;
@@ -33,7 +40,10 @@ public class TextFieldComponent extends Component {
         super(x, y, width, height, gui);
         this.backgroundDrawing = backgroundDrawing;
         this.maxLength = Math.max(0, maxLength);
-        this.textField = TextFieldPlatformServices.create(getInnerTextX(), getInnerTextY(), getInnerTextWidth(), getInnerTextHeight(), this.maxLength);
+        this.textField = new EditBox(Minecraft.getInstance().font, getInnerTextX(), getInnerTextY(), getInnerTextWidth(),
+            getInnerTextHeight(), net.minecraft.network.chat.Component.empty());
+        this.textField.setCanLoseFocus(true);
+        this.textField.setMaxLength(this.maxLength);
         applyNativeState();
     }
 
@@ -42,21 +52,22 @@ public class TextFieldComponent extends Component {
     }
 
     public String getText() {
-        return textField.getText();
+        return textField.getValue();
     }
 
     public TextFieldComponent setText(String text) {
-        textField.setText(text != null ? text : "");
+        textField.setValue(text != null ? text : "");
         return this;
     }
 
     public TextFieldComponent setTextFilter(Predicate<String> textFilter) {
-        textField.setTextFilter(textFilter != null ? textFilter : ignored -> true);
+        textField.setFilter(textFilter != null ? textFilter : ignored -> true);
         return this;
     }
 
     public TextFieldComponent selectAll() {
-        textField.selectAll();
+        textField.setCursorPosition(textField.getValue().length());
+        textField.setHighlightPos(0);
         return this;
     }
 
@@ -76,7 +87,8 @@ public class TextFieldComponent extends Component {
 
     @SuppressWarnings("UnusedReturnValue")
     public TextFieldComponent setFocused(boolean focused) {
-        textField.setFocused(gui, focused);
+        textField.setFocused(focused);
+        syncFocus();
         return this;
     }
 
@@ -135,16 +147,16 @@ public class TextFieldComponent extends Component {
     protected void render(int mouseX, int mouseY, float partialTicks) {
         syncTextFieldBounds();
         applyNativeState();
-        restoreGuiRenderState();
-        textField.render(getCurrentGuiGraphics(), mouseX, mouseY, partialTicks);
-        restoreGuiRenderState();
+        GuiGraphicsExtractor graphics = getCurrentGuiGraphics();
+        if (graphics != null) {
+            textField.extractWidgetRenderState(graphics, mouseX, mouseY, partialTicks);
+        }
     }
 
     @Override
     public void update() {
         syncTextFieldBounds();
         applyNativeState();
-        textField.update();
     }
 
     @Override
@@ -154,8 +166,9 @@ public class TextFieldComponent extends Component {
         }
         syncTextFieldBounds();
         applyNativeState();
-        textField.setFocused(gui, true);
-        textField.mouseClicked(gui, mouseX, mouseY, button);
+        textField.setFocused(true);
+        textField.mouseClicked(new MouseButtonEvent(mouseX, mouseY, new MouseButtonInfo(button, 0)), false);
+        syncFocus();
         return true;
     }
 
@@ -165,7 +178,10 @@ public class TextFieldComponent extends Component {
             return false;
         }
         applyNativeState();
-        return textField.keyTyped(typedChar, keyCode);
+        if (typedChar != 0 && textField.charTyped(new CharacterEvent(typedChar))) {
+            return true;
+        }
+        return keyCode != 0 && textField.keyPressed(new KeyEvent(keyCode, 0, 0));
     }
 
     @Override
@@ -173,7 +189,8 @@ public class TextFieldComponent extends Component {
         if (!textField.isFocused() || super.contains(mouseX, mouseY)) {
             return;
         }
-        textField.setFocused(gui, false);
+        textField.setFocused(false);
+        syncFocus();
     }
 
     @Override
@@ -183,10 +200,28 @@ public class TextFieldComponent extends Component {
     }
 
     private void syncTextFieldBounds() {
-        textField.syncBounds(getInnerTextX(), getInnerTextY(), getInnerTextWidth(), getInnerTextHeight());
+        textField.setX(getInnerTextX());
+        textField.setY(getInnerTextY());
+        textField.setSize(getInnerTextWidth(), getInnerTextHeight());
     }
 
     private void applyNativeState() {
-        textField.applyState(gui, isEnabled(), isVisible(), backgroundDrawing);
+        textField.setEditable(isEnabled());
+        textField.setVisible(isVisible());
+        if (!isEnabled() && textField.isFocused()) {
+            textField.setFocused(false);
+        }
+        if (backgroundDrawing != null) {
+            textField.setBordered(backgroundDrawing);
+        }
+        syncFocus();
+    }
+
+    private void syncFocus() {
+        if (textField.isFocused() && isVisible() && isEnabled()) {
+            gui.focusComponentInput(textField);
+        } else {
+            gui.clearComponentInputFocus(textField);
+        }
     }
 }

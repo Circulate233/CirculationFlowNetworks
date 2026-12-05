@@ -32,8 +32,6 @@ import com.circulation.circulation_networks.registry.CFNBlockEntityTypes;
 import com.circulation.circulation_networks.registry.CFNBlocks;
 import com.circulation.circulation_networks.registry.CFNMenuTypes;
 import com.circulation.circulation_networks.utils.CI18n;
-import com.circulation.circulation_networks.utils.RenderingBackend;
-import com.circulation.circulation_networks.utils.RenderingBackendImpl;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.resources.language.I18n;
 import net.minecraft.resources.Identifier;
@@ -65,7 +63,6 @@ final class CirculationFlowNetworksClient {
     }
 
     static void init(IEventBus modEventBus) {
-        RenderingBackend.setInstance(new RenderingBackendImpl());
         File modConfigDir = new File(FMLPaths.CONFIGDIR.get().toFile(), CirculationFlowNetworks.MOD_ID);
         ComponentAtlas.INSTANCE.configure(modConfigDir);
         // Use addListener instead of register() to avoid NeoForge restriction

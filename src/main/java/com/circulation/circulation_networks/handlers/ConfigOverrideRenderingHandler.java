@@ -1,7 +1,6 @@
 package com.circulation.circulation_networks.handlers;
 
 import com.circulation.circulation_networks.api.IEnergyHandler;
-import com.circulation.circulation_networks.client.compat.RenderSystemCompat;
 import com.circulation.circulation_networks.items.CirculationConfiguratorModeModel.ToolFunction;
 import com.circulation.circulation_networks.items.CirculationConfiguratorState;
 import com.circulation.circulation_networks.registry.CFNItems;
@@ -58,7 +57,6 @@ public final class ConfigOverrideRenderingHandler {
         mvStack.pushMatrix();
         mvStack.set(event.getModelViewMatrix());
         mvStack.translate((float) -doubleX, (float) -doubleY, (float) -doubleZ);
-        RenderSystemCompat.applyModelViewMatrix();
         try {
             for (var entry : overrides.long2ObjectEntrySet()) {
                 BlockPos pos = BlockPos.of(entry.getLongKey());
@@ -126,7 +124,6 @@ public final class ConfigOverrideRenderingHandler {
             }
         } finally {
             RenderSystem.getModelViewStack().popMatrix();
-            RenderSystemCompat.applyModelViewMatrix();
         }
     }
 }

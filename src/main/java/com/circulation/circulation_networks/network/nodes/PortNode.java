@@ -3,7 +3,6 @@ package com.circulation.circulation_networks.network.nodes;
 import com.circulation.circulation_networks.api.node.IEnergySupplyNode;
 import com.circulation.circulation_networks.api.node.NodeContext;
 import com.circulation.circulation_networks.registry.NodeTypes;
-import com.circulation.circulation_networks.utils.NbtCompat;
 import net.minecraft.nbt.CompoundTag;
 
 public final class PortNode extends Node implements IEnergySupplyNode {
@@ -13,7 +12,7 @@ public final class PortNode extends Node implements IEnergySupplyNode {
 
     public PortNode(CompoundTag tag) {
         super(NodeTypes.PORT_NODE, tag);
-        energyScope = NbtCompat.getDoubleOr(tag, "energyScope", 0.0D);
+        energyScope = tag.getDouble("energyScope").orElse(0.0D);
         energyScopeSq = energyScope * energyScope;
     }
 
@@ -36,7 +35,7 @@ public final class PortNode extends Node implements IEnergySupplyNode {
     @Override
     public CompoundTag serialize() {
         var tag = super.serialize();
-        NbtCompat.putDouble(tag, "energyScope", energyScope);
+        tag.putDouble("energyScope", energyScope);
         return tag;
     }
 }

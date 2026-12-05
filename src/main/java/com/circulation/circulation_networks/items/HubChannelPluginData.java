@@ -2,7 +2,6 @@ package com.circulation.circulation_networks.items;
 
 import com.circulation.circulation_networks.api.node.IHubNode;
 import com.circulation.circulation_networks.utils.Functions;
-import com.circulation.circulation_networks.utils.NbtCompat;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.world.item.ItemStack;
@@ -115,7 +114,7 @@ public final class HubChannelPluginData {
     }
 
     private static String getString(CompoundTag tag, String key) {
-        return NbtCompat.getStringOr(tag, key, "");
+        return tag.getString(key).orElse("");
     }
 
     private static void putString(CompoundTag tag, String key, String value) {

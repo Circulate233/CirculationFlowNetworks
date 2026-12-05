@@ -2,7 +2,6 @@ package com.circulation.circulation_networks.handlers;
 
 import com.circulation.circulation_networks.CirculationFlowNetworks;
 import com.circulation.circulation_networks.api.API;
-import com.circulation.circulation_networks.client.compat.RenderSystemCompat;
 import com.circulation.circulation_networks.client.render.ClientAnimationTicker;
 import com.circulation.circulation_networks.items.CirculationConfiguratorModeModel.InspectionMode;
 import com.circulation.circulation_networks.items.CirculationConfiguratorModeModel.ToolFunction;
@@ -13,7 +12,6 @@ import com.circulation.circulation_networks.utils.AnimationUtils;
 import com.circulation.circulation_networks.utils.BuckyBallGeometry;
 import com.circulation.circulation_networks.utils.RenderingGeometryCore;
 import com.circulation.circulation_networks.utils.RenderingUtils;
-import com.circulation.circulation_networks.utils.WorldResolveCompat;
 import com.mojang.blaze3d.pipeline.BlendFunction;
 import com.mojang.blaze3d.pipeline.ColorTargetState;
 import com.mojang.blaze3d.pipeline.MainTarget;
@@ -219,7 +217,7 @@ public class SpoceRenderingHandler {
             clear();
             return;
         }
-        setStaus(WorldResolveCompat.getDimensionId(te.getLevel()), te.getBlockPos(), linkScope, energyScope, chargingScope);
+        setStaus(te.getLevel().dimension().identifier().toString(), te.getBlockPos(), linkScope, energyScope, chargingScope);
     }
 
     public void setStaus(String dimensionId, BlockPos pos, double linkScope, double energyScope, double chargingScope) {
@@ -272,7 +270,7 @@ public class SpoceRenderingHandler {
         Minecraft mc = Minecraft.getInstance();
         LocalPlayer player = mc.player;
         BlockPos pos = targetPos;
-        if (player == null || mc.level == null || !WorldResolveCompat.getDimensionId(mc.level).equals(targetDimensionId)) {
+        if (player == null || mc.level == null || !mc.level.dimension().identifier().toString().equals(targetDimensionId)) {
             clear();
             return;
         }
@@ -303,7 +301,6 @@ public class SpoceRenderingHandler {
         modelViewStack.pushMatrix();
         modelViewStack.set(event.getModelViewMatrix());
         modelViewStack.translate(tx, ty, tz);
-        RenderSystemCompat.applyModelViewMatrix();
         onPreRender();
 
         float time = ClientAnimationTicker.ticks() + partial;
@@ -343,7 +340,6 @@ public class SpoceRenderingHandler {
         }
 
         modelViewStack.popMatrix();
-        RenderSystemCompat.applyModelViewMatrix();
     }
 
     private boolean isTargetStillPresent(Level level) {

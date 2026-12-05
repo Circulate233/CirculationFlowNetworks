@@ -16,8 +16,10 @@ import com.circulation.circulation_networks.items.HubChannelPluginData;
 import com.circulation.circulation_networks.network.hub.HubCapabilitys;
 import com.circulation.circulation_networks.network.hub.HubChannel;
 import com.circulation.circulation_networks.network.nodes.HubNode;
-import com.circulation.circulation_networks.utils.HubPlatformServices;
-import com.circulation.circulation_networks.utils.NbtCompat;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.players.NameAndId;
+import net.minecraft.world.entity.player.Player;
+import net.neoforged.neoforge.server.ServerLifecycleHooks;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMaps;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2ReferenceMap;
@@ -42,11 +44,35 @@ import java.util.Map;
 import java.util.UUID;
 
 import static com.circulation.circulation_networks.network.nodes.HubNode.EMPTY;
-import static com.circulation.circulation_networks.utils.WorldResolveCompat.isClientWorld;
 
 public final class HubChannelManager {
 
     public static final HubChannelManager INSTANCE = new HubChannelManager();
+    private long onlinePlayersVersion = 1L;
+
+    public long getOnlinePlayersVersion() {
+        return onlinePlayersVersion;
+    }
+
+    public void markOnlinePlayersDirty() {
+        onlinePlayersVersion++;
+    }
+
+    public static boolean hasChannelManagementOverride(Player player) {
+        if (!(player instanceof ServerPlayer serverPlayer)) {
+            return false;
+        }
+        var server = serverPlayer.level().getServer();
+        if (server == null) {
+            return false;
+        }
+        NameAndId nameAndId = new NameAndId(serverPlayer.getGameProfile());
+        if (server.isSingleplayer()) {
+            return server.isSingleplayerOwner(nameAndId) && serverPlayer.getAbilities().instabuild;
+        }
+        return server.getPlayerList().isOp(nameAndId);
+    }
+
     private static final int MAX_CHANNEL_NAME_LENGTH = 32;
     private final Object2ReferenceMap<UUID, HubChannel> channels = new Object2ReferenceOpenHashMap<>();
     private final Reference2ObjectMap<IHubNode, UUID> hubChannels = new Reference2ObjectOpenHashMap<>();
@@ -267,9 +293,14 @@ public final class HubChannelManager {
 
         Map<UUID, String> playerNames = new Object2ObjectOpenHashMap<>();
         List<PermissionSnapshotEntry> entries = new ObjectArrayList<>();
-        for (HubPlatformServices.PlayerIdentity player : HubPlatformServices.INSTANCE.getOnlinePlayers()) {
-            playerNames.put(player.id(), player.name());
-            entries.add(new PermissionSnapshotEntry(player.id(), player.name(), channel.getPermissionLevel(player.id())));
+        var server = ServerLifecycleHooks.getCurrentServer();
+        if (server != null) {
+            for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+                UUID playerId = player.getUUID();
+                String playerName = player.getName().getString();
+                playerNames.put(playerId, playerName);
+                entries.add(new PermissionSnapshotEntry(playerId, playerName, channel.getPermissionLevel(playerId)));
+            }
         }
 
         if (channel.getOwner() != null && !playerNames.containsKey(channel.getOwner())) {
@@ -478,7 +509,7 @@ public final class HubChannelManager {
     }
 
     public void onBlockEntityValidate(BlockEntityLifeCycleEvent.Validate event) {
-        if (isClientWorld(event.getWorld())) {
+        if (event.getWorld().isClientSide()) {
             return;
         }
         var te = event.getBlockEntity();
@@ -496,7 +527,7 @@ public final class HubChannelManager {
     }
 
     public void onBlockEntityInvalidate(BlockEntityLifeCycleEvent.Invalidate event) {
-        if (isClientWorld(event.getWorld())) {
+        if (event.getWorld().isClientSide()) {
             return;
         }
         var te = event.getBlockEntity();
@@ -679,42 +710,42 @@ public final class HubChannelManager {
             }
 
             channels.clear();
-            ListTag channelList = NbtCompat.getListOrEmpty(nbt, "channels");
+            ListTag channelList = nbt.getList("channels").orElseGet(ListTag::new);
             for (int i = 0; i < channelList.size(); i++) {
-                CompoundTag channelNbt = NbtCompat.getCompoundOrEmpty(channelList, i);
+                CompoundTag channelNbt = channelList.getCompound(i).orElseGet(CompoundTag::new);
                 if (!channelNbt.contains("channelId") || !channelNbt.contains("name")) {
                     continue;
                 }
                 try {
-                    UUID channelId = UUID.fromString(NbtCompat.getStringOr(channelNbt, "channelId", ""));
-                    String name = NbtCompat.getStringOr(channelNbt, "name", "");
-                    PermissionMode permissionMode = PermissionMode.fromId(NbtCompat.getIntOr(channelNbt, "permissionMode", PermissionMode.PUBLIC.getId()));
+                    UUID channelId = UUID.fromString(channelNbt.getString("channelId").orElse(""));
+                    String name = channelNbt.getString("name").orElse("");
+                    PermissionMode permissionMode = PermissionMode.fromId(channelNbt.getInt("permissionMode").orElse(PermissionMode.PUBLIC.getId()));
                     UUID owner = null;
                     if (channelNbt.contains("ownerUUID")) {
-                        owner = UUID.fromString(NbtCompat.getStringOr(channelNbt, "ownerUUID", ""));
+                        owner = UUID.fromString(channelNbt.getString("ownerUUID").orElse(""));
                     }
                     HubChannel channel = new HubChannel(channelId, name, owner, permissionMode, Object2ObjectMaps.emptyMap());
                     if (channelNbt.contains("permissions")) {
-                        ListTag permissionList = NbtCompat.getListOrEmpty(channelNbt, "permissions");
+                        ListTag permissionList = channelNbt.getList("permissions").orElseGet(ListTag::new);
                         for (int j = 0; j < permissionList.size(); j++) {
-                            CompoundTag permissionNbt = NbtCompat.getCompoundOrEmpty(permissionList, j);
+                            CompoundTag permissionNbt = permissionList.getCompound(j).orElseGet(CompoundTag::new);
                             if (!permissionNbt.contains("playerUUID")) {
                                 continue;
                             }
-                            UUID playerId = UUID.fromString(NbtCompat.getStringOr(permissionNbt, "playerUUID", ""));
-                            HubPermissionLevel permission = HubPermissionLevel.fromId(NbtCompat.getIntOr(permissionNbt, "permission", HubPermissionLevel.NONE.getId()));
+                            UUID playerId = UUID.fromString(permissionNbt.getString("playerUUID").orElse(""));
+                            HubPermissionLevel permission = HubPermissionLevel.fromId(permissionNbt.getInt("permission").orElse(HubPermissionLevel.NONE.getId()));
                             channel.setExplicitPermission(playerId, permission);
                         }
                     }
                     if (channelNbt.contains("chargingPreferences")) {
-                        ListTag chargingList = NbtCompat.getListOrEmpty(channelNbt, "chargingPreferences");
+                        ListTag chargingList = channelNbt.getList("chargingPreferences").orElseGet(ListTag::new);
                         for (int j = 0; j < chargingList.size(); j++) {
-                            CompoundTag chargingNbt = NbtCompat.getCompoundOrEmpty(chargingList, j);
+                            CompoundTag chargingNbt = chargingList.getCompound(j).orElseGet(CompoundTag::new);
                             if (!chargingNbt.contains("playerUUID")) {
                                 continue;
                             }
-                            UUID playerId = UUID.fromString(NbtCompat.getStringOr(chargingNbt, "playerUUID", ""));
-                            ChargingPreference pref = new ChargingPreference(NbtCompat.getByteOr(chargingNbt, "prefs", (byte) 0));
+                            UUID playerId = UUID.fromString(chargingNbt.getString("playerUUID").orElse(""));
+                            ChargingPreference pref = new ChargingPreference(chargingNbt.getByte("prefs").orElse((byte) 0));
                             channel.setChargingPreference(playerId, pref);
                         }
                     }

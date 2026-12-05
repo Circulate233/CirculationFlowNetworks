@@ -1,12 +1,11 @@
 package com.circulation.circulation_networks.manager;
 
+import net.neoforged.neoforge.server.ServerLifecycleHooks;
+
 import com.circulation.circulation_networks.CirculationFlowNetworks;
 import com.circulation.circulation_networks.api.IEnergyHandler;
 import com.circulation.circulation_networks.events.BlockEntityLifeCycleEvent;
 import com.circulation.circulation_networks.packets.ConfigOverrideRendering;
-import com.circulation.circulation_networks.utils.BlockPosCompat;
-import com.circulation.circulation_networks.utils.NbtCompat;
-import com.circulation.circulation_networks.utils.WorldResolveCompat;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
@@ -22,7 +21,6 @@ import org.jetbrains.annotations.Nullable;
 import java.io.File;
 import java.io.IOException;
 
-import static com.circulation.circulation_networks.utils.WorldResolveCompat.isClientWorld;
 
 public final class EnergyTypeOverrideManager {
 
@@ -59,23 +57,11 @@ public final class EnergyTypeOverrideManager {
         return true;
     }
 
-    private static MinecraftServer getServer() {
-        return WorldResolveCompat.getCurrentServer();
-    }
-
-    private static String getPlayerDimensionId(ServerPlayer player) {
-        return WorldResolveCompat.getPlayerDimensionId(player);
-    }
-
-    private static String getDimensionId(Level world) {
-        return WorldResolveCompat.getDimensionId(world);
-    }
-
     public void setOverride(String dim, BlockPos pos, IEnergyHandler.EnergyType type) {
         if (type == null) {
             throw new IllegalArgumentException("type must not be null");
         }
-        long packedPos = BlockPosCompat.toLong(pos);
+        long packedPos = pos.asLong();
         IEnergyHandler.EnergyType oldType = overrides.computeIfAbsent(dim, _ -> new Long2ObjectOpenHashMap<>())
             .put(packedPos, type);
         MachineBindingIndex.INSTANCE.onEnergyTypeOverrideChanged(dim.hashCode(), packedPos, oldType, type);
@@ -85,7 +71,7 @@ public final class EnergyTypeOverrideManager {
     public void clearOverride(String dim, BlockPos pos) {
         var dimMap = overrides.get(dim);
         IEnergyHandler.EnergyType oldType = null;
-        long packedPos = BlockPosCompat.toLong(pos);
+        long packedPos = pos.asLong();
         if (dimMap != null) {
             oldType = dimMap.remove(packedPos);
             if (dimMap.isEmpty()) overrides.remove(dim);
@@ -98,7 +84,7 @@ public final class EnergyTypeOverrideManager {
     public IEnergyHandler.EnergyType getOverride(String dim, BlockPos pos) {
         var dimMap = overrides.get(dim);
         if (dimMap == null) return null;
-        return dimMap.get(BlockPosCompat.toLong(pos));
+        return dimMap.get(pos.asLong());
     }
 
     public void markDirty() {
@@ -121,15 +107,15 @@ public final class EnergyTypeOverrideManager {
     }
 
     public void onBlockEntityInvalidate(BlockEntityLifeCycleEvent.Invalidate event) {
-        if (isClientWorld(event.getWorld())) return;
-        String dim = getDimensionId(event.getWorld());
+        if (event.getWorld().isClientSide()) return;
+        String dim = event.getWorld().dimension().identifier().toString();
         BlockPos pos = event.getPos();
         if (getOverride(dim, pos) != null) {
-            MinecraftServer server = getServer();
+            MinecraftServer server = ServerLifecycleHooks.getCurrentServer();
             if (server != null) {
-                long packedPos = BlockPosCompat.toLong(pos);
-                for (ServerPlayer player : WorldResolveCompat.getServerPlayers(server)) {
-                    if (dim.equals(getPlayerDimensionId(player))) {
+                long packedPos = pos.asLong();
+                for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+                    if (dim.equals(player.level().dimension().identifier().toString())) {
                         ConfigOverrideRendering.sendRemove(player, packedPos);
                     }
                 }
@@ -156,17 +142,17 @@ public final class EnergyTypeOverrideManager {
             }
 
             overrides.clear();
-            ListTag dims = NbtCompat.getListOrEmpty(nbt, "overrides");
+            ListTag dims = nbt.getList("overrides").orElseGet(ListTag::new);
             for (int i = 0; i < dims.size(); i++) {
-                CompoundTag dimTag = NbtCompat.getCompoundOrEmpty(dims, i);
-                String dim = NbtCompat.getStringOr(dimTag, "dim", "");
+                CompoundTag dimTag = dims.getCompound(i).orElseGet(CompoundTag::new);
+                String dim = dimTag.getString("dim").orElse("");
                 if (dim.isEmpty()) continue;
-                ListTag entries = NbtCompat.getListOrEmpty(dimTag, "entries");
+                ListTag entries = dimTag.getList("entries").orElseGet(ListTag::new);
                 Long2ObjectMap<IEnergyHandler.EnergyType> dimMap = new Long2ObjectOpenHashMap<>();
                 for (int j = 0; j < entries.size(); j++) {
-                    CompoundTag entry = NbtCompat.getCompoundOrEmpty(entries, j);
-                    long pos = NbtCompat.getLongOr(entry, "pos", 0L);
-                    int type = NbtCompat.getIntOr(entry, "type", -1);
+                    CompoundTag entry = entries.getCompound(j).orElseGet(CompoundTag::new);
+                    long pos = entry.getLong("pos").orElse(0L);
+                    int type = entry.getInt("type").orElse(-1);
                     if (type >= 0 && type < ENERGY_TYPES.length) {
                         dimMap.put(pos, ENERGY_TYPES[type]);
                     }
@@ -192,7 +178,7 @@ public final class EnergyTypeOverrideManager {
         ListTag dims = new ListTag();
         for (var dimEntry : overrides.object2ObjectEntrySet()) {
             CompoundTag dimTag = new CompoundTag();
-            NbtCompat.putString(dimTag, "dim", dimEntry.getKey());
+            dimTag.putString("dim", dimEntry.getKey());
             ListTag entries = new ListTag();
             for (var posEntry : dimEntry.getValue().long2ObjectEntrySet()) {
                 CompoundTag entry = new CompoundTag();

@@ -1,6 +1,5 @@
 package com.circulation.circulation_networks.gui.component;
 
-import com.circulation.circulation_networks.client.compat.GuiGraphicsCompat;
 import com.circulation.circulation_networks.client.render.ClientAnimationTicker;
 import com.circulation.circulation_networks.gui.CFNBaseGui;
 import com.circulation.circulation_networks.gui.component.base.Component;
@@ -25,7 +24,7 @@ public class TextComponent extends Component {
     public TextComponent(int x, int y, CFNBaseGui<?> gui, Supplier<String> textSupplier, int color, boolean shadow) {
         super(x, y, 0, FONT_HEIGHT, gui);
         this.textSupplier = textSupplier;
-        this.color = color;
+        this.color = (color & 0xFF000000) == 0 ? color | 0xFF000000 : color;
         this.shadow = shadow;
         setEnabled(false);
     }
@@ -59,10 +58,10 @@ public class TextComponent extends Component {
             int absX = getAbsoluteX();
             int absY = getAbsoluteY();
             guiGraphics.enableScissor(absX, absY, absX + maxWidth, absY + FONT_HEIGHT);
-            GuiGraphicsCompat.drawString(guiGraphics, mc.font, text, absX - (int) offset, absY, color, shadow);
+            guiGraphics.text(mc.font, text, absX - (int) offset, absY, color, shadow);
             guiGraphics.disableScissor();
         } else {
-            GuiGraphicsCompat.drawString(guiGraphics, mc.font, text, getAbsoluteX(), getAbsoluteY(), color, shadow);
+            guiGraphics.text(mc.font, text, getAbsoluteX(), getAbsoluteY(), color, shadow);
         }
     }
 }

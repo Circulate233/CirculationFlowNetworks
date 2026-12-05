@@ -4,7 +4,6 @@ import com.circulation.circulation_networks.CirculationFlowNetworks;
 import com.circulation.circulation_networks.api.hub.ChannelSnapshotEntry;
 import com.circulation.circulation_networks.api.hub.HubPermissionLevel;
 import com.circulation.circulation_networks.api.hub.PermissionMode;
-import com.circulation.circulation_networks.client.compat.GuiGraphicsCompat;
 import com.circulation.circulation_networks.client.render.ClientAnimationTicker;
 import com.circulation.circulation_networks.container.ContainerHub;
 import com.circulation.circulation_networks.gui.CFNBaseGui;
@@ -235,7 +234,7 @@ public final class ChannelSettingsDialogComponent extends DraggableComponent {
             return;
         }
         int drawX = x + Math.max(0, (103 - mc.font.width(text)) / 2);
-        GuiGraphicsCompat.drawString(guiGraphics, mc.font, text, drawX, y, 0xE8F6FF, false);
+        guiGraphics.text(mc.font, text, drawX, y, 0xFFE8F6FF, false);
     }
 
     private enum DialogMode {

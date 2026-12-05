@@ -1,5 +1,7 @@
 package com.circulation.circulation_networks.manager;
 
+import net.minecraft.world.entity.EquipmentSlot;
+
 import com.circulation.circulation_networks.CirculationFlowNetworks;
 import com.circulation.circulation_networks.api.EnergyAmount;
 import com.circulation.circulation_networks.api.IGrid;
@@ -10,8 +12,6 @@ import com.circulation.circulation_networks.api.node.INode;
 import com.circulation.circulation_networks.network.hub.HubCapabilitys;
 import com.circulation.circulation_networks.network.nodes.HubNode;
 import com.circulation.circulation_networks.utils.ChunkCoordUtils;
-import com.circulation.circulation_networks.utils.HubPlatformServices;
-import com.circulation.circulation_networks.utils.PlayerInventoryCompat;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
@@ -265,7 +265,7 @@ public final class ChargingManager {
     void onServerTick(MinecraftServer server, long epoch) {
         var players = server.getPlayerList().getPlayers();
         prepareChargeTargetScratch();
-        long version = HubPlatformServices.INSTANCE.getOnlinePlayersVersion();
+        long version = HubChannelManager.INSTANCE.getOnlinePlayersVersion();
         if (onlinePlayersVersion != version || activePlayerStates.size() != players.size()) {
             refreshPlayerStates(server, version);
         }
@@ -614,8 +614,11 @@ public final class ChargingManager {
         void prepare(Player player) {
             this.playerId = player.getUUID();
             this.player = player;
-            this.inventory = PlayerInventoryCompat.getMainInventory(player);
-            this.armor = PlayerInventoryCompat.getArmorInventory(player);
+            this.inventory = player.getInventory().getNonEquipmentItems();
+            this.armor = List.of(player.getItemBySlot(EquipmentSlot.FEET),
+                player.getItemBySlot(EquipmentSlot.LEGS),
+                player.getItemBySlot(EquipmentSlot.CHEST),
+                player.getItemBySlot(EquipmentSlot.HEAD));
         }
 
         void clear() {

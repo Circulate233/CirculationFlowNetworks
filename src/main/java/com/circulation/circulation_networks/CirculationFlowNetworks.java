@@ -22,7 +22,6 @@ import com.circulation.circulation_networks.registry.RegistryBlocks;
 import com.circulation.circulation_networks.registry.RegistryEnergyHandler;
 import com.circulation.circulation_networks.registry.RegistryItems;
 import com.circulation.circulation_networks.tiles.BlockEntityMultiblockShell;
-import com.circulation.circulation_networks.utils.HubPlatformServices;
 import com.circulation.circulation_networks.utils.HubTeamServices;
 import com.circulation.circulation_networks.utils.Packet;
 import dev.ftb.mods.ftbteams.api.FTBTeamsAPI;
@@ -118,37 +117,6 @@ public final class CirculationFlowNetworks {
     }
 
     private void installPlatformServices() {
-        HubPlatformServices.INSTANCE = new HubPlatformServices() {
-            @Override
-            public List<PlayerIdentity> getOnlinePlayers() {
-                var server = ServerLifecycleHooks.getCurrentServer();
-                if (server == null) {
-                    return ObjectLists.emptyList();
-                }
-                List<PlayerIdentity> players = new ObjectArrayList<>();
-                for (ServerPlayer player : server.getPlayerList().getPlayers()) {
-                    players.add(new PlayerIdentity(player.getUUID(), player.getName().getString()));
-                }
-                return players;
-            }
-
-            @Override
-            public boolean hasChannelManagementOverride(Player player) {
-                if (!(player instanceof ServerPlayer serverPlayer)) {
-                    return false;
-                }
-                var server = serverPlayer.level().getServer();
-                if (server == null) {
-                    return false;
-                }
-                NameAndId nameAndId = new NameAndId(serverPlayer.getGameProfile());
-                if (server.isSingleplayer()) {
-                    return server.isSingleplayerOwner(nameAndId)
-                        && serverPlayer.getAbilities().instabuild;
-                }
-                return server.getPlayerList().isOp(nameAndId);
-            }
-        };
 
         if (ModList.get().isLoaded("ftbteams")) {
             HubTeamServices.INSTANCE = new HubTeamServices() {
@@ -227,7 +195,7 @@ public final class CirculationFlowNetworks {
     }
 
     private void onPlayerLoggedIn(PlayerEvent.PlayerLoggedInEvent event) {
-        HubPlatformServices.INSTANCE.markOnlinePlayersDirty();
+        HubChannelManager.INSTANCE.markOnlinePlayersDirty();
         if (event.getEntity() instanceof ServerPlayer player) {
             ConfigOverrideRendering.sendFullSync(player);
             sendToPlayer(new PocketNodeRendering(player), player);
@@ -235,7 +203,7 @@ public final class CirculationFlowNetworks {
     }
 
     private void onPlayerLoggedOut(PlayerEvent.PlayerLoggedOutEvent event) {
-        HubPlatformServices.INSTANCE.markOnlinePlayersDirty();
+        HubChannelManager.INSTANCE.markOnlinePlayersDirty();
         if (event.getEntity() instanceof ServerPlayer player) {
             NodeNetworkRendering.removePlayer(player);
         }

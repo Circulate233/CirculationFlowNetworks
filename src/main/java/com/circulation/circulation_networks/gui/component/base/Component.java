@@ -1,7 +1,5 @@
 package com.circulation.circulation_networks.gui.component.base;
 
-import com.circulation.circulation_networks.client.compat.GuiGraphicsCompat;
-import com.circulation.circulation_networks.client.compat.RenderSystemCompat;
 import com.circulation.circulation_networks.container.ComponentSlotLayout;
 import com.circulation.circulation_networks.gui.CFNBaseGui;
 import com.circulation.circulation_networks.tooltip.Composite;
@@ -301,8 +299,6 @@ public class Component extends Rectangle {
         int localMouseY = mouseY - gui.getGuiTopPos();
         boolean topComponent = gui.isTopComponent(this, mouseX, mouseY);
 
-        restoreGuiRenderState();
-
         for (ComponentSlotLayout layout : boundLayouts) {
             List<? extends Slot> slots = layout.getSlots();
             if (slots.isEmpty()) continue;
@@ -314,8 +310,8 @@ public class Component extends Rectangle {
                 ItemStack stack = slot.getItem();
 
                 if (!stack.isEmpty()) {
-                    GuiGraphicsCompat.renderItem(guiGraphics, stack, screenX, screenY);
-                    GuiGraphicsCompat.renderItemDecorations(guiGraphics, Minecraft.getInstance().font, stack, screenX, screenY, getItemCountOverlayText(stack));
+                    guiGraphics.item(stack, screenX, screenY);
+                    guiGraphics.itemDecorations(Minecraft.getInstance().font, stack, screenX, screenY, getItemCountOverlayText(stack));
                 }
 
                 if (topComponent && isMouseOverSlot(localMouseX, localMouseY, slot.x, slot.y)) {
@@ -323,8 +319,6 @@ public class Component extends Rectangle {
                 }
             }
         }
-
-        restoreGuiRenderState();
     }
 
     protected final boolean isMouseOverSlot(int localMouseX, int localMouseY, int slotX, int slotY) {
@@ -347,8 +341,6 @@ public class Component extends Rectangle {
 
         ComponentAtlas atlas = ComponentAtlas.INSTANCE;
         if (!atlas.isReady()) return;
-
-        restoreGuiRenderState();
 
         int ax = getAbsoluteX();
         int ay = getAbsoluteY();
@@ -632,12 +624,6 @@ public class Component extends Rectangle {
         }
     }
 
-    protected final void restoreGuiRenderState() {
-        RenderSystemCompat.enableBlend();
-        RenderSystemCompat.defaultBlendFunc();
-        RenderSystemCompat.disableDepthTest();
-        RenderSystemCompat.disableCull();
-    }
 
     public void setSize(int width, int height) {
         this.width = width;

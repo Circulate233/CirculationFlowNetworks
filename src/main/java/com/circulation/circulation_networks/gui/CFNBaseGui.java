@@ -1,7 +1,5 @@
 package com.circulation.circulation_networks.gui;
 
-import com.circulation.circulation_networks.client.compat.GuiGraphicsCompat;
-import com.circulation.circulation_networks.client.compat.RenderSystemCompat;
 import com.circulation.circulation_networks.container.CFNBaseContainer;
 import com.circulation.circulation_networks.gui.component.base.Component;
 import com.circulation.circulation_networks.gui.component.base.ComponentAtlas;
@@ -189,7 +187,6 @@ public abstract class CFNBaseGui<T extends CFNBaseContainer> extends AbstractCon
     public abstract void drawFG(int offsetX, int offsetY, int mouseX, int mouseY);
 
     private void renderComponentPhase(GuiGraphicsExtractor guiGraphics, RenderPhase phase, int mouseX, int mouseY, float partialTicks) {
-        resetGuiRenderState();
         Component.setCurrentGuiGraphics(guiGraphics);
         try {
             componentController.renderPhase(phase, mouseX, mouseY, partialTicks);
@@ -211,12 +208,6 @@ public abstract class CFNBaseGui<T extends CFNBaseContainer> extends AbstractCon
         return mcTooltip;
     }
 
-    private void resetGuiRenderState() {
-        RenderSystemCompat.enableBlend();
-        RenderSystemCompat.defaultBlendFunc();
-        RenderSystemCompat.disableDepthTest();
-        RenderSystemCompat.disableCull();
-    }
 
     @Override
     public void extractContents(@NonNull GuiGraphicsExtractor guiGraphics, int mouseX, int mouseY, float partialTicks) {
@@ -226,8 +217,8 @@ public abstract class CFNBaseGui<T extends CFNBaseContainer> extends AbstractCon
             renderable.extractRenderState(guiGraphics, mouseX, mouseY, partialTicks);
         }
 
-        GuiGraphicsCompat.pushPose(guiGraphics);
-        GuiGraphicsCompat.translate(guiGraphics, this.leftPos, this.topPos, 0.0F);
+        guiGraphics.pose().pushMatrix();
+        guiGraphics.pose().translate(this.leftPos, this.topPos);
         this.extractLabels(guiGraphics, mouseX, mouseY);
 
         setHoveredSlot(findHoveredSlot(mouseX, mouseY));
@@ -238,9 +229,7 @@ public abstract class CFNBaseGui<T extends CFNBaseContainer> extends AbstractCon
         NeoForge.EVENT_BUS.post(
             new ContainerScreenEvent.Render.Foreground(this, guiGraphics, mouseX, mouseY)
         );
-        GuiGraphicsCompat.popPose(guiGraphics);
-
-        resetGuiRenderState();
+        guiGraphics.pose().popMatrix();
         this.drawFG(this.leftPos, this.topPos, mouseX, mouseY);
         renderComponentPhase(guiGraphics, RenderPhase.NORMAL, mouseX, mouseY, partialTicks);
         renderComponentPhase(guiGraphics, RenderPhase.FOREGROUND, mouseX, mouseY, partialTicks);
@@ -248,11 +237,11 @@ public abstract class CFNBaseGui<T extends CFNBaseContainer> extends AbstractCon
 
     @Override
     protected void extractLabels(@NonNull GuiGraphicsExtractor guiGraphics, int mouseX, int mouseY) {
-        GuiGraphicsCompat.pushPose(guiGraphics);
-        GuiGraphicsCompat.translate(guiGraphics, -this.leftPos, -this.topPos, 0.0F);
+        guiGraphics.pose().pushMatrix();
+        guiGraphics.pose().translate(-this.leftPos, -this.topPos);
         this.drawBG(this.leftPos, this.topPos, mouseX, mouseY);
         renderComponentPhase(guiGraphics, RenderPhase.BACKGROUND, mouseX, mouseY, currentPartialTick);
-        GuiGraphicsCompat.popPose(guiGraphics);
+        guiGraphics.pose().popMatrix();
     }
 
     @Override

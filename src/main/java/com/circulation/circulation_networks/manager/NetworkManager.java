@@ -1,5 +1,11 @@
 package com.circulation.circulation_networks.manager;
 
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.resources.Identifier;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.world.level.storage.LevelResource;
+import java.util.Objects;
+
 import com.circulation.circulation_networks.CirculationFlowNetworks;
 import com.circulation.circulation_networks.network.nodes.LongDistanceRelayNode;
 import com.circulation.circulation_networks.handlers.LongDistanceRelayInteraction;
@@ -12,12 +18,10 @@ import com.circulation.circulation_networks.api.node.INode;
 import com.circulation.circulation_networks.events.BlockEntityLifeCycleEvent;
 import com.circulation.circulation_networks.network.Grid;
 import com.circulation.circulation_networks.packets.NodeNetworkRendering;
-import com.circulation.circulation_networks.utils.BlockPosCompat;
-import com.circulation.circulation_networks.utils.CompressedNbtIoCompat;
+import net.minecraft.nbt.NbtIo;
+import net.minecraft.nbt.NbtAccounter;
 import com.circulation.circulation_networks.utils.Functions;
-import com.circulation.circulation_networks.utils.NbtCompat;
 import com.circulation.circulation_networks.utils.NodeEventHooks;
-import com.circulation.circulation_networks.utils.WorldResolveCompat;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMaps;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
@@ -60,7 +64,6 @@ import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-import static com.circulation.circulation_networks.utils.WorldResolveCompat.isClientWorld;
 
 @SuppressWarnings("unused")
 public final class NetworkManager {
@@ -129,7 +132,7 @@ public final class NetworkManager {
     }
 
     private static Path getGridSavePath() {
-        return WorldResolveCompat.getRootSavePath().resolve("circulation_grids");
+        return Objects.requireNonNull(ServerLifecycleHooks.getCurrentServer()).getWorldPath(LevelResource.ROOT).resolve("circulation_grids");
     }
 
     static void tryCreateDirectories(Path path) {
@@ -141,31 +144,39 @@ public final class NetworkManager {
     }
 
     static @Nullable CompoundTag tryReadCompressedNbt(File file, String context) {
-        return CompressedNbtIoCompat.tryReadCompressedNbt(file, context);
+        try {
+            return readCompressedNbt(file);
+        } catch (IOException e) {
+            CirculationFlowNetworks.LOGGER.warn("Failed to read {} from {}", context, file.getAbsolutePath(), e);
+            return null;
+        }
     }
 
     static boolean tryWriteCompressedNbt(CompoundTag nbt, File file, String context) {
-        return CompressedNbtIoCompat.tryWriteCompressedNbt(nbt, file, context, FILE_IO_LOCK);
+        try {
+            writeCompressedNbt(nbt, file);
+            return true;
+        } catch (IOException e) {
+            CirculationFlowNetworks.LOGGER.warn("Failed to write {} to {}", context, file.getAbsolutePath(), e);
+            file.delete();
+            return false;
+        }
     }
 
     static CompoundTag readCompressedNbt(File file) throws IOException {
-        return CompressedNbtIoCompat.readCompressedNbt(file);
+        return NbtIo.readCompressed(file.toPath(), NbtAccounter.unlimitedHeap());
     }
 
     static void writeCompressedNbt(CompoundTag nbt, File file) throws IOException {
-        CompressedNbtIoCompat.writeCompressedNbt(nbt, file, FILE_IO_LOCK);
-    }
-
-    private static String getDimensionId(Level world) {
-        return WorldResolveCompat.getDimensionId(world);
-    }
-
-    private static String getDimensionId(INode node) {
-        return node.getDimensionId();
+        synchronized (FILE_IO_LOCK) {
+            NbtIo.writeCompressed(nbt, file.toPath());
+        }
     }
 
     private static boolean isRegisteredDimension(String dimId) {
-        return dimId != null && !dimId.isEmpty() && WorldResolveCompat.isRegisteredDimension(dimId);
+        var server = ServerLifecycleHooks.getCurrentServer();
+        return server != null && dimId != null && !dimId.isEmpty()
+            && server.getLevel(ResourceKey.create(Registries.DIMENSION, Identifier.parse(dimId))) != null;
     }
 
     @Nullable
@@ -223,7 +234,11 @@ public final class NetworkManager {
     }
 
     private @Nullable Level resolveWorld(String dimId) {
-        return WorldResolveCompat.resolveWorld(dimId);
+        var server = ServerLifecycleHooks.getCurrentServer();
+        if (server == null || dimId == null || dimId.isEmpty()) {
+            return null;
+        }
+        return server.getLevel(ResourceKey.create(Registries.DIMENSION, Identifier.parse(dimId)));
     }
 
     public ReferenceSet<INode> getActiveNodes() {
@@ -236,7 +251,7 @@ public final class NetworkManager {
 
     private void registerNodeIndices(String dimId, INode node) {
         BlockPos pos = node.getPos();
-        long posLong = BlockPosCompat.toLong(pos);
+        long posLong = pos.asLong();
 
         long ownChunkCoord = Functions.mergeChunkCoords(pos);
         var locMap = nodeLocation.get(dimId);
@@ -293,7 +308,7 @@ public final class NetworkManager {
 
     private void unregisterNodeIndices(String dimId, INode node) {
         var pMap = posNodes.get(dimId);
-        long posLong = BlockPosCompat.toLong(node.getPos());
+        long posLong = node.getPos().asLong();
         if (pMap != posNodes.defaultReturnValue() && pMap.get(posLong) == node) {
             pMap.remove(posLong);
         }
@@ -324,14 +339,14 @@ public final class NetworkManager {
     }
 
     public @Nullable INode getNodeFromPos(Level world, BlockPos pos) {
-        return posNodes.get(getDimensionId(world)).get(BlockPosCompat.toLong(pos));
+        return posNodes.get(world.dimension().identifier().toString()).get(pos.asLong());
     }
 
     public void onBlockEntityValidate(BlockEntityLifeCycleEvent.Validate event) {
-        if (isClientWorld(event.getWorld())) return;
+        if (event.getWorld().isClientSide()) return;
         var blockEntity = event.getBlockEntity();
         if (blockEntity instanceof INodeBlockEntity nbe) {
-            String dimId = getDimensionId(event.getWorld());
+            String dimId = event.getWorld().dimension().identifier().toString();
             if (!init) {
                 validationTracker.markEarly(dimId, event.getPos());
                 return;
@@ -354,8 +369,8 @@ public final class NetworkManager {
     }
 
     public void onBlockEntityInvalidate(BlockEntityLifeCycleEvent.Invalidate event) {
-        if (isClientWorld(event.getWorld())) return;
-        String dimId = getDimensionId(event.getWorld());
+        if (event.getWorld().isClientSide()) return;
+        String dimId = event.getWorld().dimension().identifier().toString();
         validationTracker.clearEarly(dimId, event.getPos());
         validationTracker.removePending(dimId, event.getPos());
         removeNode(dimId, event.getPos());
@@ -366,9 +381,9 @@ public final class NetworkManager {
     }
 
     public void validatePendingNodesInChunk(Level world, long chunkCoord) {
-        if (isClientWorld(world)) return;
+        if (world.isClientSide()) return;
 
-        String dimId = getDimensionId(world);
+        String dimId = world.dimension().identifier().toString();
         LongSet pending = validationTracker.getChunkPositions(dimId, chunkCoord);
         if (pending == null || pending.isEmpty()) {
             return;
@@ -378,9 +393,9 @@ public final class NetworkManager {
         LongArrayList toRemove = new LongArrayList();
         for (int idx = 0; idx < pendingSnapshot.size(); idx++) {
             long posLong = pendingSnapshot.getLong(idx);
-            var pos = BlockPosCompat.fromLong(posLong);
+            var pos = BlockPos.of(posLong);
             INode mapped = posNodes.get(dimId).get(posLong);
-            var blockEntity = WorldResolveCompat.getBlockEntity(world, pos);
+            var blockEntity = world.getBlockEntity(pos);
 
             if (blockEntity instanceof INodeBlockEntity nbe) {
                 nbe.syncNodeAfterNetworkInit();
@@ -424,7 +439,7 @@ public final class NetworkManager {
 
         for (String dimId : validationTracker.pendingDimensionsSnapshot()) {
             var world = resolveWorld(dimId);
-            if (world == null || isClientWorld(world)) {
+            if (world == null || world.isClientSide()) {
                 continue;
             }
 
@@ -445,15 +460,15 @@ public final class NetworkManager {
     }
 
     public @NotNull ReferenceSet<INode> getNodesCoveringPosition(Level world, BlockPos pos) {
-        return scopeNode.get(getDimensionId(world)).get(Functions.mergeChunkCoords(pos));
+        return scopeNode.get(world.dimension().identifier().toString()).get(Functions.mergeChunkCoords(pos));
     }
 
     public @NotNull ReferenceSet<INode> getNodesCoveringPosition(Level world, int chunkX, int chunkY) {
-        return scopeNode.get(getDimensionId(world)).get(Functions.mergeChunkCoords(chunkX, chunkY));
+        return scopeNode.get(world.dimension().identifier().toString()).get(Functions.mergeChunkCoords(chunkX, chunkY));
     }
 
     public @NotNull ReferenceSet<INode> getNodesInChunk(Level world, int chunkX, int chunkZ) {
-        var map = nodeLocation.get(getDimensionId(world));
+        var map = nodeLocation.get(world.dimension().identifier().toString());
         return map.get(Functions.mergeChunkCoords(chunkX, chunkZ));
     }
 
@@ -462,7 +477,7 @@ public final class NetworkManager {
         try {
             var pMap = posNodes.get(dim);
             if (pMap != null && pMap != posNodes.defaultReturnValue()) {
-                INode removedNode = pMap.get(BlockPosCompat.toLong(pos));
+                INode removedNode = pMap.get(pos.asLong());
                 if (removedNode != null) {
                     removeNodeInternal(removedNode);
                 }
@@ -477,7 +492,7 @@ public final class NetworkManager {
 
         if (removedNode instanceof LongDistanceRelayNode relay) {
             for (long peerPos : relay.getPeerPositions().toLongArray()) {
-                INode peer = getIndexedNode(relay.getDimensionId(), BlockPosCompat.fromLong(peerPos));
+                INode peer = getIndexedNode(relay.getDimensionId(), BlockPos.of(peerPos));
                 if (peer instanceof LongDistanceRelayNode other && relay.canLinkTo(other)) {
                     other.forgetPeer(relay);
                     relay.forgetPeer(other);
@@ -487,7 +502,7 @@ public final class NetworkManager {
         }
 
         NodeEventHooks.postRemoveNodePre(removedNode);
-        String dimId = getDimensionId(removedNode);
+        String dimId = removedNode.getDimensionId();
         validationTracker.removePending(dimId, removedNode.getPos());
 
         var players = NodeNetworkRendering.getPlayers(removedNode.getGrid());
@@ -551,7 +566,7 @@ public final class NetworkManager {
         if (newNode == null) {
             return AddNodeResult.failure(AddNodeResult.Status.NULL_NODE);
         }
-        if (isClientWorld(newNode.getWorld())) {
+        if (newNode.getWorld().isClientSide()) {
             return AddNodeResult.failure(AddNodeResult.Status.CLIENT_WORLD);
         }
         if (!newNode.isActive()) {
@@ -575,12 +590,12 @@ public final class NetworkManager {
             if (validation.getStatus() == AddNodeResult.Status.HUB_CONFLICT && blockEntity != null) {
                 var world = newNode.getWorld();
                 var pos = newNode.getPos();
-                for (var player : WorldResolveCompat.getPlayers(world)) {
+                for (var player : world.players()) {
                     if (player.distanceToSqr(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5) < 36) {
                         player.sendSystemMessage(Component.translatable("message.circulation_networks.hub_conflict"));
                     }
                 }
-                WorldResolveCompat.destroyBlock(world, pos);
+                world.destroyBlock(pos, true, null);
             }
             return validation;
         }
@@ -594,7 +609,7 @@ public final class NetworkManager {
     }
 
     private @NotNull AddNodeResult addNodeValidated(INode newNode, @Nullable BlockEntity blockEntity) {
-        String dimId = getDimensionId(newNode);
+        String dimId = newNode.getDimensionId();
         INode replacedNode = getIndexedNode(dimId, newNode.getPos());
         if (replacedNode != null && replacedNode != newNode) {
             removeNodeInternal(replacedNode);
@@ -662,7 +677,7 @@ public final class NetworkManager {
 
     private boolean hasHubConflict(INode newNode) {
         int hubCount = (newNode instanceof IHubNode) ? 1 : 0;
-        INode replacedNode = getIndexedNode(getDimensionId(newNode), newNode.getPos());
+        INode replacedNode = getIndexedNode(newNode.getDimensionId(), newNode.getPos());
         ReferenceSet<IGrid> countedGrids = new ReferenceOpenHashSet<>();
         for (INode existing : getLinkedNodesForNode(newNode)) {
             if (isSamePositionNode(newNode, existing)) {
@@ -827,7 +842,7 @@ public final class NetworkManager {
                 ? Collections.emptySet() : watchingPlayers);
             int removed = relay.getPeerPositions().size();
             for (long peerPos : relay.getPeerPositions().toLongArray()) {
-                INode peer = getIndexedNode(relay.getDimensionId(), BlockPosCompat.fromLong(peerPos));
+                INode peer = getIndexedNode(relay.getDimensionId(), BlockPos.of(peerPos));
                 if (peer instanceof LongDistanceRelayNode other
                     && relay.getDimensionId().equals(other.getDimensionId())) {
                     other.forgetPeer(relay);
@@ -866,7 +881,7 @@ public final class NetworkManager {
     private void addExplicitRelayCandidates(INode node, ReferenceSet<INode> candidates) {
         if (node instanceof LongDistanceRelayNode relay) {
             for (long peerPos : relay.getPeerPositions()) {
-                INode peer = getIndexedNode(relay.getDimensionId(), BlockPosCompat.fromLong(peerPos));
+                INode peer = getIndexedNode(relay.getDimensionId(), BlockPos.of(peerPos));
                 if (peer != null && peer.isActive() && relay.canLinkTo(peer)) candidates.add(peer);
             }
         }
@@ -878,7 +893,7 @@ public final class NetworkManager {
         if (pMap == posNodes.defaultReturnValue()) {
             return null;
         }
-        return pMap.get(BlockPosCompat.toLong(pos));
+        return pMap.get(pos.asLong());
     }
 
     private static boolean isSamePositionNode(INode a, INode b) {
@@ -886,7 +901,7 @@ public final class NetworkManager {
     }
 
     private @NotNull ReferenceSet<INode> getLinkedNodesForNode(INode newNode) {
-        String dimId = getDimensionId(newNode);
+        String dimId = newNode.getDimensionId();
         ReferenceSet<INode> linkedNodes = new ReferenceOpenHashSet<>();
         addExplicitRelayCandidates(newNode, linkedNodes);
         var scopeMap = scopeNode.get(dimId);
@@ -1008,8 +1023,8 @@ public final class NetworkManager {
                 continue;
             }
             if (!nbt.contains("dim")) continue;
-            String dimKey = NbtCompat.getStringOr(nbt, "dim", "");
-            if (dimKey.isEmpty() || !WorldResolveCompat.isRegisteredDimension(dimKey)) continue;
+            String dimKey = nbt.getString("dim").orElse("");
+            if (dimKey.isEmpty() || !isRegisteredDimension(dimKey)) continue;
             var grid = Grid.deserialize(nbt);
             if (grid == null) continue;
             if (grid.getNodes().isEmpty()) {
@@ -1034,7 +1049,7 @@ public final class NetworkManager {
             boolean collision = false;
             for (INode node : grid.getNodes()) {
                 var l = posNodes.get(entry.dimId);
-                var p = BlockPosCompat.toLong(node.getPos());
+                var p = node.getPos().asLong();
                 if (l.containsKey(p)) {
                     collision = true;
                     break;
@@ -1075,13 +1090,13 @@ public final class NetworkManager {
             if (positions == null) {
                 early.put(dimId, positions = new LongOpenHashSet());
             }
-            positions.add(BlockPosCompat.toLong(pos));
+            positions.add(pos.asLong());
         }
 
         void clearEarly(String dimId, BlockPos pos) {
             var positions = early.get(dimId);
             if (positions != null) {
-                positions.remove(BlockPosCompat.toLong(pos));
+                positions.remove(pos.asLong());
                 if (positions.isEmpty()) {
                     early.remove(dimId);
                 }
@@ -1092,7 +1107,7 @@ public final class NetworkManager {
             for (var entry : early.object2ObjectEntrySet()) {
                 String dimId = entry.getKey();
                 for (long posLong : entry.getValue()) {
-                    markPending(dimId, BlockPosCompat.fromLong(posLong));
+                    markPending(dimId, BlockPos.of(posLong));
                 }
             }
             early.clear();
@@ -1110,17 +1125,17 @@ public final class NetworkManager {
             if (positions == dimMap.defaultReturnValue()) {
                 dimMap.put(chunkCoord, positions = new LongOpenHashSet());
             }
-            positions.add(BlockPosCompat.toLong(pos));
+            positions.add(pos.asLong());
         }
 
         void removePending(String dimId, BlockPos pos) {
-            long posLong = BlockPosCompat.toLong(pos);
+            long posLong = pos.asLong();
             long chunkCoord = Functions.mergeChunkCoords(pos);
             removePendingInternal(dimId, posLong, chunkCoord);
         }
 
         void removePending(String dimId, long posLong) {
-            long chunkCoord = Functions.mergeChunkCoords(BlockPosCompat.fromLong(posLong));
+            long chunkCoord = Functions.mergeChunkCoords(BlockPos.of(posLong));
             removePendingInternal(dimId, posLong, chunkCoord);
         }
 
@@ -1135,7 +1150,7 @@ public final class NetworkManager {
         }
 
         void removeIfRegistered(String dimId, BlockPos pos, Long2ReferenceMap<INode> posNodesForDim, INode node) {
-            if (node != null && posNodesForDim.get(BlockPosCompat.toLong(pos)) == node) {
+            if (node != null && posNodesForDim.get(pos.asLong()) == node) {
                 removePending(dimId, pos);
             }
         }

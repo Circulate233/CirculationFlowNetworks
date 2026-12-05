@@ -4,7 +4,6 @@ import com.circulation.circulation_networks.CirculationFlowNetworks;
 import com.circulation.circulation_networks.api.hub.ChannelSnapshotEntry;
 import com.circulation.circulation_networks.api.hub.ChannelSnapshotList;
 import com.circulation.circulation_networks.api.hub.PermissionMode;
-import com.circulation.circulation_networks.client.compat.GuiGraphicsCompat;
 import com.circulation.circulation_networks.container.ContainerHub;
 import com.circulation.circulation_networks.gui.CFNBaseGui;
 import com.circulation.circulation_networks.gui.component.base.Component;
@@ -283,7 +282,7 @@ public final class ChannelListPanelComponent extends DraggableComponent implemen
             return;
         }
         int drawX = x + Math.max(0, (ChannelListPanelComponent.ENTRY_TEXT_WIDTH - mc.font.width(text)) / 2);
-        GuiGraphicsCompat.drawString(guiGraphics, mc.font, text, drawX, y, 0xE8F6FF, false);
+        guiGraphics.text(mc.font, text, drawX, y, 0xFFE8F6FF, false);
     }
 
     private String trimToWidth(String text) {

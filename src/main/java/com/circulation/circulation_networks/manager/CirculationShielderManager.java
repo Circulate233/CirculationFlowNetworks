@@ -3,7 +3,6 @@ package com.circulation.circulation_networks.manager;
 import com.circulation.circulation_networks.api.ICirculationShielderBlockEntity;
 import com.circulation.circulation_networks.api.node.INode;
 import com.circulation.circulation_networks.utils.Functions;
-import com.circulation.circulation_networks.utils.WorldResolveCompat;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
@@ -33,10 +32,6 @@ public final class CirculationShielderManager {
 
     public CirculationShielderManager() {
         dimShielders.defaultReturnValue(ReferenceSets.emptySet());
-    }
-
-    private static String getDimensionId(Level world) {
-        return WorldResolveCompat.getDimensionId(world);
     }
 
     public Object2ObjectMap<String, ReferenceSet<ICirculationShielderBlockEntity>> getDimShielders() {

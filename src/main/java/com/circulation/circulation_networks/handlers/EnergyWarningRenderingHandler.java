@@ -1,11 +1,9 @@
 package com.circulation.circulation_networks.handlers;
 
-import com.circulation.circulation_networks.client.compat.RenderSystemCompat;
 import com.circulation.circulation_networks.client.render.ClientAnimationTicker;
 import com.circulation.circulation_networks.gui.component.base.AtlasRegion;
 import com.circulation.circulation_networks.gui.component.base.AtlasRenderHelper;
 import com.circulation.circulation_networks.gui.component.base.ComponentAtlas;
-import com.circulation.circulation_networks.utils.WorldResolveCompat;
 import com.mojang.blaze3d.systems.RenderSystem;
 import it.unimi.dsi.fastutil.longs.Long2LongMap;
 import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
@@ -100,7 +98,7 @@ public final class EnergyWarningRenderingHandler {
         if (mc.level == null || mc.player == null) {
             return;
         }
-        Long2LongMap dimWarnings = warnings.get(WorldResolveCompat.getDimensionId(mc.level));
+        Long2LongMap dimWarnings = warnings.get(mc.level.dimension().identifier().toString());
         if (dimWarnings == null || dimWarnings.isEmpty()) {
             return;
         }
@@ -119,7 +117,6 @@ public final class EnergyWarningRenderingHandler {
         mvStack.pushMatrix();
         mvStack.set(event.getModelViewMatrix());
         mvStack.translate((float) -cameraX, (float) -cameraY, (float) -cameraZ);
-        RenderSystemCompat.applyModelViewMatrix();
 
         for (var entry : dimWarnings.long2LongEntrySet()) {
             if (clientTick - entry.getLongValue() > WARNING_TTL_TICKS) {
@@ -133,7 +130,6 @@ public final class EnergyWarningRenderingHandler {
         }
 
         mvStack.popMatrix();
-        RenderSystemCompat.applyModelViewMatrix();
     }
 
     private void cleanupExpired() {
@@ -153,7 +149,7 @@ public final class EnergyWarningRenderingHandler {
         var mvStack = RenderSystem.getModelViewStack();
         mvStack.pushMatrix();
         mvStack.translate(pos.getX() + 0.5F, (float) (pos.getY() + ICON_HEIGHT), pos.getZ() + 0.5F);
-        mvStack.rotate(RenderSystemCompat.getCameraOrientation(mc));
+        mvStack.rotate(mc.gameRenderer.getMainCamera().rotation());
         mvStack.scale(-ICON_SIZE, -ICON_SIZE, ICON_SIZE);
         AtlasRenderHelper.drawRegion(ComponentAtlas.INSTANCE, warningRegion, -1.0F, -1.0F, 2.0F, 2.0F);
         mvStack.popMatrix();
