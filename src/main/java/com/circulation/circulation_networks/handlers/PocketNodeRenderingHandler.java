@@ -239,7 +239,8 @@ public final class PocketNodeRenderingHandler {
         double cameraZ = cameraPos.z;
 
         MultiBufferSource.BufferSource bufferSource = mc.renderBuffers().bufferSource();
-        boolean renderedAny = false;
+        RenderType layer = RenderType.entityTranslucent(InventoryMenu.BLOCK_ATLAS);
+        VertexConsumer consumer = null;
         for (var host : dimHosts.values()) {
             if (host.getRenderStack().isEmpty()) {
                 continue;
@@ -264,16 +265,15 @@ public final class PocketNodeRenderingHandler {
             BakedModel itemModel = PocketNodeItemStackRenderer.toBrightItemModel(PocketNodeModelCache.get(host.getRenderStack()));
             itemModel.getTransforms().getTransform(ItemDisplayContext.GUI).apply(false, poseStack);
             poseStack.translate(-0.5F, -0.5F, -0.5F);
-            VertexConsumer consumer = bufferSource.getBuffer(RenderType.entityTranslucent(InventoryMenu.BLOCK_ATLAS));
+            if (consumer == null) consumer = bufferSource.getBuffer(layer);
             mc.getBlockRenderer().getModelRenderer().renderModel(
                 poseStack.last(), consumer, null, itemModel, 1.0F, 1.0F, 1.0F,
                 LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY
             );
-            renderedAny = true;
             poseStack.popPose();
         }
-        if (renderedAny) {
-            bufferSource.endBatch();
+        if (consumer != null) {
+            bufferSource.endBatch(layer);
         }
     }
     *///?}

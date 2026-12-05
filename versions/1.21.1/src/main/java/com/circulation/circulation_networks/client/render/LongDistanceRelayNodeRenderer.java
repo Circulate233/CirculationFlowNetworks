@@ -32,26 +32,40 @@ public final class LongDistanceRelayNodeRenderer implements BlockEntityRenderer<
         float lowerAngle = NodeRotationAnimation.hubLowerRingAngle(ticks, partial);
         float ringTravel = LongDistanceRelayLayout.ringTravel(ticks, partial);
 
-        renderRing(te, poseStack, bufferSource, LongDistanceRelayLayout.MIDDLE_RING_Y_OFFSET + ringTravel,
-            HUB_RING_UP_BASE, HUB_RING_UP_EMISSIVE, upperAngle);
-        renderRing(te, poseStack, bufferSource, LongDistanceRelayLayout.MIDDLE_RING_Y_OFFSET - ringTravel,
-            HUB_RING_DOWN_BASE, HUB_RING_DOWN_EMISSIVE, lowerAngle);
-        poseStack.pushPose();
-        try {
-            poseStack.translate(0, LongDistanceRelayLayout.CRYSTAL_Y_OFFSET, 0);
-            RotatingModelVBORenderer.renderFullBrightYAxisThroughBufferSource(poseStack, bufferSource, te.getBlockState(),
-                HUB_CRYSTAL, NodeRotationAnimation.hubCrystalAngle(ticks, partial), CENTER, CENTER, CENTER);
-        } finally {
-            poseStack.popPose();
+        boolean buffered = RotatingModelVBORenderer.useEngineBuffer(te.getBlockPos(), bufferSource);
+        try (RotatingModelVBORenderer.RenderSession session = buffered ? null : RotatingModelVBORenderer.beginRenderSession()) {
+            renderRing(te, poseStack, bufferSource, buffered, LongDistanceRelayLayout.MIDDLE_RING_Y_OFFSET + ringTravel,
+                HUB_RING_UP_BASE, HUB_RING_UP_EMISSIVE, upperAngle);
+            renderRing(te, poseStack, bufferSource, buffered, LongDistanceRelayLayout.MIDDLE_RING_Y_OFFSET - ringTravel,
+                HUB_RING_DOWN_BASE, HUB_RING_DOWN_EMISSIVE, lowerAngle);
+            poseStack.pushPose();
+            try {
+                poseStack.translate(0, LongDistanceRelayLayout.CRYSTAL_Y_OFFSET, 0);
+                float angle = NodeRotationAnimation.hubCrystalAngle(ticks, partial);
+                if (buffered) {
+                    RotatingModelVBORenderer.renderFullBrightYAxisThroughBufferSource(poseStack, bufferSource,
+                        te.getBlockState(), HUB_CRYSTAL, angle, CENTER, CENTER, CENTER);
+                } else {
+                    RotatingModelVBORenderer.renderFullBrightYAxis(poseStack, te.getBlockState(), HUB_CRYSTAL,
+                        angle, CENTER, CENTER, CENTER);
+                }
+            } finally {
+                poseStack.popPose();
+            }
         }
     }
 
-    private static void renderRing(LongDistanceRelayNodeBlockEntity te, PoseStack poseStack, MultiBufferSource bufferSource,
+    private static void renderRing(LongDistanceRelayNodeBlockEntity te, PoseStack poseStack, MultiBufferSource bufferSource, boolean buffered,
                                    float yOffset, ResourceLocation baseModel, ResourceLocation emissiveModel, float angle) {
         var lightSamplePos = te.getBlockPos().above(LongDistanceRelayLayout.ringLightSampleY(yOffset));
         poseStack.pushPose();
         try {
             poseStack.translate(0, yOffset, 0);
+            if (!buffered) {
+                RotatingModelVBORenderer.renderLitPair(poseStack, te.getLevel(), te.getBlockPos(), lightSamplePos,
+                    te.getBlockState(), baseModel, emissiveModel, angle, CENTER, CENTER, CENTER);
+                return;
+            }
             RotatingModelVBORenderer.renderAmbientLitThroughBufferSource(poseStack, bufferSource, te.getLevel(), lightSamplePos,
                 te.getBlockState(), baseModel, angle, CENTER, CENTER, CENTER, 0, 1, 0);
             RotatingModelVBORenderer.renderFullBrightYAxisThroughBufferSource(poseStack, bufferSource, te.getBlockState(),

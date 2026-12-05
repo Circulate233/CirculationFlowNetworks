@@ -1,5 +1,8 @@
 package com.circulation.circulation_networks.tiles.nodes;
 
+import com.circulation.circulation_networks.client.render.RotatingModelRenderHelper;
+import net.minecraftforge.fml.relauncher.Side;
+import net.minecraftforge.fml.relauncher.SideOnly;
 import com.circulation.circulation_networks.api.node.NodeType;
 import com.circulation.circulation_networks.network.nodes.LongDistanceRelayNode;
 import com.circulation.circulation_networks.registry.NodeTypes;
@@ -8,6 +11,13 @@ import net.minecraft.util.math.AxisAlignedBB;
 import org.jetbrains.annotations.NotNull;
 
 public final class TileEntityLongDistanceRelayNode extends BaseNodeTileEntity<LongDistanceRelayNode> {
+
+    @SideOnly(Side.CLIENT)
+    @Override
+    public boolean hasFastRenderer() {
+        return RotatingModelRenderHelper.supportsFastBatch();
+    }
+
     private NBTTagCompound savedLinks = new NBTTagCompound();
 
     @Override

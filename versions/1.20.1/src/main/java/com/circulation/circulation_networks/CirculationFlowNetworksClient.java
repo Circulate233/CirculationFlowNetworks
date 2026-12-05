@@ -40,12 +40,9 @@ import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.eventbus.api.IEventBus;
 import net.minecraftforge.fml.event.lifecycle.FMLClientSetupEvent;
-import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL;
 
 final class CirculationFlowNetworksClient {
-
-    private static OpenGLLevel openGLLevel = OpenGLLevel.GL_1_1;
-    private static String openGLVersionString = "unavailable";
 
     private CirculationFlowNetworksClient() {
     }
@@ -56,7 +53,6 @@ final class CirculationFlowNetworksClient {
         // Defer GL detection to the render thread — GL context is only current on the main thread
         Minecraft.getInstance().execute(() -> {
             registerAtlasReloadListener();
-            openGLLevel = detectOpenGLLevel();
             SpoceRenderingHandler.INSTANCE = createSpoceHandler();
             MinecraftForge.EVENT_BUS.register(SpoceRenderingHandler.INSTANCE);
         });
@@ -72,6 +68,8 @@ final class CirculationFlowNetworksClient {
         MinecraftForge.EVENT_BUS.addListener(CirculationFlowNetworksClient::onClientTick);
         MinecraftForge.EVENT_BUS.addListener(CirculationFlowNetworksClient::onClientLoggingOut);
 
+        modEventBus.addListener(RotatingModelVBORenderer::registerInstanceShader);
+        MinecraftForge.EVENT_BUS.addListener(RotatingModelVBORenderer::onRenderStage);
         modEventBus.addListener(RotatingBlockModelCache::onRegisterAdditionalModels);
         modEventBus.addListener(PocketNodeModelCache::onRegisterAdditionalModels);
         modEventBus.addListener((ModelEvent.BakingCompleted event) -> {
@@ -116,53 +114,8 @@ final class CirculationFlowNetworksClient {
         ComponentAtlas.INSTANCE.restart();
     }
 
-    private static OpenGLLevel detectOpenGLLevel() {
-        String versionStr;
-        try {
-            versionStr = GL11.glGetString(GL11.GL_VERSION);
-        } catch (Throwable throwable) {
-            openGLVersionString = "unavailable";
-            CirculationFlowNetworks.LOGGER.warn("Failed to obtain OpenGL version", throwable);
-            return OpenGLLevel.GL_1_1;
-        }
-
-        if (versionStr == null) {
-            openGLVersionString = "unavailable";
-            CirculationFlowNetworks.LOGGER.warn("Failed to obtain OpenGL version");
-            return OpenGLLevel.GL_1_1;
-        }
-        openGLVersionString = versionStr;
-
-        try {
-            String[] parts = versionStr.split("[. ]");
-            int major = Integer.parseInt(parts[0]);
-            int minor = Integer.parseInt(parts[1]);
-            if (major > 4 || (major == 4 && minor >= 6)) {
-                return OpenGLLevel.GL_4_6;
-            }
-            if (major > 3 || (major == 3 && minor >= 2)) {
-                return OpenGLLevel.GL_3_2_PLUS;
-            }
-        } catch (Exception e) {
-            CirculationFlowNetworks.LOGGER.warn("Failed to parse OpenGL version: {}", versionStr, e);
-        }
-
-        return OpenGLLevel.GL_1_1;
-    }
-
-    private static SpoceRenderingHandler ensureSupportedOpenGL() {
-        String message = "OpenGL version too low for Circulation Flow Networks. Detected: "
-            + openGLVersionString + ". Minimum required: 3.2.";
-        CirculationFlowNetworks.LOGGER.error(message);
-        throw new IllegalStateException(message);
-    }
-
     private static SpoceRenderingHandler createSpoceHandler() {
-        return switch (openGLLevel) {
-            case GL_4_6 -> new SpoceRenderingHandlerGL46L3();
-            case GL_3_2_PLUS -> new SpoceRenderingHandler();
-            default -> ensureSupportedOpenGL();
-        };
+        return GL.getCapabilities().OpenGL45 ? new SpoceRenderingHandlerGL46L3() : new SpoceRenderingHandler();
     }
 
 
@@ -195,9 +148,4 @@ final class CirculationFlowNetworksClient {
         RotatingModelVBORenderer.removePosition(System.identityHashCode(event.getWorld()), event.getPos());
     }
 
-    private enum OpenGLLevel {
-        GL_1_1,
-        GL_3_2_PLUS,
-        GL_4_6
-    }
 }

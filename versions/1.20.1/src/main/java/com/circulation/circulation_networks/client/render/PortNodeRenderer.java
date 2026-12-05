@@ -36,7 +36,7 @@ public final class PortNodeRenderer implements BlockEntityRenderer<PortNodeBlock
         float crystalAngle = NodeRotationAnimation.relayCrystalAngle(clientTicks, partialTick);
         float bottomAngle = NodeRotationAnimation.relayTopSpiralAngle(clientTicks, partialTick);
 
-        if (RotatingModelVBORenderer.getDestroyStage(te.getBlockPos()) >= 0) {
+        if (RotatingModelVBORenderer.useEngineBuffer(te.getBlockPos(), bufferSource)) {
             BlockState state = te.getBlockState();
             RotatingModelVBORenderer.renderAmbientLitThroughBufferSource(poseStack, bufferSource, te.getLevel(), te.getBlockPos(), state, PORT_IN_BASE,
                 topAngle, CENTER, CENTER, CENTER, 0.0F, 1.0F, 0.0F);
@@ -53,19 +53,15 @@ public final class PortNodeRenderer implements BlockEntityRenderer<PortNodeBlock
                 bottomAngle, CENTER, CENTER, CENTER);
         } else {
             try (RotatingModelVBORenderer.RenderSession ignored = RotatingModelVBORenderer.beginRenderSession()) {
-                RotatingModelVBORenderer.renderAmbientLit(poseStack, te.getLevel(), te.getBlockPos(), te.getBlockState(), PORT_IN_BASE,
-                    topAngle, CENTER, CENTER, CENTER, 0.0F, 1.0F, 0.0F);
-                RotatingModelVBORenderer.renderFullBrightYAxis(poseStack, te.getBlockState(), PORT_IN_EMISSIVE,
-                    topAngle, CENTER, CENTER, CENTER);
+                RotatingModelVBORenderer.renderLitPair(poseStack, te.getLevel(), te.getBlockPos(), te.getBlockPos(),
+                    te.getBlockState(), PORT_IN_BASE, PORT_IN_EMISSIVE, topAngle, CENTER, CENTER, CENTER);
                 poseStack.pushPose();
                 poseStack.translate(0.0F, NodeRotationAnimation.bobOffset(clientTicks, partialTick), 0.0F);
                 RotatingModelVBORenderer.renderFullBrightYAxis(poseStack, te.getBlockState(), NODE_CRYSTAL,
                     crystalAngle, CENTER, CENTER, CENTER);
                 poseStack.popPose();
-                RotatingModelVBORenderer.renderAmbientLit(poseStack, te.getLevel(), te.getBlockPos(), te.getBlockState(), PORT_OUT_BASE,
-                    bottomAngle, CENTER, CENTER, CENTER, 0.0F, 1.0F, 0.0F);
-                RotatingModelVBORenderer.renderFullBrightYAxis(poseStack, te.getBlockState(), PORT_OUT_EMISSIVE,
-                    bottomAngle, CENTER, CENTER, CENTER);
+                RotatingModelVBORenderer.renderLitPair(poseStack, te.getLevel(), te.getBlockPos(), te.getBlockPos(),
+                    te.getBlockState(), PORT_OUT_BASE, PORT_OUT_EMISSIVE, bottomAngle, CENTER, CENTER, CENTER);
             }
         }
     }

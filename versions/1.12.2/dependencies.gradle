@@ -1,3 +1,19 @@
+// Both bindings define GL11..GL45. Resolve the optional LWJGL 3 core classes after Forge's LWJGL 2 API.
+configurations.create("nodeLwjgl3Bindings") { transitive = false }
+tasks.named("compileJava", JavaCompile) {
+    classpath = classpath + configurations.nodeLwjgl3Bindings
+}
+
+// Forge provides Minecraft and LWJGL at game launch. The optional offscreen test needs that same classpath.
+tasks.named("test", Test) {
+    inputs.property("nodeGlTest", providers.environmentVariable("CFN_LWJGL2_NATIVES").orElse(""))
+    if (System.getenv("CFN_LWJGL2_NATIVES")) {
+        classpath = (classpath + sourceSets.main.compileClasspath).filter {
+            !it.name.startsWith("lwjgl-3.") // The LWJGL 2 jar seals org.lwjgl.
+        }
+    }
+}
+
 dependencies {
     def deobfImplementation = { Object notation ->
         implementation(rfg.deobf(notation))
@@ -13,6 +29,7 @@ dependencies {
     runtimeOnly 'com.cleanroommc:osxnarratorblocker:1.0'
 
     compileOnly("org.lwjgl:lwjgl:3.3.6")
+    nodeLwjgl3Bindings("org.lwjgl:lwjgl-opengl:3.3.3")
 
     implementation 'CraftTweaker2:CraftTweaker2-MC1120-Main:1.12-4.1.20.711'
     implementation("info.loenwind.autosave:AutoSave:1.12.2-1.0.11")

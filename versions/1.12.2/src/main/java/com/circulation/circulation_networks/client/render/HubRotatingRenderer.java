@@ -3,15 +3,11 @@ package com.circulation.circulation_networks.client.render;
 import com.circulation.circulation_networks.api.hub.IHubPlugin;
 import com.circulation.circulation_networks.network.hub.HubCapabilitys;
 import com.circulation.circulation_networks.tiles.nodes.TileEntityHub;
-import net.minecraft.client.Minecraft;
-import net.minecraft.client.renderer.GlStateManager;
-import net.minecraft.client.renderer.tileentity.TileEntitySpecialRenderer;
 import net.minecraft.item.ItemStack;
 import net.minecraft.util.ResourceLocation;
 import net.minecraft.util.math.BlockPos;
 import net.minecraftforge.fml.relauncher.Side;
 import net.minecraftforge.fml.relauncher.SideOnly;
-import org.jetbrains.annotations.NotNull;
 
 import static com.circulation.circulation_networks.client.render.RotatingBlockModelCache.HUB_BASE;
 import static com.circulation.circulation_networks.client.render.RotatingBlockModelCache.HUB_CHANNEL_BEACON_DOWN_INSIDE;
@@ -38,7 +34,7 @@ import static com.circulation.circulation_networks.client.render.RotatingBlockMo
 import static com.circulation.circulation_networks.client.render.RotatingBlockModelCache.HUB_RING_UP_EMISSIVE;
 
 @SideOnly(Side.CLIENT)
-public final class HubRotatingRenderer extends TileEntitySpecialRenderer<TileEntityHub> {
+public final class HubRotatingRenderer extends BatchedNodeRenderer<TileEntityHub> {
 
     private static final float CENTER = 0.5F;
     private static final ResourceLocation[] DEFAULT_PLUGIN_MODELS = {
@@ -62,21 +58,21 @@ public final class HubRotatingRenderer extends TileEntitySpecialRenderer<TileEnt
         renderHubRingAtYOffset(batch, HubRenderLayout.ringYOffset(), HUB_RING_UP_EMISSIVE, upperAngle, false, ringLightSamplePos);
         renderHubRingAtYOffset(batch, HubRenderLayout.ringYOffset(), HUB_RING_DOWN_BASE, lowerAngle, true, ambientLightSamplePos);
         renderHubRingAtYOffset(batch, HubRenderLayout.ringYOffset(), HUB_RING_DOWN_EMISSIVE, lowerAngle, false, ringLightSamplePos);
-        GlStateManager.pushMatrix();
-        GlStateManager.translate(0.0D, HubRenderLayout.crystalYOffset(), 0.0D);
+
+        batch.offset(0.0D, HubRenderLayout.crystalYOffset(), 0.0D);
         batch.renderAroundYAxisFullBright(HUB_CRYSTAL, crystalAngle, CENTER, CENTER, CENTER, crystalLightSamplePos);
-        GlStateManager.popMatrix();
+        batch.offset(0, 0, 0);
     }
 
     private static void renderHubRingAtYOffset(RotatingModelRenderHelper.RenderBatch batch, double yOffset, ResourceLocation model, float angle, boolean ambient, BlockPos lightSamplePos) {
-        GlStateManager.pushMatrix();
-        GlStateManager.translate(0.0D, yOffset, 0.0D);
+
+        batch.offset(0.0D, yOffset, 0.0D);
         if (ambient) {
             batch.renderAroundAxis(model, angle, CENTER, CENTER, CENTER, 0.0F, 1.0F, 0.0F, false, false, lightSamplePos);
         } else {
             batch.renderAroundYAxisFullBright(model, angle, CENTER, CENTER, CENTER, lightSamplePos);
         }
-        GlStateManager.popMatrix();
+        batch.offset(0, 0, 0);
     }
 
     private static void renderChannel(TileEntityHub hub, RotatingModelRenderHelper.RenderBatch batch, long clientTicks, float partialTicks) {
@@ -107,14 +103,14 @@ public final class HubRotatingRenderer extends TileEntitySpecialRenderer<TileEnt
     }
 
     private static void renderChannelAtYOffset(RotatingModelRenderHelper.RenderBatch batch, double yOffset, ResourceLocation model, float angle, boolean ambient, BlockPos lightSamplePos) {
-        GlStateManager.pushMatrix();
-        GlStateManager.translate(0.0D, yOffset, 0.0D);
+
+        batch.offset(0.0D, yOffset, 0.0D);
         if (ambient) {
             batch.renderAroundAxis(model, angle, CENTER, CENTER, CENTER, 0.0F, 1.0F, 0.0F, false, false, lightSamplePos);
         } else {
             batch.renderAroundYAxisFullBright(model, angle, CENTER, CENTER, CENTER, lightSamplePos);
         }
-        GlStateManager.popMatrix();
+        batch.offset(0, 0, 0);
     }
 
     private static void renderPlugins(TileEntityHub hub, RotatingModelRenderHelper.RenderBatch batch, long clientTicks, float partialTicks) {
@@ -127,10 +123,9 @@ public final class HubRotatingRenderer extends TileEntitySpecialRenderer<TileEnt
                 ? NodeRotationAnimation.hubClockwisePluginAngle(clientTicks, partialTicks, rotationPeriodTicks)
                 : NodeRotationAnimation.hubCounterClockwisePluginAngle(clientTicks, partialTicks, rotationPeriodTicks);
 
-            GlStateManager.pushMatrix();
-            GlStateManager.translate(offset.x, offset.y, offset.z);
+            batch.offset(offset.x, offset.y, offset.z);
             batch.renderAroundYAxisFullBright(resolvePluginModel(stack, renderPos), angle, CENTER, CENTER, CENTER, renderPos);
-            GlStateManager.popMatrix();
+            batch.offset(0, 0, 0);
         }
     }
 
@@ -169,28 +164,15 @@ public final class HubRotatingRenderer extends TileEntitySpecialRenderer<TileEnt
     }
 
     @Override
-    public void render(@NotNull TileEntityHub hub, double x, double y, double z, float partialTicks, int destroyStage, float alpha) {
-        if (!hub.hasWorld()) {
-            return;
-        }
+    protected String guardedPass() {
+        return "hub TESR";
+    }
 
-        try (LegacyWorldRenderStateGuard guard = LegacyWorldRenderStateGuard.openHubPass("hub TESR")) {
-            Minecraft.getMinecraft().entityRenderer.enableLightmap();
-            guard.establishHubLightmapProfile();
-            RotatingModelRenderHelper.RenderBatch batch = RotatingModelRenderHelper.beginBatch(hub, x, y, z, destroyStage);
-            if (batch == null) {
-                return;
-            }
-
-            try {
-                long clientTicks = ClientAnimationTicker.ticks();
-                renderBase(batch, clientTicks, partialTicks);
-                renderChannel(hub, batch, clientTicks, partialTicks);
-                renderPlugins(hub, batch, clientTicks, partialTicks);
-            } finally {
-                batch.end();
-            }
-        }
-        super.render(hub, x, y, z, partialTicks, destroyStage, alpha);
+    @Override
+    protected void drawParts(TileEntityHub hub, float partialTicks, RotatingModelRenderHelper.RenderBatch batch) {
+        long clientTicks = ClientAnimationTicker.ticks();
+        renderBase(batch, clientTicks, partialTicks);
+        renderChannel(hub, batch, clientTicks, partialTicks);
+        renderPlugins(hub, batch, clientTicks, partialTicks);
     }
 }

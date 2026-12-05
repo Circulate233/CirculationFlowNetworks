@@ -36,7 +36,7 @@ public final class NodePedestalRenderer implements BlockEntityRenderer<NodePedes
 
         long clientTicks = ClientAnimationTicker.ticks();
 
-        if (RotatingModelVBORenderer.getDestroyStage(te.getBlockPos()) >= 0) {
+        if (RotatingModelVBORenderer.useEngineBuffer(te.getBlockPos(), bufferSource)) {
             BlockState state = te.getBlockState();
             RotatingModelVBORenderer.renderAmbientLitThroughBufferSource(poseStack, bufferSource, te.getLevel(), te.getBlockPos(), state, PEDESTAL_BASE,
                 0.0F, CENTER, CENTER, CENTER, 0.0F, 1.0F, 0.0F);
@@ -62,10 +62,8 @@ public final class NodePedestalRenderer implements BlockEntityRenderer<NodePedes
             poseStack.popPose();
         } else {
             try (RotatingModelVBORenderer.RenderSession ignored = RotatingModelVBORenderer.beginRenderSession()) {
-                RotatingModelVBORenderer.renderAmbientLit(poseStack, te.getLevel(), te.getBlockPos(), te.getBlockState(), PEDESTAL_BASE,
-                    0.0F, CENTER, CENTER, CENTER, 0.0F, 1.0F, 0.0F);
-                RotatingModelVBORenderer.renderFullBrightYAxis(poseStack, te.getBlockState(), PEDESTAL_BASE_EMISSIVE,
-                    0.0F, CENTER, CENTER, CENTER);
+                RotatingModelVBORenderer.renderLitPair(poseStack, te.getLevel(), te.getBlockPos(), te.getBlockPos(),
+                    te.getBlockState(), PEDESTAL_BASE, PEDESTAL_BASE_EMISSIVE, 0.0F, CENTER, CENTER, CENTER);
 
                 poseStack.pushPose();
                 poseStack.translate(0.0F, NodeRotationAnimation.bobOffset(clientTicks, partialTick), 0.0F);

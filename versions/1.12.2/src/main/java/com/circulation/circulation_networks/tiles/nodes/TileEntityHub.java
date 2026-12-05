@@ -1,5 +1,8 @@
 package com.circulation.circulation_networks.tiles.nodes;
 
+import com.circulation.circulation_networks.client.render.RotatingModelRenderHelper;
+import net.minecraftforge.fml.relauncher.Side;
+import net.minecraftforge.fml.relauncher.SideOnly;
 import com.circulation.circulation_networks.CirculationFlowNetworks;
 import com.circulation.circulation_networks.api.IHubNodeBlockEntity;
 import com.circulation.circulation_networks.api.hub.IHubPlugin;
@@ -26,12 +29,16 @@ import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.network.NetworkManager;
 import net.minecraft.network.play.server.SPacketUpdateTileEntity;
 import net.minecraft.util.math.AxisAlignedBB;
-import net.minecraftforge.fml.relauncher.Side;
-import net.minecraftforge.fml.relauncher.SideOnly;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 public class TileEntityHub extends BaseNodeTileEntity<IHubNode> implements IHubNodeBlockEntity, CFNInternalInventoryHost {
+
+    @SideOnly(Side.CLIENT)
+    @Override
+    public boolean hasFastRenderer() {
+        return RotatingModelRenderHelper.supportsFastBatch();
+    }
 
     private final CFNInternalInventory plugins = new CFNInternalInventory(this, 5, 1).setInputFilter((inventory, slot, itemStack) -> {
         if (!(itemStack.getItem() instanceof IHubPlugin plugin)) {

@@ -17,6 +17,8 @@ import net.neoforged.api.distmarker.Dist;
 import net.neoforged.api.distmarker.OnlyIn;
 import org.jetbrains.annotations.NotNull;
 
+import java.util.List;
+
 import static com.circulation.circulation_networks.client.render.RotatingBlockModelCache.HUB_BASE;
 import static com.circulation.circulation_networks.client.render.RotatingBlockModelCache.HUB_CHANNEL_BEACON_DOWN_INSIDE;
 import static com.circulation.circulation_networks.client.render.RotatingBlockModelCache.HUB_CHANNEL_BEACON_DOWN_OUTSIDE;
@@ -45,6 +47,16 @@ import static com.circulation.circulation_networks.client.render.RotatingBlockMo
 public final class HubRenderer implements BlockEntityRenderer<HubBlockEntity> {
 
     private static final float CENTER = 0.5F;
+    private static final List<RotatingModelVBORenderer.ModelPart> BEAM_INSIDE = List.of(
+        new RotatingModelVBORenderer.ModelPart(HUB_CHANNEL_BEACON_TOP_INSIDE, HubRenderLayout.channelBeamTopYOffset()),
+        new RotatingModelVBORenderer.ModelPart(HUB_CHANNEL_BEACON_MID_INSIDE, HubRenderLayout.channelBeamMidYOffset()),
+        new RotatingModelVBORenderer.ModelPart(HUB_CHANNEL_BEACON_DOWN_INSIDE, HubRenderLayout.channelBeamDownYOffset())
+    );
+    private static final List<RotatingModelVBORenderer.ModelPart> BEAM_OUTSIDE = List.of(
+        new RotatingModelVBORenderer.ModelPart(HUB_CHANNEL_BEACON_TOP_OUTSIDE, HubRenderLayout.channelBeamTopYOffset()),
+        new RotatingModelVBORenderer.ModelPart(HUB_CHANNEL_BEACON_MID_OUTSIDE, HubRenderLayout.channelBeamMidYOffset()),
+        new RotatingModelVBORenderer.ModelPart(HUB_CHANNEL_BEACON_DOWN_OUTSIDE, HubRenderLayout.channelBeamDownYOffset())
+    );
     private static final ResourceLocation[] DEFAULT_PLUGIN_MODELS = {
         HUB_DEFAULT_PLUGIN_0,
         HUB_DEFAULT_PLUGIN_1,
@@ -84,16 +96,12 @@ public final class HubRenderer implements BlockEntityRenderer<HubBlockEntity> {
         float crystalAngle = NodeRotationAnimation.hubCrystalAngle(clientTicks, partialTick);
         BlockPos ambientLightSamplePos = ambientLightSamplePos(hub);
 
-        RotatingModelVBORenderer.renderAmbientLit(poseStack, hub.getLevel(), hub.getBlockPos(), ambientLightSamplePos, state, HUB_BASE,
-            0.0F, CENTER, CENTER, CENTER, 0.0F, 1.0F, 0.0F);
-        RotatingModelVBORenderer.renderFullBrightYAxis(poseStack, state, HUB_EMISSIVE,
-            0.0F, CENTER, CENTER, CENTER);
-        renderAmbientRotatingCached(hub, poseStack, state, HUB_RING_UP_BASE, upperAngle, HubRenderLayout.ringYOffset(),
-            ambientLightSamplePos);
-        renderFullBrightRotatingCached(poseStack, state, HUB_RING_UP_EMISSIVE, upperAngle, HubRenderLayout.ringYOffset());
-        renderAmbientRotatingCached(hub, poseStack, state, HUB_RING_DOWN_BASE, lowerAngle, HubRenderLayout.ringYOffset(),
-            ambientLightSamplePos);
-        renderFullBrightRotatingCached(poseStack, state, HUB_RING_DOWN_EMISSIVE, lowerAngle, HubRenderLayout.ringYOffset());
+        RotatingModelVBORenderer.renderLitPair(poseStack, hub.getLevel(), hub.getBlockPos(), ambientLightSamplePos, state,
+            HUB_BASE, HUB_EMISSIVE, 0.0F, CENTER, CENTER, CENTER);
+        renderLitPairCached(hub, poseStack, state, HUB_RING_UP_BASE, HUB_RING_UP_EMISSIVE,
+            upperAngle, HubRenderLayout.ringYOffset(), ambientLightSamplePos);
+        renderLitPairCached(hub, poseStack, state, HUB_RING_DOWN_BASE, HUB_RING_DOWN_EMISSIVE,
+            lowerAngle, HubRenderLayout.ringYOffset(), ambientLightSamplePos);
         poseStack.pushPose();
         poseStack.translate(0.0D, HubRenderLayout.crystalYOffset(), 0.0D);
         RotatingModelVBORenderer.renderFullBrightYAxis(poseStack, state, HUB_CRYSTAL,
@@ -134,23 +142,16 @@ public final class HubRenderer implements BlockEntityRenderer<HubBlockEntity> {
 
         float crystalAngle = NodeRotationAnimation.hubCrystalAngle(clientTicks, partialTick);
         BlockPos ambientLightSamplePos = ambientLightSamplePos(hub);
-        renderFullBrightStaticCached(poseStack, state, HUB_CHANNEL_BEACON_TOP_INSIDE, HubRenderLayout.channelBeamTopYOffset());
-        renderFullBrightRotatingCached(poseStack, state, HUB_CHANNEL_BEACON_TOP_OUTSIDE, crystalAngle, HubRenderLayout.channelBeamTopYOffset());
-        renderFullBrightStaticCached(poseStack, state, HUB_CHANNEL_BEACON_MID_INSIDE, HubRenderLayout.channelBeamMidYOffset());
-        renderFullBrightRotatingCached(poseStack, state, HUB_CHANNEL_BEACON_MID_OUTSIDE, crystalAngle, HubRenderLayout.channelBeamMidYOffset());
-        renderFullBrightStaticCached(poseStack, state, HUB_CHANNEL_BEACON_DOWN_INSIDE, HubRenderLayout.channelBeamDownYOffset());
-        renderFullBrightRotatingCached(poseStack, state, HUB_CHANNEL_BEACON_DOWN_OUTSIDE, crystalAngle, HubRenderLayout.channelBeamDownYOffset());
+        RotatingModelVBORenderer.renderFullBrightGroup(poseStack, state, BEAM_INSIDE, 0, CENTER);
+        RotatingModelVBORenderer.renderFullBrightGroup(poseStack, state, BEAM_OUTSIDE, crystalAngle, CENTER);
         renderFullBrightRotatingCached(poseStack, state, HUB_CHANNEL_HOLA_TOP,
             NodeRotationAnimation.hubChannelTopAngle(clientTicks, partialTick), HubRenderLayout.channelYOffset());
         renderFullBrightRotatingCached(poseStack, state, HUB_CHANNEL_HOLA_MIDDLE,
             NodeRotationAnimation.hubChannelMiddleAngle(clientTicks, partialTick), HubRenderLayout.channelYOffset());
         renderFullBrightRotatingCached(poseStack, state, HUB_CHANNEL_HOLA_BOTTOM,
             NodeRotationAnimation.hubChannelBottomAngle(clientTicks, partialTick), HubRenderLayout.channelYOffset());
-        renderAmbientRotatingCached(hub, poseStack, state, HUB_CHANNEL_RING_AERIALS_BASE,
-            NodeRotationAnimation.hubChannelAerialAngle(clientTicks, partialTick), HubRenderLayout.channelYOffset(),
-            ambientLightSamplePos);
-        renderFullBrightRotatingCached(poseStack, state, HUB_CHANNEL_RING_AERIALS_EMISSIVE,
-            NodeRotationAnimation.hubChannelAerialAngle(clientTicks, partialTick), HubRenderLayout.channelYOffset());
+        renderLitPairCached(hub, poseStack, state, HUB_CHANNEL_RING_AERIALS_BASE, HUB_CHANNEL_RING_AERIALS_EMISSIVE,
+            NodeRotationAnimation.hubChannelAerialAngle(clientTicks, partialTick), HubRenderLayout.channelYOffset(), ambientLightSamplePos);
     }
 
     private static void renderPluginsThroughBufferSource(HubBlockEntity hub, PoseStack poseStack, MultiBufferSource bufferSource, BlockState state, long clientTicks, float partialTick) {
@@ -205,14 +206,6 @@ public final class HubRenderer implements BlockEntityRenderer<HubBlockEntity> {
         poseStack.popPose();
     }
 
-    private static void renderFullBrightStaticCached(PoseStack poseStack, BlockState state, ResourceLocation modelLocation, double yOffset) {
-        poseStack.pushPose();
-        poseStack.translate(0.0D, yOffset, 0.0D);
-        RotatingModelVBORenderer.renderFullBrightYAxis(poseStack, state, modelLocation,
-            0.0F, CENTER, CENTER, CENTER);
-        poseStack.popPose();
-    }
-
     private static void renderFullBrightRotatingThroughBufferSource(PoseStack poseStack, MultiBufferSource bufferSource, BlockState state, ResourceLocation modelLocation, float angle, double yOffset) {
         poseStack.pushPose();
         poseStack.translate(0.0D, yOffset, 0.0D);
@@ -238,12 +231,12 @@ public final class HubRenderer implements BlockEntityRenderer<HubBlockEntity> {
         poseStack.popPose();
     }
 
-    private static void renderAmbientRotatingCached(HubBlockEntity hub, PoseStack poseStack, BlockState state,
-                                                    ResourceLocation modelLocation, float angle, double yOffset, BlockPos lightSamplePos) {
+    private static void renderLitPairCached(HubBlockEntity hub, PoseStack poseStack, BlockState state,
+                                                    ResourceLocation base, ResourceLocation emissive, float angle, double yOffset, BlockPos lightSamplePos) {
         poseStack.pushPose();
         poseStack.translate(0.0D, yOffset, 0.0D);
-        RotatingModelVBORenderer.renderAmbientLit(poseStack, hub.getLevel(), hub.getBlockPos(), lightSamplePos, state, modelLocation,
-            angle, CENTER, CENTER, CENTER, 0.0F, 1.0F, 0.0F);
+        RotatingModelVBORenderer.renderLitPair(poseStack, hub.getLevel(), hub.getBlockPos(), lightSamplePos, state, base, emissive,
+            angle, CENTER, CENTER, CENTER);
         poseStack.popPose();
     }
 
@@ -284,10 +277,10 @@ public final class HubRenderer implements BlockEntityRenderer<HubBlockEntity> {
         }
 
         long clientTicks = ClientAnimationTicker.ticks();
-        boolean breaking = RotatingModelVBORenderer.getDestroyStage(hub.getBlockPos()) >= 0;
+        boolean useBuffer = RotatingModelVBORenderer.useEngineBuffer(hub.getBlockPos(), bufferSource);
         BlockState state = hub.getBlockState();
 
-        if (breaking) {
+        if (useBuffer) {
             renderBaseThroughBufferSource(hub, poseStack, bufferSource, state, clientTicks, partialTick);
             renderChannelThroughBufferSource(hub, poseStack, bufferSource, state, clientTicks, partialTick);
             renderPluginsThroughBufferSource(hub, poseStack, bufferSource, state, clientTicks, partialTick);

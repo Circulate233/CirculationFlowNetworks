@@ -67,7 +67,8 @@ import net.minecraftforge.fml.common.network.FMLNetworkEvent;
 import net.minecraftforge.fml.relauncher.Side;
 import net.minecraftforge.fml.relauncher.SideOnly;
 import org.jetbrains.annotations.Nullable;
-import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GLContext;
+import com.circulation.circulation_networks.client.render.NodeInstanceBatch;
 
 import java.io.File;
 
@@ -77,40 +78,31 @@ public final class ClientProxy extends CommonProxy {
     public static OpenGLLevel openGLLevel = OpenGLLevel.GL_1_1;
     public static boolean isLWJGL3 = false;
 
-    static {
+    public static OpenGLLevel detectOpenGLLevel() {
         try {
-            Class.forName("org.lwjgl.system.MemoryStack");
-            isLWJGL3 = true;
-        } catch (ClassNotFoundException ignored) {
+            isLWJGL3 = NodeInstanceBatch.hasLwjgl3Context();
+            if (isLWJGL3) return Lwjgl3Context.level();
+            var caps = GLContext.getCapabilities();
+            if (caps.OpenGL44) return OpenGLLevel.BUFFER_STORAGE;
+            return caps.OpenGL32 ? OpenGLLevel.GL_3_2_PLUS : OpenGLLevel.GL_1_1;
+        } catch (RuntimeException unavailable) {
+            CirculationFlowNetworks.LOGGER.warn("No current OpenGL context during renderer selection", unavailable);
+            return OpenGLLevel.GL_1_1;
         }
     }
 
-    public static OpenGLLevel detectOpenGLLevel() {
-        String versionStr = GL11.glGetString(GL11.GL_VERSION);
-        if (versionStr == null) {
-            CirculationFlowNetworks.LOGGER.warn("Failed to obtain OpenGL version, defaulting to GL_1_1");
-            return OpenGLLevel.GL_1_1;
-        }
-        try {
-            String[] parts = versionStr.split("[. ]");
-            int major = Integer.parseInt(parts[0]);
-            int minor = Integer.parseInt(parts[1]);
-            if (major > 4 || (major == 4 && minor >= 6)) {
-                return OpenGLLevel.GL_4_6;
-            } else if (major > 3 || (major == 3 && minor >= 2)) {
-                return OpenGLLevel.GL_3_2_PLUS;
-            } else {
-                return OpenGLLevel.GL_1_1;
-            }
-        } catch (Exception e) {
-            CirculationFlowNetworks.LOGGER.warn("Failed to parse OpenGL version: {}", versionStr);
-            return OpenGLLevel.GL_1_1;
+    private static final class Lwjgl3Context {
+        static OpenGLLevel level() {
+            var caps = org.lwjgl.opengl.GL.getCapabilities();
+            if (caps.OpenGL46) return OpenGLLevel.GL_4_6;
+            if (caps.OpenGL45) return OpenGLLevel.BUFFER_STORAGE;
+            return caps.OpenGL32 ? OpenGLLevel.GL_3_2_PLUS : OpenGLLevel.GL_1_1;
         }
     }
 
     private static SpoceRenderingHandler createSpoceHandler() {
         return switch (openGLLevel) {
-            case GL_4_6 -> isLWJGL3 ? new SpoceRenderingHandlerGL46L3() : new SpoceRenderingHandlerGL46L2();
+            case BUFFER_STORAGE, GL_4_6 -> isLWJGL3 ? new SpoceRenderingHandlerGL46L3() : new SpoceRenderingHandlerGL46L2();
             case GL_3_2_PLUS -> isLWJGL3 ? new SpoceRenderingHandlerGL32L3() : new SpoceRenderingHandlerGL32L2();
             default -> new SpoceRenderingHandler();
         };
@@ -277,6 +269,7 @@ public final class ClientProxy extends CommonProxy {
             PocketNodeRenderingHandler.INSTANCE.clear();
             NodeHighlightRenderingHandler.INSTANCE.clear();
             SpoceRenderingHandler.INSTANCE.clear();
+            RotatingModelRenderHelper.clearDisplayLists();
             ClientAnimationTicker.reset();
         });
     }
@@ -297,7 +290,7 @@ public final class ClientProxy extends CommonProxy {
     }
 
     public enum OpenGLLevel {
-        GL_1_1, GL_3_2_PLUS, GL_4_6
+        GL_1_1, GL_3_2_PLUS, GL_4_6, BUFFER_STORAGE
     }
 
     private static class MyCI18n extends CI18n {

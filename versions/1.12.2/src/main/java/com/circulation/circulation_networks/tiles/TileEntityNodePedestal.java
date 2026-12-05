@@ -1,9 +1,18 @@
 package com.circulation.circulation_networks.tiles;
 
+import com.circulation.circulation_networks.client.render.RotatingModelRenderHelper;
+import net.minecraftforge.fml.relauncher.Side;
+import net.minecraftforge.fml.relauncher.SideOnly;
 import net.minecraft.util.math.AxisAlignedBB;
 import org.jetbrains.annotations.NotNull;
 
 public final class TileEntityNodePedestal extends BaseTileEntity {
+
+    @SideOnly(Side.CLIENT)
+    @Override
+    public boolean hasFastRenderer() {
+        return RotatingModelRenderHelper.supportsFastBatch();
+    }
 
     @Override
     public @NotNull AxisAlignedBB getRenderBoundingBox() {

@@ -1,5 +1,7 @@
 package com.circulation.circulation_networks.client.render;
 
+import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
+import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import com.github.bsideup.jabel.Desugar;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
@@ -28,6 +30,7 @@ import net.minecraft.world.IBlockAccess;
 import net.minecraft.world.WorldType;
 import net.minecraft.world.biome.Biome;
 import net.minecraftforge.client.ForgeHooksClient;
+import net.minecraftforge.client.MinecraftForgeClient;
 import net.minecraftforge.client.model.BakedModelWrapper;
 import net.minecraftforge.fml.relauncher.Side;
 import net.minecraftforge.fml.relauncher.SideOnly;
@@ -58,12 +61,28 @@ public final class RotatingModelRenderHelper {
     private static final Object2ObjectMap<NoDiffuseDisplayListKey, CachedDisplayList> NORMAL_DISPLAY_LISTS = new Object2ObjectOpenHashMap<>();
     private static final Object2ObjectMap<LightSignatureKey, CachedLightSignature> LIGHT_SIGNATURES = new Object2ObjectOpenHashMap<>();
 
+    private static final Map<ResourceLocation, NodeInstanceBatch.Mesh> BRIGHT_VERTICES = new Object2ObjectOpenHashMap<>();
+    private static final Object2ObjectMap<NoDiffuseDisplayListKey, LitVertices> LIT_VERTICES = new Object2ObjectOpenHashMap<>();
+    private static final BufferBuilder BAKE_BUFFER = new BufferBuilder(4096);
+    private static final Int2ObjectMap<int[]> TRANSFORM_BUFFERS = new Int2ObjectOpenHashMap<>();
+
+    @Desugar
+    private record LitVertices(int signature, NodeInstanceBatch.Mesh mesh) {}
+
     private RotatingModelRenderHelper() {
     }
 
     private static void forceTesrDepthFunc() {
         GL11.glDepthFunc(TESR_DEPTH_FUNC);
         GlStateManager.depthFunc(TESR_DEPTH_FUNC);
+    }
+
+    public static boolean supportsFastBatch() {
+        var format = DefaultVertexFormats.BLOCK;
+        return format.getElementCount() == 4 && format.getElement(0).equals(DefaultVertexFormats.POSITION_3F)
+            && format.getElement(1).equals(DefaultVertexFormats.COLOR_4UB)
+            && format.getElement(2).equals(DefaultVertexFormats.TEX_2F)
+            && format.getElement(3).equals(DefaultVertexFormats.TEX_2S);
     }
 
     public static void clearDisplayLists() {
@@ -86,10 +105,26 @@ public final class RotatingModelRenderHelper {
         }
         NORMAL_DISPLAY_LISTS.clear();
         LIGHT_SIGNATURES.clear();
+        FULL_BRIGHT_MODELS.clear();
+        FULL_BRIGHT_QUAD_LISTS.clear();
+        FULL_BRIGHT_QUADS.clear();
+        NO_DIFFUSE_MODELS.clear();
+        NO_DIFFUSE_QUAD_LISTS.clear();
+        NO_DIFFUSE_QUADS.clear();
+        NodeInstanceBatch.clear();
+        BRIGHT_VERTICES.clear();
+        LIT_VERTICES.clear();
+        TRANSFORM_BUFFERS.clear();
     }
 
     public static void removeDisplayLists(int worldId, @NotNull BlockPos pos) {
         BlockPos immutablePos = pos.toImmutable();
+        LIT_VERTICES.entrySet().removeIf(entry -> {
+            NoDiffuseDisplayListKey key = entry.getKey();
+            if (key.worldId != worldId || !key.pos.equals(immutablePos)) return false;
+            NodeInstanceBatch.release(entry.getValue().mesh);
+            return true;
+        });
         removeDisplayLists(NO_DIFFUSE_DISPLAY_LISTS, worldId, immutablePos);
         removeDisplayLists(NORMAL_DISPLAY_LISTS, worldId, immutablePos);
         var lightIter = LIGHT_SIGNATURES.entrySet().iterator();
@@ -100,17 +135,6 @@ public final class RotatingModelRenderHelper {
                 lightIter.remove();
             }
         }
-    }
-
-    /**
-     * Begins a batched render session for a single TileEntity, performing GL state setup once
-     * instead of per-part. Call {@link RenderBatch#end()} when done.
-     */
-    public static @Nullable RenderBatch beginBatch(@NotNull TileEntity tileEntity, double x, double y, double z, int destroyStage) {
-        if (tileEntity == null || !tileEntity.hasWorld()) {
-            return null;
-        }
-        return new RenderBatch(tileEntity, x, y, z, destroyStage);
     }
 
     private static void renderNoDiffuseDisplayList(
@@ -378,14 +402,23 @@ public final class RotatingModelRenderHelper {
         private final BufferBuilder buffer;
         private final BlockRenderLayer renderLayer;
         private final double blockX, blockY, blockZ;
-        private final LightSamplingBlockAccess fullBrightAccess;
+        private LightSamplingBlockAccess fullBrightAccess;
         private final BlockPos renderPos;
         private @Nullable BlockPos remappedLightSamplePos;
         private @Nullable LightSamplingBlockAccess remappedLightAccess;
         private @Nullable BlockPos remappedFullBrightSamplePos;
         private @Nullable LightSamplingBlockAccess remappedFullBrightAccess;
 
-        private RenderBatch(@NotNull TileEntity tileEntity, double x, double y, double z, int destroyStage) {
+        private final BufferBuilder target;
+        private double offsetX, offsetY, offsetZ;
+
+        void offset(double x, double y, double z) {
+            offsetX = x;
+            offsetY = y;
+            offsetZ = z;
+        }
+
+        RenderBatch(@NotNull TileEntity tileEntity, double x, double y, double z, int destroyStage, @Nullable BufferBuilder target) {
             this.tileEntity = tileEntity;
             this.renderPos = tileEntity.getPos().toImmutable();
             this.state = tileEntity.getWorld().getBlockState(renderPos);
@@ -400,7 +433,9 @@ public final class RotatingModelRenderHelper {
             this.blockX = renderPos.getX();
             this.blockY = renderPos.getY();
             this.blockZ = renderPos.getZ();
-            this.fullBrightAccess = new LightSamplingBlockAccess(tileEntity.getWorld(), renderPos, renderPos, true);
+
+            this.target = target;
+            if (target != null) return;
 
             boolean smoothShading = Minecraft.isAmbientOcclusionEnabled()
                 && state.getLightValue(tileEntity.getWorld(), renderPos) == 0;
@@ -486,18 +521,19 @@ public final class RotatingModelRenderHelper {
             boolean noDiffuse,
             @NotNull BlockPos lightSamplePos
         ) {
+            if (target != null) {
+                NodeInstanceBatch.Mesh mesh = vertices(modelLocation, lightSamplePos, fullBright, noDiffuse);
+                if (!NodeInstanceBatch.submit(target, mesh, x + offsetX, y + offsetY, z + offsetZ,
+                    angle, pivotX, pivotY, pivotZ, axisX, axisY, axisZ)) {
+                    appendTransformed(mesh.vertices, angle, pivotX, pivotY, pivotZ, axisX, axisY, axisZ);
+                }
+                return;
+            }
             IBlockAccess lightAccess = resolveLightAccess(fullBright, lightSamplePos);
-            IBakedModel model = RotatingBlockModelCache.get(modelLocation);
-            if (fullBright) {
-                model = toFullBrightModel(model);
-            }
-            if (noDiffuse) {
-                model = toNoDiffuseModel(model);
-            }
-            final IBakedModel renderedModel = model;
+            IBakedModel renderedModel = resolveModel(modelLocation, fullBright, noDiffuse);
 
             GlStateManager.pushMatrix();
-            GlStateManager.translate(x, y, z);
+            GlStateManager.translate(x + offsetX, y + offsetY, z + offsetZ);
             GlStateManager.translate(pivotX, pivotY, pivotZ);
             GlStateManager.rotate(angle, axisX, axisY, axisZ);
             GlStateManager.translate(-pivotX, -pivotY, -pivotZ);
@@ -528,9 +564,71 @@ public final class RotatingModelRenderHelper {
             GlStateManager.popMatrix();
         }
 
+        private IBakedModel resolveModel(ResourceLocation location, boolean fullBright, boolean noDiffuse) {
+            IBakedModel model = RotatingBlockModelCache.get(location);
+            if (fullBright) model = toFullBrightModel(model);
+            return noDiffuse ? toNoDiffuseModel(model) : model;
+        }
+
+        private NodeInstanceBatch.Mesh vertices(ResourceLocation location, BlockPos sample, boolean fullBright, boolean noDiffuse) {
+            if (fullBright) {
+                NodeInstanceBatch.Mesh vertices = BRIGHT_VERTICES.get(location);
+                if (vertices == null) {
+                    vertices = NodeInstanceBatch.retain(bakeVertices(resolveModel(location, true, noDiffuse), resolveLightAccess(true, sample)));
+                    BRIGHT_VERTICES.put(location, vertices);
+                }
+                return vertices;
+            }
+            NoDiffuseDisplayListKey key = new NoDiffuseDisplayListKey(System.identityHashCode(tileEntity.getWorld()),
+                renderPos, sample, location);
+            int signature = resolveNoDiffuseLightSignature(tileEntity, state, sample);
+            LitVertices cached = LIT_VERTICES.get(key);
+            if (cached == null || cached.signature != signature) {
+                var mesh = NodeInstanceBatch.retain(bakeVertices(resolveModel(location, false, noDiffuse), resolveLightAccess(false, sample)));
+                if (cached != null) NodeInstanceBatch.release(cached.mesh);
+                cached = new LitVertices(signature, mesh);
+                LIT_VERTICES.put(key, cached);
+            }
+            return cached.mesh;
+        }
+
+        private int[] bakeVertices(IBakedModel model, IBlockAccess access) {
+            BlockRenderLayer previous = MinecraftForgeClient.getRenderLayer();
+            BAKE_BUFFER.begin(GL11.GL_QUADS, DefaultVertexFormats.BLOCK);
+            BAKE_BUFFER.setTranslation(-blockX, -blockY, -blockZ);
+            try {
+                ForgeHooksClient.setRenderLayer(renderLayer);
+                minecraft.getBlockRendererDispatcher().getBlockModelRenderer()
+                    .renderModel(access, model, state, renderPos, BAKE_BUFFER, false);
+            } finally {
+                BAKE_BUFFER.finishDrawing();
+                BAKE_BUFFER.setTranslation(0, 0, 0);
+                ForgeHooksClient.setRenderLayer(previous);
+            }
+            int[] vertices = new int[BAKE_BUFFER.getVertexCount() * DefaultVertexFormats.BLOCK.getIntegerSize()];
+            BAKE_BUFFER.getByteBuffer().asIntBuffer().get(vertices);
+            return vertices;
+        }
+
+        private void appendTransformed(int[] source, float degrees, float px, float py, float pz,
+                                       float ax, float ay, float az) {
+            if (source.length == 0) return;
+            int[] out = TRANSFORM_BUFFERS.get(source.length);
+            if (out == null) {
+                out = new int[source.length];
+                TRANSFORM_BUFFERS.put(source.length, out);
+            }
+            NodeVertexTransform.copy(source, out, x + offsetX, y + offsetY, z + offsetZ, degrees,
+                px, py, pz, ax, ay, az);
+            target.addVertexData(out);
+        }
+
         private IBlockAccess resolveLightAccess(boolean fullBright, @NotNull BlockPos lightSamplePos) {
             if (fullBright) {
                 if (lightSamplePos.equals(renderPos)) {
+                    if (fullBrightAccess == null) {
+                        fullBrightAccess = new LightSamplingBlockAccess(tileEntity.getWorld(), renderPos, renderPos, true);
+                    }
                     return fullBrightAccess;
                 }
                 if (remappedFullBrightAccess == null || remappedFullBrightSamplePos == null || !remappedFullBrightSamplePos.equals(lightSamplePos)) {

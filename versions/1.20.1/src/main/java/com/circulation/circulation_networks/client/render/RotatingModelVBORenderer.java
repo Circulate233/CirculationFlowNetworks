@@ -34,7 +34,13 @@ import net.minecraftforge.api.distmarker.OnlyIn;
 import net.minecraftforge.client.model.data.ModelData;
 import org.joml.Matrix4f;
 import org.joml.Quaternionf;
+import org.lwjgl.opengl.GL;
+import net.minecraftforge.client.event.RegisterShadersEvent;
+import net.minecraftforge.client.event.RenderLevelStageEvent;
+import com.circulation.circulation_networks.CirculationFlowNetworks;
+import java.io.IOException;
 
+import java.util.List;
 import java.util.Map;
 import java.util.SortedSet;
 
@@ -43,16 +49,58 @@ public final class RotatingModelVBORenderer {
 
     private static final Direction[] DIRECTIONS = Direction.values();
 
-    private static final Map<ResourceLocation, VertexBuffer> FULL_BRIGHT_VBOS = new Reference2ReferenceOpenHashMap<>();
+    // Identity keys are either a single model location or a shared list of parts.
+    private static final Map<Object, VertexBuffer> FULL_BRIGHT_VBOS = new Reference2ReferenceOpenHashMap<>();
     private static final Object2ObjectMap<AmbientVBOKey, CachedVBO> AMBIENT_VBOS = new Object2ObjectOpenHashMap<>();
     private static final Object2ObjectMap<AmbientLightKey, CachedLightSignature> AMBIENT_LIGHT_SIGNATURES = new Object2ObjectOpenHashMap<>();
     private static final Quaternionf ROTATION = new Quaternionf();
     private static final Matrix4f RENDER_SESSION_MODEL_VIEW = new Matrix4f();
     private static final Matrix4f DRAW_MODEL_VIEW = new Matrix4f();
     private static int renderSessionDepth;
+    private static int sessionDraws;
     private static ShaderInstance renderSessionShader;
 
     private RotatingModelVBORenderer() {
+    }
+
+    public static void registerInstanceShader(RegisterShadersEvent event) {
+        ModernNodeInstances.setShader(null);
+        if (!Lwjgl3NodeInstanceStream.supportsInstancing()
+            || !(GL.getCapabilities().OpenGL33 || GL.getCapabilities().GL_ARB_explicit_attrib_location)) return;
+        var resources = event.getResourceProvider();
+        var vanillaVertex = resources.getResource(new ResourceLocation("minecraft", "shaders/core/rendertype_cutout.vsh"));
+        if (vanillaVertex.isEmpty() || !vanillaVertex.get().sourcePackId().equals("vanilla")) return;
+        try {
+            event.registerShader(new ShaderInstance(resources,
+                new ResourceLocation(CirculationFlowNetworks.MOD_ID, "node_instances"), DefaultVertexFormat.BLOCK),
+                ModernNodeInstances::setShader);
+        } catch (IOException | RuntimeException failure) {
+            CirculationFlowNetworks.LOGGER.warn("Node instance shader unavailable, using single mesh draws", failure);
+        }
+    }
+
+    public static void onRenderStage(RenderLevelStageEvent event) {
+        if (event.getStage() == RenderLevelStageEvent.Stage.AFTER_ENTITIES) ModernNodeInstances.begin();
+        if (event.getStage() == RenderLevelStageEvent.Stage.AFTER_BLOCK_ENTITIES) ModernNodeInstances.flush();
+    }
+
+    static void prepareInstanceShader(ShaderInstance shader, Matrix4f worldView) {
+        prepareDrawState(shader);
+        shader.setSampler("Sampler0", RenderSystem.getShaderTexture(0));
+        shader.setSampler("Sampler2", RenderSystem.getShaderTexture(2));
+        shader.MODEL_VIEW_MATRIX.set(worldView);
+        shader.PROJECTION_MATRIX.set(RenderSystem.getProjectionMatrix());
+        shader.COLOR_MODULATOR.set(RenderSystem.getShaderColor());
+        shader.FOG_START.set(RenderSystem.getShaderFogStart());
+        shader.FOG_END.set(RenderSystem.getShaderFogEnd());
+        shader.FOG_COLOR.set(RenderSystem.getShaderFogColor());
+        shader.FOG_SHAPE.set(RenderSystem.getShaderFogShape().getIndex());
+        shader.apply();
+    }
+
+    static void finishInstanceDraw() {
+        Minecraft.getInstance().gameRenderer.lightTexture().turnOffLightLayer();
+        RenderSystem.enableCull();
     }
 
     public static RenderSession beginRenderSession() {
@@ -62,8 +110,11 @@ public final class RotatingModelVBORenderer {
         }
         if (renderSessionDepth++ == 0) {
             renderSessionShader = shader;
-            RENDER_SESSION_MODEL_VIEW.set(RenderSystem.getModelViewMatrix());
-            prepareDrawState(shader);
+            sessionDraws = 0;
+            if (!ModernNodeInstances.collecting()) {
+                RENDER_SESSION_MODEL_VIEW.set(RenderSystem.getModelViewMatrix());
+                prepareDrawState(shader);
+            }
         }
         return new RenderSession(true);
     }
@@ -82,39 +133,39 @@ public final class RotatingModelVBORenderer {
     ) {
         VertexBuffer vbo = FULL_BRIGHT_VBOS.get(modelLocation);
         if (vbo == null) {
-            vbo = buildFullBrightVBO(state, modelLocation);
+            vbo = buildFullBrightVBO(state, List.of(new ModelPart(modelLocation, 0)));
             FULL_BRIGHT_VBOS.put(modelLocation, vbo);
         }
         drawVBO(vbo, poseStack, angle, pivotX, pivotY, pivotZ, axisX, axisY, axisZ);
     }
 
-    public static void renderAmbientLit(
-        PoseStack poseStack, BlockAndTintGetter level, BlockPos pos,
-        BlockState state, ResourceLocation modelLocation,
-        float angle, float pivotX, float pivotY, float pivotZ,
-        float axisX, float axisY, float axisZ
-    ) {
-        renderAmbientLit(poseStack, level, pos, pos, state, modelLocation, angle, pivotX, pivotY, pivotZ, axisX, axisY, axisZ);
+    record ModelPart(ResourceLocation location, double yOffset) {}
+
+    static void renderFullBrightGroup(PoseStack poseStack, BlockState state, List<ModelPart> parts, float angle, float center) {
+        VertexBuffer vbo = FULL_BRIGHT_VBOS.get(parts);
+        if (vbo == null) {
+            vbo = buildFullBrightVBO(state, parts);
+            FULL_BRIGHT_VBOS.put(parts, vbo);
+        }
+        drawVBO(vbo, poseStack, angle, center, center, center, 0, 1, 0);
     }
 
-    public static void renderAmbientLit(
+    public static void renderLitPair(
         PoseStack poseStack, BlockAndTintGetter level, BlockPos originPos, BlockPos lightSamplePos,
-        BlockState state, ResourceLocation modelLocation,
-        float angle, float pivotX, float pivotY, float pivotZ,
-        float axisX, float axisY, float axisZ
+        BlockState state, ResourceLocation base, ResourceLocation emissive,
+        float angle, float pivotX, float pivotY, float pivotZ
     ) {
-        AmbientVBOKey key = new AmbientVBOKey(System.identityHashCode(level), originPos.immutable(), lightSamplePos.immutable(), modelLocation);
+        AmbientVBOKey key = new AmbientVBOKey(System.identityHashCode(level), originPos.immutable(),
+            lightSamplePos.immutable(), base, emissive);
         int lightSig = resolveLightSignature(level, originPos, lightSamplePos, state);
         CachedVBO cached = AMBIENT_VBOS.get(key);
         if (cached == null || cached.lightSignature != lightSig) {
-            if (cached != null) {
-                cached.vbo.close();
-            }
-            VertexBuffer vbo = buildAmbientVBO(level, lightSamplePos, state, modelLocation);
+            VertexBuffer vbo = buildLitPair(level, lightSamplePos, state, base, emissive);
+            if (cached != null) ModernNodeInstances.release(cached.vbo);
             cached = new CachedVBO(vbo, lightSig);
             AMBIENT_VBOS.put(key, cached);
         }
-        drawVBO(cached.vbo, poseStack, angle, pivotX, pivotY, pivotZ, axisX, axisY, axisZ);
+        drawVBO(cached.vbo, poseStack, angle, pivotX, pivotY, pivotZ, 0, 1, 0);
     }
 
     public static void removePosition(int worldId, BlockPos pos) {
@@ -123,7 +174,7 @@ public final class RotatingModelVBORenderer {
             var entry = iter.next();
             AmbientVBOKey k = entry.getKey();
             if (k.worldId == worldId && k.originPos.equals(pos)) {
-                entry.getValue().vbo.close();
+                ModernNodeInstances.release(entry.getValue().vbo);
                 iter.remove();
             }
         }
@@ -138,12 +189,13 @@ public final class RotatingModelVBORenderer {
     }
 
     public static void clearAll() {
+        ModernNodeInstances.clear();
         for (VertexBuffer vbo : FULL_BRIGHT_VBOS.values()) {
-            vbo.close();
+            ModernNodeInstances.release(vbo);
         }
         FULL_BRIGHT_VBOS.clear();
         for (CachedVBO cached : AMBIENT_VBOS.values()) {
-            cached.vbo.close();
+            ModernNodeInstances.release(cached.vbo);
         }
         AMBIENT_VBOS.clear();
         AMBIENT_LIGHT_SIGNATURES.clear();
@@ -168,13 +220,30 @@ public final class RotatingModelVBORenderer {
         poseStack.mulPose(ROTATION);
         poseStack.translate(-pivotX, -pivotY, -pivotZ);
 
+        if (!standaloneDraw && ModernNodeInstances.collecting()) {
+            ModernNodeInstances.add(vbo, poseStack.last().pose());
+            poseStack.popPose();
+            return;
+        }
+
         Matrix4f modelView = standaloneDraw
             ? DRAW_MODEL_VIEW.set(RenderSystem.getModelViewMatrix())
             : DRAW_MODEL_VIEW.set(RENDER_SESSION_MODEL_VIEW);
         modelView.mul(poseStack.last().pose());
 
         vbo.bind();
-        vbo.drawWithShader(modelView, RenderSystem.getProjectionMatrix(), shader);
+        // 1.20 initializes its vanilla uniforms inside drawWithShader, which clears the shader afterwards.
+        if (standaloneDraw || sessionDraws++ == 0) {
+            vbo.drawWithShader(modelView, RenderSystem.getProjectionMatrix(), shader);
+        } else {
+            if (shader.MODEL_VIEW_MATRIX != null) shader.MODEL_VIEW_MATRIX.set(modelView);
+            if (sessionDraws == 2) {
+                shader.apply();
+            } else if (shader.MODEL_VIEW_MATRIX != null) {
+                shader.MODEL_VIEW_MATRIX.upload();
+            }
+            vbo.draw();
+        }
 
         if (standaloneDraw) {
             finishStandaloneDraw();
@@ -205,36 +274,39 @@ public final class RotatingModelVBORenderer {
         if (--renderSessionDepth > 0) {
             return;
         }
+        if (ModernNodeInstances.collecting()) {
+            renderSessionShader = null;
+            return;
+        }
+        if (sessionDraws >= 2) renderSessionShader.clear();
         renderSessionShader = null;
         VertexBuffer.unbind();
         Minecraft.getInstance().gameRenderer.lightTexture().turnOffLightLayer();
         RenderSystem.enableCull();
     }
 
-    private static VertexBuffer buildFullBrightVBO(BlockState state, ResourceLocation modelLocation) {
-        BakedModel model = RotatingBlockModelCache.get(modelLocation);
-        BufferBuilder builder = new BufferBuilder(262144);
+    private static VertexBuffer buildFullBrightVBO(BlockState state, List<ModelPart> parts) {
+        BufferBuilder builder = new BufferBuilder(4096);
         builder.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.BLOCK);
 
-        PoseStack identity = new PoseStack();
-        Minecraft.getInstance().getBlockRenderer().getModelRenderer().renderModel(
-            identity.last(), builder, state, model,
-            1.0F, 1.0F, 1.0F, LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY, ModelData.EMPTY, null
-        );
+        PoseStack pose = new PoseStack();
+        var modelRenderer = Minecraft.getInstance().getBlockRenderer().getModelRenderer();
+        for (ModelPart part : parts) {
+            pose.pushPose();
+            pose.translate(0, part.yOffset, 0);
+            modelRenderer.renderModel(pose.last(), builder, state, RotatingBlockModelCache.get(part.location),
+                1.0F, 1.0F, 1.0F, LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY, ModelData.EMPTY, null);
+            pose.popPose();
+        }
 
-        VertexBuffer vbo = new VertexBuffer(VertexBuffer.Usage.STATIC);
-        BufferBuilder.RenderedBuffer rendered = builder.end();
-        vbo.bind();
-        vbo.upload(rendered);
-        VertexBuffer.unbind();
-        return vbo;
+        return upload(builder.end());
     }
 
-    private static VertexBuffer buildAmbientVBO(
-        BlockAndTintGetter level, BlockPos pos, BlockState state, ResourceLocation modelLocation
+    private static VertexBuffer buildLitPair(
+        BlockAndTintGetter level, BlockPos pos, BlockState state, ResourceLocation modelLocation, ResourceLocation emissive
     ) {
         BakedModel model = RotatingBlockModelCache.get(modelLocation);
-        BufferBuilder builder = new BufferBuilder(262144);
+        BufferBuilder builder = new BufferBuilder(4096);
         builder.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.BLOCK);
 
         PoseStack identity = new PoseStack();
@@ -243,16 +315,35 @@ public final class RotatingModelVBORenderer {
             RandomSource.create(), 42L, OverlayTexture.NO_OVERLAY, ModelData.EMPTY, null
         );
 
+        Minecraft.getInstance().getBlockRenderer().getModelRenderer().renderModel(
+            identity.last(), builder, state, RotatingBlockModelCache.get(emissive),
+            1.0F, 1.0F, 1.0F, LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY, ModelData.EMPTY, null
+        );
+
+        return upload(builder.end());
+    }
+
+    private static VertexBuffer upload(BufferBuilder.RenderedBuffer mesh) {
+        return ModernNodeInstances.retain(mesh.vertexBuffer(), mesh.drawState().indexCount(),
+            () -> uploadNew(mesh), mesh::release);
+    }
+
+    private static VertexBuffer uploadNew(BufferBuilder.RenderedBuffer mesh) {
         VertexBuffer vbo = new VertexBuffer(VertexBuffer.Usage.STATIC);
-        BufferBuilder.RenderedBuffer rendered = builder.end();
-        vbo.bind();
-        vbo.upload(rendered);
-        VertexBuffer.unbind();
-        return vbo;
+        try {
+            vbo.bind();
+            vbo.upload(mesh);
+            return vbo;
+        } catch (RuntimeException | Error failure) {
+            vbo.close();
+            throw failure;
+        } finally {
+            VertexBuffer.unbind();
+        }
     }
 
     private static int resolveLightSignature(BlockAndTintGetter level, BlockPos originPos, BlockPos lightSamplePos, BlockState state) {
-        if (!(level instanceof Level worldLevel)) {
+        if (!(level instanceof Level)) {
             return computeLightSignature(level, lightSamplePos, state);
         }
 
@@ -271,17 +362,24 @@ public final class RotatingModelVBORenderer {
 
     private static int computeLightSignature(BlockAndTintGetter level, BlockPos pos, BlockState state) {
         int signature = state.hashCode();
-        signature = 31 * signature + level.getRawBrightness(pos, 0);
+        signature = 31 * signature + LevelRenderer.getLightColor(level, pos);
         for (Direction dir : DIRECTIONS) {
             BlockPos sidePos = pos.relative(dir);
             BlockState sideState = level.getBlockState(sidePos);
-            signature = 31 * signature + level.getRawBrightness(sidePos, 0);
+            signature = 31 * signature + LevelRenderer.getLightColor(level, sidePos);
             signature = 31 * signature + (sideState.canOcclude() ? 1 : 0);
         }
         return signature;
     }
 
-    public static int getDestroyStage(BlockPos pos) {
+    public static boolean useEngineBuffer(BlockPos pos, MultiBufferSource bufferSource) {
+        ShaderInstance shader = GameRenderer.getRendertypeCutoutShader();
+        return bufferSource != Minecraft.getInstance().renderBuffers().bufferSource()
+            || bufferSource.getClass() != MultiBufferSource.BufferSource.class || ModernNodeInstances.differentView() || shader == null
+            || shader.getClass() != ShaderInstance.class || !GL.getCapabilities().OpenGL32 || getDestroyStage(pos) >= 0;
+    }
+
+    private static int getDestroyStage(BlockPos pos) {
         LevelRenderer levelRenderer = Minecraft.getInstance().levelRenderer;
         Long2ObjectMap<SortedSet<BlockDestructionProgress>> progress = levelRenderer.destructionProgress;
         SortedSet<BlockDestructionProgress> set = progress.get(pos.asLong());
@@ -362,7 +460,7 @@ public final class RotatingModelVBORenderer {
     }
 
     private record AmbientVBOKey(int worldId, BlockPos originPos, BlockPos lightSamplePos,
-                                 ResourceLocation modelLocation) {
+                                 ResourceLocation base, ResourceLocation emissive) {
     }
 
     private record CachedVBO(VertexBuffer vbo, int lightSignature) {

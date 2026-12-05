@@ -36,7 +36,7 @@ public final class RelayNodeRenderer implements BlockEntityRenderer<RelayNodeBlo
         float crystalAngle = NodeRotationAnimation.relayCrystalAngle(clientTicks, partialTick);
         float bottomAngle = NodeRotationAnimation.relayBottomSpiralAngle(clientTicks, partialTick);
 
-        if (RotatingModelVBORenderer.getDestroyStage(te.getBlockPos()) >= 0) {
+        if (RotatingModelVBORenderer.useEngineBuffer(te.getBlockPos(), bufferSource)) {
             BlockState state = te.getBlockState();
             RotatingModelVBORenderer.renderAmbientLitThroughBufferSource(poseStack, bufferSource, te.getLevel(), te.getBlockPos(), state, RELAY_TOP_SPIRAL_BASE,
                 topAngle, CENTER, CENTER, CENTER, 0.0F, 1.0F, 0.0F);
@@ -53,19 +53,15 @@ public final class RelayNodeRenderer implements BlockEntityRenderer<RelayNodeBlo
                 bottomAngle, CENTER, CENTER, CENTER);
         } else {
             try (RotatingModelVBORenderer.RenderSession ignored = RotatingModelVBORenderer.beginRenderSession()) {
-                RotatingModelVBORenderer.renderAmbientLit(poseStack, te.getLevel(), te.getBlockPos(), te.getBlockState(), RELAY_TOP_SPIRAL_BASE,
-                    topAngle, CENTER, CENTER, CENTER, 0.0F, 1.0F, 0.0F);
-                RotatingModelVBORenderer.renderFullBrightYAxis(poseStack, te.getBlockState(), RELAY_TOP_SPIRAL_EMISSIVE,
-                    topAngle, CENTER, CENTER, CENTER);
+                RotatingModelVBORenderer.renderLitPair(poseStack, te.getLevel(), te.getBlockPos(), te.getBlockPos(),
+                    te.getBlockState(), RELAY_TOP_SPIRAL_BASE, RELAY_TOP_SPIRAL_EMISSIVE, topAngle, CENTER, CENTER, CENTER);
                 poseStack.pushPose();
                 poseStack.translate(0.0F, NodeRotationAnimation.bobOffset(clientTicks, partialTick), 0.0F);
                 RotatingModelVBORenderer.renderFullBrightYAxis(poseStack, te.getBlockState(), NODE_CRYSTAL,
                     crystalAngle, CENTER, CENTER, CENTER);
                 poseStack.popPose();
-                RotatingModelVBORenderer.renderAmbientLit(poseStack, te.getLevel(), te.getBlockPos(), te.getBlockState(), RELAY_BOTTOM_SPIRAL_BASE,
-                    bottomAngle, CENTER, CENTER, CENTER, 0.0F, 1.0F, 0.0F);
-                RotatingModelVBORenderer.renderFullBrightYAxis(poseStack, te.getBlockState(), RELAY_BOTTOM_SPIRAL_EMISSIVE,
-                    bottomAngle, CENTER, CENTER, CENTER);
+                RotatingModelVBORenderer.renderLitPair(poseStack, te.getLevel(), te.getBlockPos(), te.getBlockPos(),
+                    te.getBlockState(), RELAY_BOTTOM_SPIRAL_BASE, RELAY_BOTTOM_SPIRAL_EMISSIVE, bottomAngle, CENTER, CENTER, CENTER);
             }
         }
     }
