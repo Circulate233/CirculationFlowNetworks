@@ -1,18 +1,11 @@
 package com.circulation.circulation_networks.inventory;
 
-//~ mc_imports
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
 
-import net.minecraft.item.ItemStack;
-import net.minecraft.nbt.NBTTagCompound;
-import net.minecraft.nbt.NBTTagList;
-//? if <1.21 {
 import net.minecraftforge.items.ItemHandlerHelper;
 import net.minecraftforge.items.ItemStackHandler;
-//?} else {
-/*import net.neoforged.neoforge.items.ItemHandlerHelper;
-import net.neoforged.neoforge.items.ItemStackHandler;
-import net.neoforged.neoforge.server.ServerLifecycleHooks;
-*///?}
 
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -20,8 +13,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.Iterator;
 
-//? if <1.20
-@SuppressWarnings("unused")
+//@SuppressWarnings("unused")
 public class CFNInternalInventory extends ItemStackHandler implements Iterable<ItemStack> {
 
     protected final int[] maxStack;
@@ -59,29 +51,21 @@ public class CFNInternalInventory extends ItemStackHandler implements Iterable<I
     }
 
     private static ItemStack copyStackWithSize(ItemStack stack, int size) {
-        //? if <1.21 {
+
         return ItemHandlerHelper.copyStackWithSize(stack, size);
-        //?} else {
-        /*return stack.copyWithCount(size);
-         *///?}
+
     }
 
     private static boolean canItemStacksStack(ItemStack left, ItemStack right) {
-        //? if <1.21 {
+
         return ItemHandlerHelper.canItemStacksStack(left, right);
-        //?} else {
-        /*return ItemStack.isSameItemSameComponents(left, right);
-         *///?}
+
     }
 
     private static boolean sameStackType(ItemStack left, ItemStack right) {
-        //? if <1.20 {
-        return ItemStack.areItemsEqual(left, right) && ItemStack.areItemStackTagsEqual(left, right);
-        //?} else if <1.21 {
-        /*return ItemStack.isSameItemSameTags(left, right);
-         *///?} else {
-        /*return ItemStack.isSameItemSameComponents(left, right);
-         *///?}
+
+        return ItemStack.isSameItemSameTags(left, right);
+
     }
 
     public CFNInternalInventory setInputFilter(@Nullable CFNInternalInventoryInputFilter filter) {
@@ -262,23 +246,7 @@ public class CFNInternalInventory extends ItemStackHandler implements Iterable<I
         super.onContentsChanged(slot);
     }
 
-    //? if <1.20 {
-    public void writeToNBT(final NBTTagCompound data, final String name) {
-        data.setTag(name, serializeNBT());
-    }
-
-    public void readFromNBT(final NBTTagCompound data, final String name) {
-        final NBTTagCompound compound = data.getCompoundTag(name);
-        if (compound != null) {
-            readFromNBT(compound);
-        }
-    }
-
-    public void readFromNBT(final NBTTagCompound data) {
-        deserializeNBT(data);
-    }
-    //?} else if <1.21 {
-    /*public void writeToNBT(final CompoundTag data, final String name) {
+    public void writeToNBT(final CompoundTag data, final String name) {
         data.put(name, serializeNBT());
     }
 
@@ -291,40 +259,6 @@ public class CFNInternalInventory extends ItemStackHandler implements Iterable<I
     public void readFromNBT(final CompoundTag data) {
         deserializeNBT(data);
     }
-    *///?} else {
-    /*public void writeToNBT(final CompoundTag data, final String name, net.minecraft.core.HolderLookup.Provider provider) {
-        data.put(name, serializeNBT(provider));
-    }
-
-    public void readFromNBT(final CompoundTag data, final String name, net.minecraft.core.HolderLookup.Provider provider) {
-        if (data.contains(name)) {
-            readFromNBT(data.getCompound(name), provider);
-        }
-    }
-
-    public void readFromNBT(final CompoundTag data, net.minecraft.core.HolderLookup.Provider provider) {
-        deserializeNBT(provider, data);
-    }
-    *///?}
-
-    //? if <1.20 {
-    @Override
-    public NBTTagCompound serializeNBT() {
-        NBTTagList itemList = new NBTTagList();
-        for (int i = 0; i < stacks.size(); i++) {
-            ItemStack stack = stacks.get(i);
-            if (!stack.isEmpty()) {
-                NBTTagCompound itemTag = stack.serializeNBT();
-                itemTag.setInteger("Slot", i);
-                itemList.appendTag(itemTag);
-            }
-        }
-        NBTTagCompound nbt = new NBTTagCompound();
-        nbt.setTag("Items", itemList);
-        nbt.setInteger("Size", stacks.size());
-        return nbt;
-    }
-    //?}
 
     @Override
     public @NotNull Iterator<ItemStack> iterator() {

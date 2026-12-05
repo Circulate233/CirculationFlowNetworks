@@ -16,7 +16,6 @@ import com.circulation.circulation_networks.packets.NodeNetworkRendering;
 import com.circulation.circulation_networks.packets.EnergyWarningRendering;
 import com.circulation.circulation_networks.network.nodes.HubNode;
 import com.circulation.circulation_networks.utils.ChunkCoordUtils;
-import com.circulation.circulation_networks.utils.HubPlatformServices;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongCollection;
@@ -40,17 +39,14 @@ import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
 import it.unimi.dsi.fastutil.objects.ReferenceSet;
 import it.unimi.dsi.fastutil.objects.ReferenceSets;
-//~ mc_imports
-import net.minecraft.util.math.BlockPos;
-//~ if >=1.20 'net.minecraft.world.World' -> 'net.minecraft.world.level.Level' {
-import net.minecraft.world.World;
-//~}
-//? if <1.20 {
-import net.minecraft.entity.player.EntityPlayerMP;
-//?} else {
-/*import net.minecraft.server.level.ServerLevel;
-import net.minecraft.entity.player.EntityPlayerMP;
- *///?}
+
+import net.minecraft.core.BlockPos;
+
+import net.minecraft.world.level.Level;
+
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import java.util.Collection;
@@ -61,7 +57,6 @@ import java.util.Set;
 import java.util.UUID;
 
 import net.minecraft.server.MinecraftServer;
-import static com.circulation.circulation_networks.utils.SideCompat.isClientWorld;
 
 public final class EnergyMachineManager {
 
@@ -181,66 +176,13 @@ public final class EnergyMachineManager {
         }
     }
 
-    //? if <1.20 {
-    private static MinecraftServer getServer() {
-        return CirculationFlowNetworks.server;
-    }
-
-    private static int getDimensionId(World world) {
-        return world.provider.getDimension();
-    }
-
-    private static World resolveDimension(MinecraftServer server, int dimensionId) {
-        return server.getWorld(dimensionId);
-    }
-
-    private static String getDimensionKey(World world) {
-        return "legacy:" + world.provider.getDimension();
-    }
-
-    private static String getPlayerDimensionKey(EntityPlayerMP player) {
-        return "legacy:" + player.dimension;
-    }
-
-    private static UUID getPlayerId(EntityPlayerMP player) {
-        return player.getUniqueID();
-    }
-
-    private static double getPlayerDistanceSq(EntityPlayerMP player, BlockPos pos) {
-        return player.getDistanceSq(pos.getX() + 0.5D, pos.getY() + 1.25D, pos.getZ() + 0.5D);
-    }
-
-    private static BlockPos getPlayerBlockPos(EntityPlayerMP player) {
-        return player.getPosition();
-    }
-    //?} else if <1.21 {
-    /*private static MinecraftServer getServer() {
-        return net.minecraftforge.server.ServerLifecycleHooks.getCurrentServer();
-    }
-
-    private static int getDimensionId(Level world) {
-        return world.dimension().location().hashCode();
-    }
-
     private static Level resolveDimension(MinecraftServer server, int dimensionId) {
         for (ServerLevel level : server.getAllLevels()) {
-            if (getDimensionId(level) == dimensionId) {
+            if (level.dimension().location().hashCode() == dimensionId) {
                 return level;
             }
         }
         return null;
-    }
-
-    private static String getDimensionKey(Level world) {
-        return world.dimension().location().toString();
-    }
-
-    private static String getPlayerDimensionKey(ServerPlayer player) {
-        return player.level().dimension().location().toString();
-    }
-
-    private static UUID getPlayerId(ServerPlayer player) {
-        return player.getUUID();
     }
 
     private static double getPlayerDistanceSq(ServerPlayer player, BlockPos pos) {
@@ -249,63 +191,6 @@ public final class EnergyMachineManager {
         double dz = player.getZ() - (pos.getZ() + 0.5D);
         return dx * dx + dy * dy + dz * dz;
     }
-
-    private static BlockPos getPlayerBlockPos(ServerPlayer player) {
-        return player.blockPosition();
-    }
-    *///?} else {
-    /*private static MinecraftServer getServer() {
-        return net.neoforged.neoforge.server.ServerLifecycleHooks.getCurrentServer();
-    }
-
-    private static int getDimensionId(Level world) {
-        return world.dimension().location().hashCode();
-    }
-
-    private static Level resolveDimension(MinecraftServer server, int dimensionId) {
-        for (ServerLevel level : server.getAllLevels()) {
-            if (getDimensionId(level) == dimensionId) {
-                return level;
-            }
-        }
-        return null;
-    }
-
-    private static String getDimensionKey(Level world) {
-        return world.dimension().location().toString();
-    }
-
-    private static String getPlayerDimensionKey(ServerPlayer player) {
-        return player.level().dimension().location().toString();
-    }
-
-    private static UUID getPlayerId(ServerPlayer player) {
-        return player.getUUID();
-    }
-
-    private static double getPlayerDistanceSq(ServerPlayer player, BlockPos pos) {
-        double dx = player.getX() - (pos.getX() + 0.5D);
-        double dy = player.getY() - (pos.getY() + 1.25D);
-        double dz = player.getZ() - (pos.getZ() + 0.5D);
-        return dx * dx + dy * dy + dz * dz;
-    }
-
-    private static BlockPos getPlayerBlockPos(ServerPlayer player) {
-        return player.blockPosition();
-    }
-    *///?}
-
-    //~ if >=1.20 '.fromLong(' -> '.of(' {
-    private static BlockPos blockPosFromLong(long posLong) {
-        return BlockPos.fromLong(posLong);
-    }
-    //~}
-
-    //~ if >=1.20 '.toLong()' -> '.asLong()' {
-    private static long packBlockPosition(BlockPos position) {
-        return position.toLong();
-    }
-    //~}
 
     @SuppressWarnings("unused")
     public Map<CFNBlockEntityEx, ReferenceSet<INode>> getMachineGridMap() {
@@ -313,12 +198,12 @@ public final class EnergyMachineManager {
     }
 
     public void onBlockEntityValidate(BlockEntityLifeCycleEvent.Validate event) {
-        if (isClientWorld(event.getWorld())) return;
+        if (event.getWorld().isClientSide) return;
         submitLifecycle(event, MachineLifecyclePositionIndex.Action.DISCOVERED);
     }
 
     public void onBlockEntityInvalidate(BlockEntityLifeCycleEvent.Invalidate event) {
-        if (isClientWorld(event.getWorld())) return;
+        if (event.getWorld().isClientSide) return;
         submitLifecycle(event, MachineLifecyclePositionIndex.Action.INVALIDATE);
     }
 
@@ -335,14 +220,11 @@ public final class EnergyMachineManager {
         }
     }
 
-    //~ if >=1.20 'World ' -> 'Level ' {
-    public void onBlockPositionReady(World world, BlockPos position) {
+    public void onBlockPositionReady(Level world, BlockPos position) {
         submitPositionLifecycle(world, position, MachineLifecyclePositionIndex.Action.READY, null);
     }
-    //~}
 
-    //~ if >=1.20 'World ' -> 'Level ' {
-    public void onManagerUnavailableAtPosition(World world,
+    public void onManagerUnavailableAtPosition(Level world,
                                                BlockPos position,
                                                IEnergyHandlerManager unavailableManager) {
         submitPositionLifecycle(
@@ -350,10 +232,9 @@ public final class EnergyMachineManager {
             Objects.requireNonNull(unavailableManager, "unavailableManager")
         );
     }
-    //~}
 
     public void onServerTick() {
-        var server = getServer();
+        var server = net.minecraftforge.server.ServerLifecycleHooks.getCurrentServer();
         if (server == null) {
             return;
         }
@@ -586,7 +467,7 @@ public final class EnergyMachineManager {
         long chunkCoord = ChunkCoordUtils.mergeChunkCoords(pos);
 
         var dim = blockEntity.cfn_getDimensionId();
-        long packedPosition = packBlockPosition(pos);
+        long packedPosition = pos.asLong();
         var map = scopeNode.get(dim);
         if (map == scopeNode.defaultReturnValue()) {
             cancelDiscoveryThrottle(blockEntity);
@@ -990,7 +871,7 @@ public final class EnergyMachineManager {
         }
         var position = blockEntity.cfn_getBlockPos();
         var dimensionId = blockEntity.cfn_getDimensionId();
-        long packedPosition = packBlockPosition(position);
+        long packedPosition = position.asLong();
         attachMachineNodeMemberships(blockEntity, machineNode.getNode());
         MachineHandlerRuntime runtime = blockEntity.cfn_getMachineHandlerRuntime();
         MachineRoute route = machineRoutes.get(blockEntity);
@@ -1054,9 +935,9 @@ public final class EnergyMachineManager {
         if (world == null || position == null || !ChunkCoordUtils.isChunkLoaded(world, position)) {
             return false;
         }
-        //~ if >=1.20 '.getTileEntity(' -> '.getBlockEntity(' {
-        return world.getTileEntity(position) == blockEntity;
-        //~}
+
+        return world.getBlockEntity(position) == blockEntity;
+
     }
 
     private void attachSupplyNodeToMachine(CFNBlockEntityEx blockEntity, IEnergySupplyNode node) {
@@ -1180,9 +1061,9 @@ public final class EnergyMachineManager {
         }
         var position = blockEntity.cfn_getBlockPos();
         machineChunkResidency.put(
-            getDimensionId(world), ChunkCoordUtils.mergeChunkCoords(position),
+            world.dimension().location().hashCode(), ChunkCoordUtils.mergeChunkCoords(position),
             new MachinePositionRecord(
-                getDimensionId(world), packBlockPosition(position), directMachineNode, ownerManager
+                world.dimension().location().hashCode(), position.asLong(), directMachineNode, ownerManager
             )
         );
     }
@@ -1214,7 +1095,7 @@ public final class EnergyMachineManager {
             return;
         }
         MachineRoute route = new MachineRoute(
-            blockEntity, runtime, getDimensionId(world), packBlockPosition(position), position
+            blockEntity, runtime, world.dimension().location().hashCode(), position.asLong(), position
         );
         evictDisplacedMachineRoute(route.dimensionId, route.packedPosition, blockEntity);
         try {
@@ -1295,7 +1176,7 @@ public final class EnergyMachineManager {
 
     public void addNode(INode node) {
         if (node instanceof IEnergySupplyNode energySupplyNode) {
-            int dimId = getDimensionId(node.getWorld());
+            int dimId = node.getWorld().dimension().location().hashCode();
             LongSet chunksCovered = indexSupplyNodeScope(energySupplyNode, dimId);
             bootstrapLoadedChunks(node.getWorld(), chunksCovered);
         }
@@ -1337,9 +1218,8 @@ public final class EnergyMachineManager {
         return chunksCovered;
     }
 
-    //~ if >=1.20 'TileEntity' -> 'BlockEntity' {
     public boolean rescanMachinesAroundNode(IEnergySupplyNode node) {
-        //~}
+
         long currentTick = warningTickCounter;
         long lastTick = nodeRescanTicks.getLong(node);
         if (currentTick - lastTick < NODE_RESCAN_COOLDOWN_TICKS) {
@@ -1357,32 +1237,24 @@ public final class EnergyMachineManager {
 
         for (int cx = minChunkX; cx <= maxChunkX; ++cx) {
             for (int cz = minChunkZ; cz <= maxChunkZ; ++cz) {
-                //? if <1.20 {
-                var chunk = node.getWorld().getChunkProvider().getLoadedChunk(cx, cz);
-                if (chunk == null || chunk.isEmpty()) {
-                    continue;
-                }
-                for (var tileEntity : chunk.getTileEntityMap().values()) {
-                    onBlockEntityReady(CFNBlockEntityEx.cfn_cast(tileEntity));
-                }
-                //?} else {
-                /*var chunk = node.getWorld().getChunkSource().getChunkNow(cx, cz);
+
+                var chunk = node.getWorld().getChunkSource().getChunkNow(cx, cz);
                 if (chunk == null) {
                     continue;
                 }
                 for (var blockEntity : chunk.getBlockEntities().values()) {
                     onBlockEntityReady(CFNBlockEntityEx.cfn_cast(blockEntity));
                 }
-                *///?}
+
             }
         }
         return true;
     }
 
     void initGrid(Collection<NetworkManager.GridEntry> entries) {
-        //~ if >=1.20 'World' -> 'Level' {
-        Reference2ObjectMap<World, LongSet> bootstrapChunks = new Reference2ObjectOpenHashMap<>();
-        //~}
+
+        Reference2ObjectMap<Level, LongSet> bootstrapChunks = new Reference2ObjectOpenHashMap<>();
+
         for (var entry : entries) {
             var dim = entry.dimId();
             if (entry.grid().getNodes().isEmpty()) continue;
@@ -1398,32 +1270,22 @@ public final class EnergyMachineManager {
         }
     }
 
-    //~ if >=1.20 'World ' -> 'Level ' {
-    private void bootstrapLoadedChunks(World world, LongSet chunkCoordinates) {
-        //~}
+    private void bootstrapLoadedChunks(Level world, LongSet chunkCoordinates) {
+
         ReferenceSet<CFNBlockEntityEx> blockEntities = new ReferenceOpenHashSet<>();
         for (long chunkCoordinate : chunkCoordinates) {
             int chunkX = (int) (chunkCoordinate >> 32);
             int chunkZ = (int) chunkCoordinate;
-            //? if <1.20 {
-            var chunk = world.getChunkProvider().getLoadedChunk(chunkX, chunkZ);
-            if (chunk == null || chunk.isEmpty()) {
-                continue;
-            }
-            markChunkLoaded(getDimensionId(world), chunkX, chunkZ);
-            for (var blockEntity : chunk.getTileEntityMap().values()) {
-                blockEntities.add(CFNBlockEntityEx.cfn_cast(blockEntity));
-            }
-            //?} else {
-            /*var chunk = world.getChunkSource().getChunkNow(chunkX, chunkZ);
+
+            var chunk = world.getChunkSource().getChunkNow(chunkX, chunkZ);
                 if (chunk == null) {
                     continue;
                 }
-                markChunkLoaded(getDimensionId(world), chunkX, chunkZ);
+                markChunkLoaded(world.dimension().location().hashCode(), chunkX, chunkZ);
                 for (var blockEntity : chunk.getBlockEntities().values()) {
                     blockEntities.add(CFNBlockEntityEx.cfn_cast(blockEntity));
                 }
-            *///?}
+
         }
         for (CFNBlockEntityEx blockEntity : blockEntities) {
             submitLifecycle(blockEntity, MachineLifecyclePositionIndex.Action.TOPOLOGY_CHANGED);
@@ -1492,7 +1354,7 @@ public final class EnergyMachineManager {
 
     private boolean reconcileLoadedMachinePosition(int dimensionId,
                                                    MachinePositionRecord record) {
-        MinecraftServer server = getServer();
+        MinecraftServer server = net.minecraftforge.server.ServerLifecycleHooks.getCurrentServer();
         if (server == null) {
             return true;
         }
@@ -1500,10 +1362,10 @@ public final class EnergyMachineManager {
         if (world == null) {
             return true;
         }
-        BlockPos position = blockPosFromLong(record.packedPosition());
-        //~ if >=1.20 '.getTileEntity(' -> '.getBlockEntity(' {
-        var nativeBlockEntity = world.getTileEntity(position);
-        //~}
+        BlockPos position = BlockPos.of(record.packedPosition());
+
+        var nativeBlockEntity = world.getBlockEntity(position);
+
         if (!(nativeBlockEntity instanceof CFNBlockEntityEx blockEntity) || blockEntity.cfn_isRemoved()) {
             return hasScopeRetention(dimensionId, position, record);
         }
@@ -1534,19 +1396,17 @@ public final class EnergyMachineManager {
         return false;
     }
 
-    //~ if >=1.20 'World ' -> 'Level ' {
-    private void submitPositionLifecycle(World world,
+    private void submitPositionLifecycle(Level world,
                                          BlockPos position,
                                          MachineLifecyclePositionIndex.Action action,
                                          @Nullable IEnergyHandlerManager excludedManager) {
-        if (isClientWorld(world)) {
+        if (world.isClientSide) {
             return;
         }
         synchronized (lifecycleLock) {
-            enqueuePositionLifecycle(getDimensionId(world), packBlockPosition(position), action, excludedManager);
+            enqueuePositionLifecycle(world.dimension().location().hashCode(), position.asLong(), action, excludedManager);
         }
     }
-    //~}
 
     private void loadPositionLifecycle(MinecraftServer server) {
         synchronized (lifecycleLock) {
@@ -1558,7 +1418,7 @@ public final class EnergyMachineManager {
         }
         try {
             for (PositionLifecycleCommand command : positionLifecycleDrain.values()) {
-                BlockPos position = blockPosFromLong(command.packedPosition());
+                BlockPos position = BlockPos.of(command.packedPosition());
                 long chunkCoordinate = ChunkCoordUtils.mergeChunkCoords(position);
                 if (!machineChunkResidency.isMarkedLoaded(command.dimensionId(), chunkCoordinate)) {
                     continue;
@@ -1568,9 +1428,9 @@ public final class EnergyMachineManager {
                     retryPositionReady(command);
                     continue;
                 }
-                //~ if >=1.20 '.getTileEntity(' -> '.getBlockEntity(' {
-                var nativeBlockEntity = world.getTileEntity(position);
-                //~}
+
+                var nativeBlockEntity = world.getBlockEntity(position);
+
                 if (!(nativeBlockEntity instanceof CFNBlockEntityEx blockEntity) || blockEntity.cfn_isRemoved()) {
                     if (command.action() == MachineLifecyclePositionIndex.Action.READY) {
                         retryPositionReady(command);
@@ -1639,16 +1499,15 @@ public final class EnergyMachineManager {
         submitLifecycle(world, position, blockEntity, action, null);
     }
 
-    //~ if >=1.20 'World ' -> 'Level ' {
-    private void submitLifecycle(World world,
+    private void submitLifecycle(Level world,
                                  BlockPos position,
                                  CFNBlockEntityEx blockEntity,
                                  MachineLifecyclePositionIndex.Action action,
                                  @Nullable IEnergyHandlerManager excludedManager) {
         LifecycleCommand command;
         synchronized (lifecycleLock) {
-            int dimensionId = getDimensionId(world);
-            long packedPosition = packBlockPosition(position);
+            int dimensionId = world.dimension().location().hashCode();
+            long packedPosition = position.asLong();
             long generation = lifecyclePositions.submit(
                 dimensionId, packedPosition, blockEntity, action
             );
@@ -1661,7 +1520,6 @@ public final class EnergyMachineManager {
             lifecycleInbox.add(command);
         }
     }
-    //~}
 
     private boolean isCurrentLifecycleCommand(LifecycleCommand command) {
         synchronized (lifecycleLock) {
@@ -1689,7 +1547,7 @@ public final class EnergyMachineManager {
                     command.dimensionId(), command.packedPosition(), command.blockEntity(), command.generation()
                 );
             }
-            long chunkCoordinate = ChunkCoordUtils.mergeChunkCoords(blockPosFromLong(command.packedPosition()));
+            long chunkCoordinate = ChunkCoordUtils.mergeChunkCoords(BlockPos.of(command.packedPosition()));
             if (machineChunkResidency.isMarkedLoaded(command.dimensionId(), chunkCoordinate)) {
                 machineChunkResidency.remove(command.dimensionId(), chunkCoordinate, command.packedPosition());
             }
@@ -1698,8 +1556,8 @@ public final class EnergyMachineManager {
         var world = blockEntity.cfn_getWorld();
         var position = blockEntity.cfn_getBlockPos();
         if (world == null || position == null
-            || getDimensionId(world) != command.dimensionId()
-            || packBlockPosition(position) != command.packedPosition()
+            || world.dimension().location().hashCode() != command.dimensionId()
+            || position.asLong() != command.packedPosition()
             || !isCurrentBlockEntity(blockEntity)) {
             try {
                 cancelDiscoveryThrottle(blockEntity);
@@ -1904,7 +1762,7 @@ public final class EnergyMachineManager {
                 }
             }
             machineChunkResidency.removeIf(dimId, coveredChunks, record -> !record.directMachineNode()
-                && !hasScopeRetention(dimId, blockPosFromLong(record.packedPosition()), record));
+                && !hasScopeRetention(dimId, BlockPos.of(record.packedPosition()), record));
             throwCleanupFailure(failure);
             return;
         }
@@ -1969,16 +1827,15 @@ public final class EnergyMachineManager {
         interactionEpoch = 0L;
     }
 
-    //~ if >=1.20 '(World ' -> '(Level ' {
-    public @NotNull ReferenceSet<IEnergySupplyNode> getEnergyNodes(World world, BlockPos pos) {
+    public @NotNull ReferenceSet<IEnergySupplyNode> getEnergyNodes(Level world, BlockPos pos) {
         return getEnergyNodes(world, pos.getX() >> 4, pos.getZ() >> 4);
     }
 
-    public @NotNull ReferenceSet<IEnergySupplyNode> getEnergyNodes(World world, int chunkX, int chunkZ) {
-        var map = scopeNode.get(getDimensionId(world));
+    public @NotNull ReferenceSet<IEnergySupplyNode> getEnergyNodes(Level world, int chunkX, int chunkZ) {
+        var map = scopeNode.get(world.dimension().location().hashCode());
         return map.get(ChunkCoordUtils.mergeChunkCoords(chunkX, chunkZ));
     }
-    //~}
+
     public @NotNull Set<CFNBlockEntityEx> getMachinesSuppliedBy(IEnergySupplyNode node) {
         return gridMachineMap.getOrDefault(node, ReferenceSets.emptySet());
     }
@@ -2147,19 +2004,19 @@ public final class EnergyMachineManager {
      */
     private void refreshWarningObserverChunks(MinecraftServer server) {
         var players = server.getPlayerList().getPlayers();
-        long version = HubPlatformServices.INSTANCE.getOnlinePlayersVersion();
+        long version = HubChannelManager.INSTANCE.getOnlinePlayersVersion();
         boolean rosterChanged = warningPlayersVersion != version || warningPlayerCount != players.size();
         if (rosterChanged) {
             onlineWarningPlayerIdsScratch.clear();
         }
         for (int index = 0; index < players.size(); index++) {
             var player = players.get(index);
-            UUID playerId = getPlayerId(player);
+            UUID playerId = player.getUUID();
             if (rosterChanged) {
                 onlineWarningPlayerIdsScratch.add(playerId);
             }
-            BlockPos position = getPlayerBlockPos(player);
-            warningObservers.update(playerId, getPlayerDimensionKey(player),
+            BlockPos position = player.blockPosition();
+            warningObservers.update(playerId, player.level().dimension().location().toString(),
                 ChunkCoordUtils.getChunkX(position), ChunkCoordUtils.getChunkZ(position));
         }
         if (rosterChanged) {
@@ -2232,8 +2089,8 @@ public final class EnergyMachineManager {
         var players = server.getPlayerList().getPlayers();
         for (int index = 0, count = players.size(); index < count; index++) {
             var player = players.get(index);
-            UUID playerId = getPlayerId(player);
-            String dimensionKey = getPlayerDimensionKey(player);
+            UUID playerId = player.getUUID();
+            String dimensionKey = player.level().dimension().location().toString();
             LongSet dimWarnings = warningPositions.get(dimensionKey);
             if (dimWarnings == null) {
                 dimWarnings = LongSets.EMPTY_SET;
@@ -2244,7 +2101,7 @@ public final class EnergyMachineManager {
                     dimensionKey,
                     warningTickCounter,
                     dimWarnings,
-                    posLong -> getPlayerDistanceSq(player, blockPosFromLong(posLong)) <= WARNING_RENDER_DISTANCE_SQ,
+                    posLong -> getPlayerDistanceSq(player, BlockPos.of(posLong)) <= WARNING_RENDER_DISTANCE_SQ,
                     (snapshotDimensionKey, revision, positions) -> sendWarningSnapshot(
                         player, snapshotDimensionKey, revision, positions)
                 );
@@ -2258,15 +2115,11 @@ public final class EnergyMachineManager {
                                      String dimensionKey,
                                      long revision,
                                      LongCollection positions) {
-        //? if <1.20 {
+
         CirculationFlowNetworks.sendToPlayer(
             new EnergyWarningRendering(dimensionKey, warningSessionGeneration, revision, positions),
-            (EntityPlayerMP) player);
-        //?} else {
-        /*CirculationFlowNetworks.sendToPlayer(
-            new EnergyWarningRendering(dimensionKey, warningSessionGeneration, revision, positions),
             (ServerPlayer) player);
-         *///?}
+
     }
     enum Status {
         EXTRACT,
@@ -2600,7 +2453,7 @@ public final class EnergyMachineManager {
             this.tileEntity = tileEntity;
             this.runtime = runtime;
             this.dimensionId = dimensionId;
-            this.dimensionKey = getDimensionKey(world);
+            this.dimensionKey = world.dimension().location().toString();
             this.packedPosition = packedPosition;
             this.position = position;
             this.priority = tileEntity.cfn_getEnergyPriority();
@@ -3230,7 +3083,7 @@ public final class EnergyMachineManager {
             } else {
                 this.warningDimensionKey = warningDimensionKey;
                 this.warningPosLong = warningPosLong;
-                this.warningChunkCoordinate = ChunkCoordUtils.mergeChunkCoords(blockPosFromLong(warningPosLong));
+                this.warningChunkCoordinate = ChunkCoordUtils.mergeChunkCoords(BlockPos.of(warningPosLong));
                 hasWarningTarget = true;
             }
             transferActive = true;

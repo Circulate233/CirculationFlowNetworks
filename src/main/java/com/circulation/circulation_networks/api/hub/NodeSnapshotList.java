@@ -8,17 +8,11 @@ import com.circulation.circulation_networks.registry.PocketNodeItems;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
-//? if <1.20 {
-import net.minecraft.block.Block;
-import net.minecraft.item.Item;
-import net.minecraft.item.ItemStack;
-import net.minecraft.util.ResourceLocation;
-//?} else {
-/*import net.minecraft.core.registries.BuiltInRegistries;
+
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
-*///?}
 
 import org.jetbrains.annotations.Nullable;
 import java.io.ByteArrayInputStream;
@@ -124,79 +118,42 @@ public final class NodeSnapshotList {
         if (displayStack.isEmpty()) {
             return "";
         }
-        //? if <1.20 {
-        ResourceLocation registryName = displayStack.getItem().getRegistryName();
-        return registryName != null ? registryName.toString() : "";
-        //?} else {
-        /*ResourceLocation registryName = BuiltInRegistries.ITEM.getKey(displayStack.getItem());
+
+        ResourceLocation registryName = BuiltInRegistries.ITEM.getKey(displayStack.getItem());
         return registryName.toString();
-        *///?}
+
     }
 
     private static ItemStack resolveVisualItemStack(String visualId) {
         if (visualId == null || visualId.isEmpty()) {
             return ItemStack.EMPTY;
         }
-        //? if <1.21 {
+
         ResourceLocation location = new ResourceLocation(visualId);
-        //?} else {
-        /*ResourceLocation location = ResourceLocation.parse(visualId);
-        *///?}
-        //? if <1.20 {
-        Item item = Item.REGISTRY.getObject(location);
-        if (item != null) {
-            return new ItemStack(item);
-        }
-        Block block = Block.REGISTRY.getObject(location);
-        if (block == null) {
-            return ItemStack.EMPTY;
-        }
-        Item blockItem = Item.getItemFromBlock(block);
-        return blockItem != null ? new ItemStack(blockItem) : ItemStack.EMPTY;
-        //?} else if <1.21 {
-        /*Item item = BuiltInRegistries.ITEM.get(location);
+
+        Item item = BuiltInRegistries.ITEM.get(location);
         if (item != null && item != net.minecraft.world.item.Items.AIR) {
             return new ItemStack(item);
         }
         var block = BuiltInRegistries.BLOCK.get(location);
         Item blockItem = Item.byBlock(block);
         return blockItem != net.minecraft.world.item.Items.AIR ? new ItemStack(blockItem) : ItemStack.EMPTY;
-        *///?} else {
-        /*Item item = BuiltInRegistries.ITEM.get(ResourceLocation.parse(visualId));
-        if (item != null && item != net.minecraft.world.item.Items.AIR) {
-            return new ItemStack(item);
-        }
-        var block = BuiltInRegistries.BLOCK.get(ResourceLocation.parse(visualId));
-        Item blockItem = Item.byBlock(block);
-        return blockItem != net.minecraft.world.item.Items.AIR ? new ItemStack(blockItem) : ItemStack.EMPTY;
-        *///?}
+
     }
 
     private static int resolveItemIntId(String itemId) {
         if (itemId == null || itemId.isEmpty()) {
             return 0;
         }
-        //? if <1.20 {
-        Item item = Item.REGISTRY.getObject(new ResourceLocation(itemId));
-        return item != null ? Item.getIdFromItem(item) : 0;
-        //?} else if <1.21 {
-        /*return BuiltInRegistries.ITEM.getId(BuiltInRegistries.ITEM.get(new ResourceLocation(itemId)));
-         *///?} else {
-        /*return BuiltInRegistries.ITEM.getId(BuiltInRegistries.ITEM.get(ResourceLocation.parse(itemId)));
-         *///?}
+
+        return BuiltInRegistries.ITEM.getId(BuiltInRegistries.ITEM.get(new ResourceLocation(itemId)));
+
     }
 
     private static String resolveItemId(int itemId) {
-        //? if <1.20 {
-        Item item = Item.getItemById(itemId);
-        if (item == null) {
-            return "";
-        }
-        ResourceLocation registryName = item.getRegistryName();
-        return registryName != null ? registryName.toString() : "";
-        //?} else {
-        /*return BuiltInRegistries.ITEM.byId(itemId).builtInRegistryHolder().key().location().toString();
-         *///?}
+
+        return BuiltInRegistries.ITEM.byId(itemId).builtInRegistryHolder().key().location().toString();
+
     }
 
     private static void writeNullableString(DataOutputStream data, @Nullable String value) throws IOException {

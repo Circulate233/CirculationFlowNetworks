@@ -15,21 +15,15 @@ import com.circulation.circulation_networks.registry.NodeTypes;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Reference2ReferenceMap;
 import it.unimi.dsi.fastutil.objects.Reference2ReferenceOpenHashMap;
-import static com.circulation.circulation_networks.utils.SideCompat.isServerWorld;
-//~ mc_imports
-import net.minecraft.item.ItemStack;
-import net.minecraft.nbt.NBTTagCompound;
-import net.minecraft.nbt.NBTTagList;
-//? if <1.20 {
-import net.minecraftforge.common.util.Constants;
-//?} else {
-/*import net.minecraft.nbt.Tag;
- *///?}
-//? if <1.21 {
+
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+
+import net.minecraft.nbt.Tag;
+
 import net.minecraftforge.items.IItemHandler;
-//?} else {
-/*import net.neoforged.neoforge.items.IItemHandler;
- *///?}
+
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import java.util.Collections;
@@ -68,9 +62,8 @@ public final class HubNode extends Node implements IHubNode {
         }
     }
 
-    //~ if >=1.20 'NBTTagCompound' -> 'CompoundTag' {
-    public HubNode(NBTTagCompound tag) {
-        //~}
+    public HubNode(CompoundTag tag) {
+
         super(NodeTypes.HUB, tag);
         this.energyScope = tag.getDouble("energyScope");
         this.energyScopeSq = energyScope * energyScope;
@@ -310,95 +303,13 @@ public final class HubNode extends Node implements IHubNode {
 
     private boolean shouldSyncChannelManager() {
         try {
-            return isServerWorld(getWorld());
+            return !getWorld().isClientSide;
         } catch (IllegalStateException ignored) {
             return false;
         }
     }
 
-    //? if <1.20 {
     @Override
-    public NBTTagCompound serialize() {
-        var nbt = super.serialize();
-        nbt.setDouble("energyScope", energyScope);
-        nbt.setDouble("chargingScope", chargingScope);
-        serializeHubData(nbt);
-        return nbt;
-    }
-
-    private void serializeHubData(NBTTagCompound nbt) {
-        nbt.setInteger("permissionMode", permissionMode.getId());
-
-        if (owner != null) {
-            nbt.setString("ownerUUID", owner.toString());
-        }
-
-        var permissionList = new NBTTagList();
-        for (var entry : explicitPermissions.entrySet()) {
-            var permissionNbt = new NBTTagCompound();
-            permissionNbt.setString("playerUUID", entry.getKey().toString());
-            permissionNbt.setInteger("permission", entry.getValue().getId());
-            permissionList.appendTag(permissionNbt);
-        }
-        nbt.setTag("hubPermissions", permissionList);
-
-        var prefList = new NBTTagList();
-        for (var entry : playerPreferences.entrySet()) {
-            var prefNbt = entry.getValue().serialize();
-            prefNbt.setString("playerUUID", entry.getKey().toString());
-            prefList.appendTag(prefNbt);
-        }
-        nbt.setTag("chargingPreferences", prefList);
-    }
-
-    private void deserializeHubData(NBTTagCompound nbt) {
-        permissionMode = PermissionMode.fromId(nbt.getInteger("permissionMode"));
-
-        if (nbt.hasKey("ownerUUID")) {
-            try {
-                owner = UUID.fromString(nbt.getString("ownerUUID"));
-            } catch (IllegalArgumentException ignored) {
-                owner = null;
-            }
-        }
-
-        explicitPermissions.clear();
-        if (nbt.hasKey("hubPermissions", Constants.NBT.TAG_LIST)) {
-            var permissionList = nbt.getTagList("hubPermissions", Constants.NBT.TAG_COMPOUND);
-            for (int i = 0; i < permissionList.tagCount(); i++) {
-                var permissionNbt = permissionList.getCompoundTagAt(i);
-                if (!permissionNbt.hasKey("playerUUID")) {
-                    continue;
-                }
-                try {
-                    UUID playerId = UUID.fromString(permissionNbt.getString("playerUUID"));
-                    HubPermissionLevel permission = HubPermissionLevel.fromId(permissionNbt.getInteger("permission"));
-                    explicitPermissions.put(playerId, permission);
-                } catch (IllegalArgumentException ignored) {
-                }
-            }
-        }
-
-        playerPreferences.clear();
-        if (nbt.hasKey("chargingPreferences", Constants.NBT.TAG_LIST)) {
-            var prefList = nbt.getTagList("chargingPreferences", Constants.NBT.TAG_COMPOUND);
-            for (int i = 0; i < prefList.tagCount(); i++) {
-                var prefNbt = prefList.getCompoundTagAt(i);
-                if (prefNbt.hasKey("playerUUID")) {
-                    try {
-                        var playerId = UUID.fromString(prefNbt.getString("playerUUID"));
-                        playerPreferences.put(playerId, ChargingPreference.deserialize(prefNbt));
-                    } catch (IllegalArgumentException ignored) {
-                    }
-                }
-            }
-        }
-
-        channelId = EMPTY;
-        channelName = "";
-    }
-    //?} else if <1.21 {
-    /*@Override
     public CompoundTag serialize() {
         var nbt = super.serialize();
         nbt.putDouble("energyScope", energyScope);
@@ -478,88 +389,6 @@ public final class HubNode extends Node implements IHubNode {
         channelId = EMPTY;
         channelName = "";
     }
-    *///?} else {
-    /*@Override
-    public CompoundTag serialize() {
-        var nbt = super.serialize();
-        nbt.putDouble("energyScope", energyScope);
-        nbt.putDouble("chargingScope", chargingScope);
-        serializeHubData(nbt);
-        return nbt;
-    }
-
-    private void serializeHubData(CompoundTag nbt) {
-        nbt.putInt("permissionMode", permissionMode.getId());
-
-        if (owner != null) {
-            nbt.putString("ownerUUID", owner.toString());
-        }
-
-        var permissionList = new ListTag();
-        for (var entry : explicitPermissions.entrySet()) {
-            var permissionNbt = new CompoundTag();
-            permissionNbt.putString("playerUUID", entry.getKey().toString());
-            permissionNbt.putInt("permission", entry.getValue().getId());
-            permissionList.add(permissionNbt);
-        }
-        nbt.put("hubPermissions", permissionList);
-
-        var prefList = new ListTag();
-        for (var entry : playerPreferences.entrySet()) {
-            var prefNbt = entry.getValue().serialize();
-            prefNbt.putString("playerUUID", entry.getKey().toString());
-            prefList.add(prefNbt);
-        }
-        nbt.put("chargingPreferences", prefList);
-    }
-
-    private void deserializeHubData(CompoundTag nbt) {
-        permissionMode = PermissionMode.fromId(nbt.getInt("permissionMode"));
-
-        if (nbt.contains("ownerUUID")) {
-            try {
-                owner = UUID.fromString(nbt.getString("ownerUUID"));
-            } catch (IllegalArgumentException ignored) {
-                owner = null;
-            }
-        }
-
-        explicitPermissions.clear();
-        if (nbt.contains("hubPermissions", Tag.TAG_LIST)) {
-            var permissionList = nbt.getList("hubPermissions", Tag.TAG_COMPOUND);
-            for (int i = 0; i < permissionList.size(); i++) {
-                var permissionNbt = permissionList.getCompound(i);
-                if (!permissionNbt.contains("playerUUID")) {
-                    continue;
-                }
-                try {
-                    UUID playerId = UUID.fromString(permissionNbt.getString("playerUUID"));
-                    HubPermissionLevel permission = HubPermissionLevel.fromId(permissionNbt.getInt("permission"));
-                    explicitPermissions.put(playerId, permission);
-                } catch (IllegalArgumentException ignored) {
-                }
-            }
-        }
-
-        playerPreferences.clear();
-        if (nbt.contains("chargingPreferences", Tag.TAG_LIST)) {
-            var prefList = nbt.getList("chargingPreferences", Tag.TAG_COMPOUND);
-            for (int i = 0; i < prefList.size(); i++) {
-                var prefNbt = prefList.getCompound(i);
-                if (prefNbt.contains("playerUUID")) {
-                    try {
-                        var playerId = UUID.fromString(prefNbt.getString("playerUUID"));
-                        playerPreferences.put(playerId, ChargingPreference.deserialize(prefNbt));
-                    } catch (IllegalArgumentException ignored) {
-                    }
-                }
-            }
-        }
-
-        channelId = EMPTY;
-        channelName = "";
-    }
-    *///?}
 
     public final static class HubMetadata {
 

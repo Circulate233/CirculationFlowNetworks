@@ -8,26 +8,14 @@ import com.circulation.circulation_networks.tooltip.LocalizedComponent;
 import com.circulation.circulation_networks.utils.FormatNumberUtils;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectList;
-//? if <1.20 {
-import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.Gui;
-import net.minecraft.client.renderer.GlStateManager;
-import net.minecraft.client.renderer.OpenGlHelper;
-import net.minecraft.client.renderer.RenderHelper;
-import net.minecraft.client.renderer.RenderItem;
-import net.minecraft.client.util.ITooltipFlag;
-import net.minecraft.inventory.Slot;
-import net.minecraft.item.ItemStack;
-import org.lwjgl.opengl.GL11;
-//?} else {
-/*import net.minecraft.client.gui.GuiGraphics;
+
+import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.GameRenderer;
 import net.minecraft.client.renderer.RenderType;
 import com.mojang.blaze3d.systems.RenderSystem;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
-*///?}
 
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -41,10 +29,10 @@ import java.util.function.Supplier;
 public class Component extends Rectangle {
     private static final String[] EMPTY = new String[0];
     protected static final int GUI_TEXT_HEIGHT = 8;
-    //? if >=1.20 {
-    /*@Nullable
+
+    @Nullable
     private static GuiGraphics currentGuiGraphics;
-    *///?}
+
     @NotNull
     protected final CFNBaseGui<?> gui;
     private final ObjectList<Component> children = new ObjectArrayList<>();
@@ -285,8 +273,7 @@ public class Component extends Rectangle {
         }
     }
 
-    //? if >=1.20 {
-    /*public static void setCurrentGuiGraphics(@Nullable GuiGraphics guiGraphics) {
+    public static void setCurrentGuiGraphics(@Nullable GuiGraphics guiGraphics) {
         currentGuiGraphics = guiGraphics;
     }
 
@@ -294,7 +281,6 @@ public class Component extends Rectangle {
     protected final GuiGraphics getCurrentGuiGraphics() {
         return currentGuiGraphics;
     }
-    *///?}
 
     protected void render(int mouseX, int mouseY, float partialTicks) {
 
@@ -304,81 +290,7 @@ public class Component extends Rectangle {
         return topY + Math.max(0, (areaHeight - GUI_TEXT_HEIGHT) / 2);
     }
 
-    //? if <1.20 {
     protected void renderBoundLayouts(int mouseX, int mouseY) {
-        if (boundLayouts.isEmpty()) return;
-
-        Minecraft mc = Minecraft.getMinecraft();
-        RenderItem renderItem = mc.getRenderItem();
-        int localMouseX = mouseX - gui.getGuiLeft();
-        int localMouseY = mouseY - gui.getGuiTop();
-        boolean topComponent = gui.isTopComponent(this, mouseX, mouseY);
-
-        restoreGuiRenderState();
-        GlStateManager.pushMatrix();
-        GlStateManager.translate((float) gui.getGuiLeft(), (float) gui.getGuiTop(), 100.0F);
-        GlStateManager.color(1.0F, 1.0F, 1.0F, 1.0F);
-        GlStateManager.enableDepth();
-        GlStateManager.enableCull();
-        GlStateManager.depthMask(true);
-        GlStateManager.enableLighting();
-        GlStateManager.enableRescaleNormal();
-        OpenGlHelper.setLightmapTextureCoords(OpenGlHelper.lightmapTexUnit, 240.0F, 240.0F);
-        GlStateManager.setActiveTexture(OpenGlHelper.defaultTexUnit);
-        RenderHelper.enableGUIStandardItemLighting();
-
-        for (ComponentSlotLayout layout : boundLayouts) {
-            List<? extends Slot> slots = layout.getSlots();
-            if (slots.isEmpty()) continue;
-            for (Slot slot : slots) {
-                if (!slot.isEnabled()) continue;
-
-                int sx = slot.xPos;
-                int sy = slot.yPos;
-                ItemStack stack = slot.getStack();
-
-                float prevZLevel = renderItem.zLevel;
-                renderItem.zLevel = 100.0F;
-                if (!stack.isEmpty()) {
-                    renderItem.renderItemAndEffectIntoGUI(mc.player, stack, sx, sy);
-                    renderItem.renderItemOverlayIntoGUI(mc.fontRenderer, stack, sx, sy, getItemCountOverlayText(stack));
-                }
-                renderItem.zLevel = prevZLevel;
-
-                if (topComponent && isMouseOverSlot(localMouseX, localMouseY, sx, sy)) {
-                    gui.setHoveredSlot(slot);
-                    GlStateManager.disableLighting();
-                    GlStateManager.disableDepth();
-                    GlStateManager.enableBlend();
-                    GlStateManager.tryBlendFuncSeparate(
-                        org.lwjgl.opengl.GL11.GL_SRC_ALPHA,
-                        org.lwjgl.opengl.GL11.GL_ONE_MINUS_SRC_ALPHA,
-                        org.lwjgl.opengl.GL11.GL_ONE,
-                        org.lwjgl.opengl.GL11.GL_ZERO
-                    );
-                    GlStateManager.colorMask(true, true, true, false);
-                    Gui.drawRect(sx, sy, sx + 16, sy + 16, -2130706433);
-                    GlStateManager.enableBlend();
-                    GlStateManager.color(1.0F, 1.0F, 1.0F, 1.0F);
-                }
-
-                restoreGuiRenderState();
-                GlStateManager.enableDepth();
-                GlStateManager.enableCull();
-                GlStateManager.depthMask(true);
-                GlStateManager.enableLighting();
-                GlStateManager.enableRescaleNormal();
-                OpenGlHelper.setLightmapTextureCoords(OpenGlHelper.lightmapTexUnit, 240.0F, 240.0F);
-                GlStateManager.setActiveTexture(OpenGlHelper.defaultTexUnit);
-                RenderHelper.enableGUIStandardItemLighting();
-            }
-        }
-
-        GlStateManager.popMatrix();
-        restoreGuiRenderState();
-    }
-    //?} else {
-    /*protected void renderBoundLayouts(int mouseX, int mouseY) {
         if (boundLayouts.isEmpty()) return;
 
         GuiGraphics guiGraphics = getCurrentGuiGraphics();
@@ -417,7 +329,6 @@ public class Component extends Rectangle {
 
         restoreGuiRenderState();
     }
-    *///?}
 
     protected final boolean isMouseOverSlot(int localMouseX, int localMouseY, int slotX, int slotY) {
         return localMouseX >= slotX && localMouseX < slotX + 16
@@ -463,49 +374,7 @@ public class Component extends Rectangle {
         return tooltips;
     }
 
-    //? if <1.20 {
-    @NotNull
     protected List<LocalizedComponent> collectSlotTooltip(int mouseX, int mouseY) {
-        if (boundLayouts.isEmpty()) return ObjectLists.emptyList();
-
-        int localMouseX = mouseX - gui.getGuiLeft();
-        int localMouseY = mouseY - gui.getGuiTop();
-        Minecraft mc = Minecraft.getMinecraft();
-
-        for (ComponentSlotLayout layout : boundLayouts) {
-            List<? extends Slot> slots = layout.getSlots();
-            if (slots.isEmpty()) continue;
-            for (Slot slot : slots) {
-                if (!slot.isEnabled()) continue;
-
-                int sx = slot.xPos;
-                int sy = slot.yPos;
-                if (!isMouseOverSlot(localMouseX, localMouseY, sx, sy)) continue;
-
-                ItemStack stack = slot.getStack();
-                if (stack.isEmpty()) {
-                    return ObjectLists.emptyList();
-                }
-
-                List<String> lines = stack.getTooltip(mc.player,
-                    mc.gameSettings.advancedItemTooltips
-                        ? ITooltipFlag.TooltipFlags.ADVANCED
-                        : ITooltipFlag.TooltipFlags.NORMAL);
-                if (lines.isEmpty()) {
-                    return ObjectLists.emptyList();
-                }
-                List<LocalizedComponent> tips = new ObjectArrayList<>(lines.size());
-                for (String line : lines) {
-                    tips.add(() -> line);
-                }
-                return tips;
-            }
-        }
-
-        return ObjectLists.emptyList();
-    }
-    //?} else {
-    /*protected List<LocalizedComponent> collectSlotTooltip(int mouseX, int mouseY) {
         if (boundLayouts.isEmpty()) return ObjectLists.emptyList();
 
         int localMouseX = mouseX - gui.getGuiLeft();
@@ -537,30 +406,8 @@ public class Component extends Rectangle {
 
         return ObjectLists.emptyList();
     }
-    *///?}
 
-    //? if <1.20 {
     protected final boolean hasBoundSlotAt(int mouseX, int mouseY) {
-        if (boundLayouts.isEmpty()) return false;
-
-        int localMouseX = mouseX - gui.getGuiLeft();
-        int localMouseY = mouseY - gui.getGuiTop();
-
-        for (ComponentSlotLayout layout : boundLayouts) {
-            List<? extends Slot> slots = layout.getSlots();
-            if (slots.isEmpty()) continue;
-            for (Slot slot : slots) {
-                if (!slot.isEnabled()) continue;
-                if (isMouseOverSlot(localMouseX, localMouseY, slot.xPos, slot.yPos)) {
-                    return true;
-                }
-            }
-        }
-
-        return false;
-    }
-    //?} else {
-    /*protected final boolean hasBoundSlotAt(int mouseX, int mouseY) {
         if (boundLayouts.isEmpty()) return false;
 
         int localMouseX = mouseX - gui.getGuiLeft();
@@ -579,7 +426,6 @@ public class Component extends Rectangle {
 
         return false;
     }
-    *///?}
 
     protected final boolean hasAnyBoundSlotAt(int mouseX, int mouseY) {
         if (hasBoundSlotAt(mouseX, mouseY)) {
@@ -789,39 +635,7 @@ public class Component extends Rectangle {
         }
     }
 
-    //? if <1.20 {
     protected final void restoreGuiRenderState() {
-        RenderHelper.disableStandardItemLighting();
-        GlStateManager.disableLighting();
-        GlStateManager.disableDepth();
-        GlStateManager.disableRescaleNormal();
-        GlStateManager.depthMask(true);
-        GlStateManager.enableAlpha();
-        GlStateManager.alphaFunc(GL11.GL_GREATER, 0.1F);
-        GlStateManager.enableBlend();
-        GlStateManager.tryBlendFuncSeparate(
-            GL11.GL_SRC_ALPHA,
-            GL11.GL_ONE_MINUS_SRC_ALPHA,
-            GL11.GL_ONE,
-            GL11.GL_ZERO
-        );
-        GlStateManager.colorMask(true, true, true, true);
-        GlStateManager.color(1.0F, 1.0F, 1.0F, 1.0F);
-
-        GlStateManager.setActiveTexture(OpenGlHelper.lightmapTexUnit);
-        GlStateManager.enableTexture2D();
-        GlStateManager.matrixMode(GL11.GL_TEXTURE);
-        GlStateManager.loadIdentity();
-        GlStateManager.disableTexture2D();
-
-        GlStateManager.setActiveTexture(OpenGlHelper.defaultTexUnit);
-        GlStateManager.enableTexture2D();
-        GlStateManager.matrixMode(GL11.GL_TEXTURE);
-        GlStateManager.loadIdentity();
-        GlStateManager.matrixMode(GL11.GL_MODELVIEW);
-    }
-    //?} else {
-    /*protected final void restoreGuiRenderState() {
         RenderSystem.enableBlend();
         RenderSystem.defaultBlendFunc();
         RenderSystem.disableDepthTest();
@@ -829,7 +643,6 @@ public class Component extends Rectangle {
         RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
         RenderSystem.setShader(GameRenderer::getPositionTexShader);
     }
-    *///?}
 
     public void setSize(int width, int height) {
         this.width = width;

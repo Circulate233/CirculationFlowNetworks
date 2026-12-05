@@ -8,11 +8,8 @@ import com.circulation.circulation_networks.api.IEnergyHandlerManager;
 import com.circulation.circulation_networks.api.IMachineNodeBlockEntity;
 import com.circulation.circulation_networks.CFNConfig;
 import com.circulation.circulation_networks.CirculationFlowNetworks;
-//~ mc_imports
-//? if <1.20
-import com.github.bsideup.jabel.Desugar;
-import net.minecraft.item.ItemStack;
-import net.minecraft.tileentity.TileEntity;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.block.entity.BlockEntity;
 import org.jetbrains.annotations.Nullable;
 
 import org.jetbrains.annotations.NotNull;
@@ -24,10 +21,6 @@ import java.util.concurrent.ConcurrentHashMap;
 
 @SuppressWarnings("unused")
 public final class RegistryEnergyHandler {
-
-    //~ if >=1.20 '(TileEntity ' -> '(BlockEntity ' {
-    //~ if >=1.20 ' TileEntity ' -> ' BlockEntity ' {
-    //~ if >=1.20 '<TileEntity>' -> '<BlockEntity>' {
 
     private static Class<?>[] registeredBlackClassArray;
     private static Class<?>[] registeredSupplyBlackClassArray;
@@ -92,14 +85,14 @@ public final class RegistryEnergyHandler {
         registeredSupplyBlackClasses.add(Objects.requireNonNull(clazz, "clazz"));
     }
 
-    public static boolean isBlack(TileEntity blockEntity) {
+    public static boolean isBlack(BlockEntity blockEntity) {
         if (blockEntity instanceof IMachineNodeBlockEntity) return true;
         return blackClassCache.computeIfAbsent(blockEntity.getClass(), (Class<?> clazz) ->
             matchesExactClass(clazz, registeredBlackClassArray)
                 || matchesConfiguredClassRule(clazz, configuredBlackClassRules, blackPrefixArray));
     }
 
-    public static boolean isSupplyBlack(TileEntity blockEntity) {
+    public static boolean isSupplyBlack(BlockEntity blockEntity) {
         return supplyBlackClassCache.computeIfAbsent(blockEntity.getClass(), (Class<?> clazz) ->
             matchesExactClass(clazz, registeredSupplyBlackClassArray)
                 || matchesConfiguredClassRule(clazz, configuredSupplyBlackClassRules, supplyPrefixArray));
@@ -119,7 +112,7 @@ public final class RegistryEnergyHandler {
         return false;
     }
 
-    public static boolean isEnergyTileEntity(TileEntity tile) {
+    public static boolean isEnergyTileEntity(BlockEntity tile) {
         if (locked) {
             for (IEnergyHandlerManager manager : managerArray) {
                 if (isAvailable(manager, tile)) return true;
@@ -132,7 +125,7 @@ public final class RegistryEnergyHandler {
         return false;
     }
 
-    public static @Nullable IEnergyHandlerManager getEnergyManager(TileEntity tile) {
+    public static @Nullable IEnergyHandlerManager getEnergyManager(BlockEntity tile) {
         if (locked) {
             return selectEnergyManagerExcluding(tile, managerArray, null);
         }
@@ -140,7 +133,7 @@ public final class RegistryEnergyHandler {
     }
 
     public static @Nullable IEnergyHandlerManager getEnergyManagerExcluding(
-        TileEntity tile,
+        BlockEntity tile,
         IEnergyHandlerManager excluded) {
         if (locked) {
             return selectEnergyManagerExcluding(tile, managerArray, excluded);
@@ -149,7 +142,7 @@ public final class RegistryEnergyHandler {
     }
 
     static @Nullable IEnergyHandlerManager selectEnergyManagerExcluding(
-        TileEntity tile,
+        BlockEntity tile,
         IEnergyHandlerManager[] managers,
         @Nullable IEnergyHandlerManager excluded) {
         for (IEnergyHandlerManager manager : managers) {
@@ -160,7 +153,7 @@ public final class RegistryEnergyHandler {
         return null;
     }
 
-    private static boolean isAvailable(IEnergyHandlerManager manager, TileEntity tile) {
+    private static boolean isAvailable(IEnergyHandlerManager manager, BlockEntity tile) {
         try {
             return manager.isAvailable(tile);
         } catch (RuntimeException exception) {
@@ -214,29 +207,7 @@ public final class RegistryEnergyHandler {
 
         collectConfiguredClasses(CFNConfig.classNames, configuredBlackClasses, blackPrefixes);
         collectConfiguredClasses(CFNConfig.supplyClassNames, configuredSupplyBlackClasses, supplyPrefixes);
-        //? if <1.20 {
-        if (!blackPrefixes.isEmpty() || !supplyPrefixes.isEmpty()) {
-            for (var aClass : TileEntity.REGISTRY) {
-                var className = aClass.getName();
-                if (!blackPrefixes.isEmpty() && !configuredBlackClasses.contains(aClass)) {
-                    for (String prefix : blackPrefixes) {
-                        if (className.startsWith(prefix)) {
-                            configuredBlackClasses.add(aClass);
-                            break;
-                        }
-                    }
-                }
-                if (!supplyPrefixes.isEmpty() && !configuredSupplyBlackClasses.contains(aClass)) {
-                    for (String prefix : supplyPrefixes) {
-                        if (className.startsWith(prefix)) {
-                            configuredSupplyBlackClasses.add(aClass);
-                            break;
-                        }
-                    }
-                }
-            }
-        }
-        //?}
+
         blackPrefixArray = blackPrefixes.isEmpty() ? null : blackPrefixes.toArray(new String[0]);
         supplyPrefixArray = supplyPrefixes.isEmpty() ? null : supplyPrefixes.toArray(new String[0]);
         registeredBlackClassArray = registeredBlackClasses.isEmpty()
@@ -302,9 +273,6 @@ public final class RegistryEnergyHandler {
             }
         }
     }
-
-    //? if <1.20
-    @Desugar
     public record Pair(double multiplying, String unit, int p) implements Comparable<Pair> {
 
         @Override
@@ -313,7 +281,4 @@ public final class RegistryEnergyHandler {
         }
     }
 
-    //~}
-    //~}
-    //~}
 }

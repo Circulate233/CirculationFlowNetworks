@@ -12,15 +12,13 @@ import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.longs.Long2ReferenceMap;
 import it.unimi.dsi.fastutil.longs.Long2ReferenceOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ReferenceSet;
-//~ mc_imports
-import net.minecraft.nbt.NBTTagCompound;
-import net.minecraft.util.math.BlockPos;
-import net.minecraft.world.World;
-//? if <1.20 {
-import net.minecraft.world.chunk.IChunkProvider;
-//?} else {
-/*import net.minecraft.world.level.chunk.ChunkSource;
-*///?}
+
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.Level;
+
+import net.minecraft.world.level.chunk.ChunkSource;
+
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.AfterEach;
 import java.lang.reflect.Field;
@@ -32,9 +30,8 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class LongDistanceRelayNodeTest {
-    //~ if >=1.20 'World ' -> 'Level ' {
-    private World topologyWorld;
-    //~}
+
+    private Level topologyWorld;
 
     @AfterEach
     void resetTopology() {
@@ -42,23 +39,13 @@ class LongDistanceRelayNodeTest {
         MachineBindingIndex.INSTANCE.onServerStop();
     }
 
-    //? if <1.20 {
-    private static NBTTagCompound tag(int x, boolean otherDimension) {
-        NBTTagCompound tag = new NBTTagCompound();
-        tag.setInteger("dim", otherDimension ? -1 : 0);
-        tag.setLong("pos", new BlockPos(x, 64, 0).toLong());
-        tag.setDouble("linkScope", 16);
-        return tag;
-    }
-    //?} else {
-    /*private static CompoundTag tag(int x, boolean otherDimension) {
+    private static CompoundTag tag(int x, boolean otherDimension) {
         CompoundTag tag = new CompoundTag();
         tag.putString("dim", otherDimension ? "minecraft:the_nether" : "minecraft:overworld");
         tag.putLong("pos", new BlockPos(x, 64, 0).asLong());
         tag.putDouble("linkScope", 16);
         return tag;
     }
-    *///?}
 
     private static LongDistanceRelayNode relay(int x) {
         return new LongDistanceRelayNode(tag(x, false));
@@ -123,146 +110,6 @@ class LongDistanceRelayNodeTest {
         assertEquals(0, restoredA.getLinkScope());
     }
 
-    //? if <1.20 {
-    @org.junit.jupiter.api.BeforeAll
-    static void initializeHeadlessChargingManager() throws Exception {
-        // Forge's mod discovery is absent in this runtime; no accessory mods are loaded.
-        var loader = net.minecraftforge.fml.common.Loader.instance();
-        Field modsField = loader.getClass().getDeclaredField("namedMods");
-        modsField.setAccessible(true);
-        Object previousMods = modsField.get(loader);
-        modsField.set(loader, java.util.Collections.emptyMap());
-        try {
-            assertNotNull(com.circulation.circulation_networks.manager.ChargingManager.INSTANCE);
-        } finally {
-            modsField.set(loader, previousMods);
-        }
-    }
-
-    @Test
-    void addingTheSameBlockEntityAgainKeepsRestoredRelayBindings() throws Exception {
-        LongDistanceRelayNode a = relay(0);
-        LongDistanceRelayNode b = relay(100000);
-        pair(a, b);
-        a = new LongDistanceRelayNode(a.serialize());
-        b = new LongDistanceRelayNode(b.serialize());
-        registerTopology(a, b);
-        a.addNeighbor(b);
-        b.addNeighbor(a);
-        var blockEntity = mock(net.minecraft.tileentity.TileEntity.class, withSettings().extraInterfaces(
-            com.circulation.circulation_networks.api.INodeBlockEntity.class,
-            com.circulation.circulation_networks.api.CFNBlockEntityEx.class));
-        IGrid grid = a.getGrid();
-
-        notifyChunkReplacement(a.getPos(), blockEntity, blockEntity);
-
-        assertTrue(a.canLinkTo(b));
-        assertTrue(a.isActive());
-        assertTrue(b.isActive());
-        assertTrue(a.getNeighbors().contains(b));
-        assertTrue(b.getNeighbors().contains(a));
-        assertSame(grid, a.getGrid());
-        assertSame(grid, b.getGrid());
-        verifyNoInteractions(blockEntity);
-    }
-
-    @Test
-    void replacingTheBlockEntityStillClearsRelayBindings() throws Exception {
-        LongDistanceRelayNode a = relay(0);
-        LongDistanceRelayNode b = relay(100000);
-        registerTopology(a, b);
-        pair(a, b);
-        a.addNeighbor(b);
-        b.addNeighbor(a);
-        var previous = mock(net.minecraft.tileentity.TileEntity.class, withSettings().extraInterfaces(
-            com.circulation.circulation_networks.api.INodeBlockEntity.class,
-            com.circulation.circulation_networks.api.CFNBlockEntityEx.class));
-
-        notifyChunkReplacement(a.getPos(), previous, mock(net.minecraft.tileentity.TileEntity.class));
-
-        assertFalse(a.isActive());
-        assertTrue(b.isActive());
-        assertTrue(a.getPeerPositions().isEmpty());
-        assertTrue(b.getPeerPositions().isEmpty());
-        assertTrue(b.getNeighbors().isEmpty());
-        verify((com.circulation.circulation_networks.api.INodeBlockEntity<?>) previous).nodeInvalidate();
-    }
-
-    private void notifyChunkReplacement(BlockPos pos, net.minecraft.tileentity.TileEntity previous,
-                                         net.minecraft.tileentity.TileEntity incoming) throws Exception {
-        // Invoke the real injection callback; the headless test runtime does not apply Mixins to Chunk.
-        var hook = new com.circulation.circulation_networks.mixins.mc.MixinChunk();
-        Field worldField = hook.getClass().getDeclaredField("world");
-        worldField.setAccessible(true);
-        worldField.set(hook, topologyWorld);
-        Field entitiesField = hook.getClass().getDeclaredField("tileEntities");
-        entitiesField.setAccessible(true);
-        entitiesField.set(hook, java.util.Collections.singletonMap(pos, previous));
-        var method = hook.getClass().getDeclaredMethod("addTileEntityRemove", BlockPos.class,
-            net.minecraft.tileentity.TileEntity.class, org.spongepowered.asm.mixin.injection.callback.CallbackInfo.class);
-        method.setAccessible(true);
-        try {
-            method.invoke(hook, pos, incoming, null);
-        } finally {
-            com.circulation.circulation_networks.manager.EnergyMachineManager.INSTANCE.onServerStop();
-        }
-    }
-
-    @Test
-    @SuppressWarnings("unchecked")
-    void savedGridRebindsRelaysWhenOnlyOneEndpointChunkIsLoaded(
-        @org.junit.jupiter.api.io.TempDir java.nio.file.Path saveDirectory) throws Exception {
-        LongDistanceRelayNode a = relay(0);
-        LongDistanceRelayNode b = relay(100000);
-        registerTopology(a, b);
-        pair(a, b);
-        a.addNeighbor(b);
-        b.addNeighbor(a);
-        Field saveFileField = NetworkManager.class.getDeclaredField("saveFile");
-        saveFileField.setAccessible(true);
-        saveFileField.set(null, saveDirectory.toFile());
-        NetworkManager.INSTANCE.markGridDirty(a.getGrid());
-        assertTrue(NetworkManager.INSTANCE.saveGrid());
-        NetworkManager.INSTANCE.onServerStop();
-        saveFileField.set(null, saveDirectory.toFile());
-
-        net.minecraft.world.WorldServer world = mock(net.minecraft.world.WorldServer.class);
-        Field providerField = World.class.getDeclaredField("provider");
-        providerField.setAccessible(true);
-        providerField.set(world, mock(net.minecraft.world.WorldProvider.class));
-        var chunks = mock(net.minecraft.world.gen.ChunkProviderServer.class);
-        when(world.getChunkProvider()).thenReturn(chunks);
-        when(chunks.getLoadedChunk(0, 0)).thenReturn(mock(net.minecraft.world.chunk.Chunk.class));
-        Field worldsField = net.minecraftforge.common.DimensionManager.class.getDeclaredField("worlds");
-        worldsField.setAccessible(true);
-        var worlds = (Int2ObjectMap<net.minecraft.world.WorldServer>) worldsField.get(null);
-        net.minecraft.world.WorldServer previous = worlds.put(0, world);
-        try {
-            var tile = new com.circulation.circulation_networks.tiles.nodes.TileEntityLongDistanceRelayNode();
-            NBTTagCompound blockTag = new NBTTagCompound();
-            blockTag.setInteger("y", 64);
-            blockTag.setTag("longDistanceRelay", new NBTTagCompound());
-            tile.readFromNBT(blockTag);
-            tile.setWorld(world);
-            when(world.getTileEntity(a.getPos())).thenReturn(tile);
-            NetworkManager.INSTANCE.initGrid();
-            LongDistanceRelayNode restoredA = (LongDistanceRelayNode) NetworkManager.INSTANCE.getNodeFromPos(world, a.getPos());
-            LongDistanceRelayNode restoredB = (LongDistanceRelayNode) NetworkManager.INSTANCE.getNodeFromPos(world, b.getPos());
-
-            assertSame(restoredA, tile.getNode());
-            assertEquals(a.getRelayId(), restoredA.getRelayId());
-            assertTrue(restoredA.canLinkTo(restoredB));
-            assertTrue(restoredA.getNeighbors().contains(restoredB));
-            assertTrue(restoredB.getNeighbors().contains(restoredA));
-            assertSame(restoredA.getGrid(), restoredB.getGrid());
-        } finally {
-            NetworkManager.INSTANCE.onServerStop();
-            if (previous == null) worlds.remove(0);
-            else worlds.put(0, previous);
-        }
-    }
-    //?}
-
     @Test
     void aReplacementAtTheSamePositionDoesNotInheritTheOldConnection() {
         LongDistanceRelayNode a = relay(0);
@@ -314,22 +161,16 @@ class LongDistanceRelayNodeTest {
 
     @SuppressWarnings("unchecked")
     private void registerTopology(Node... nodes) throws Exception {
-        //? if >=1.20 && <1.21 {
-        /*// Vanilla bootstrap uses the minimal test-only language resource in this headless test runtime.
+
+        // Vanilla bootstrap uses the minimal test-only language resource in this headless test runtime.
         net.minecraft.SharedConstants.tryDetectVersion();
         net.minecraft.server.Bootstrap.bootStrap();
-        *///?}
+
         // Keep world/chunk I/O outside this graph test while exercising real node lifecycle callbacks.
-        //? if <1.20 {
-        topologyWorld = mock(World.class);
-        Field providerField = World.class.getDeclaredField("provider");
-        providerField.setAccessible(true);
-        providerField.set(topologyWorld, mock(net.minecraft.world.WorldProvider.class));
-        when(topologyWorld.getChunkProvider()).thenReturn(mock(IChunkProvider.class));
-        //?} else {
-        /*topologyWorld = mock(Level.class);
+
+        topologyWorld = mock(Level.class);
         when(topologyWorld.getChunkSource()).thenReturn(mock(ChunkSource.class));
-        *///?}
+
         Field worldField = Node.class.getDeclaredField("world");
         worldField.setAccessible(true);
         NetworkManager manager = NetworkManager.INSTANCE;
@@ -355,9 +196,9 @@ class LongDistanceRelayNodeTest {
                 dimension = new Long2ReferenceOpenHashMap<>();
                 positions.put(node.getDimensionId(), dimension);
             }
-            //~ if >=1.20 '.toLong()' -> '.asLong()' {
-            dimension.put(node.getPos().toLong(), node);
-            //~}
+
+            dimension.put(node.getPos().asLong(), node);
+
         }
     }
 

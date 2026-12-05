@@ -18,9 +18,6 @@ import com.circulation.circulation_networks.items.HubChannelPluginData;
 import com.circulation.circulation_networks.network.hub.HubCapabilitys;
 import com.circulation.circulation_networks.network.hub.HubChannel;
 import com.circulation.circulation_networks.network.nodes.HubNode;
-import com.circulation.circulation_networks.utils.HubPlatformServices;
-//? if <1.20
-import com.github.bsideup.jabel.Desugar;
 import it.unimi.dsi.fastutil.objects.Object2ReferenceMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2ReferenceOpenHashMap;
@@ -28,16 +25,15 @@ import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectMap;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ReferenceSet;
-//~ mc_imports
+
 import it.unimi.dsi.fastutil.objects.ReferenceSets;
-import net.minecraft.nbt.NBTTagCompound;
-import net.minecraft.nbt.NBTTagList;
-//? if <1.20 {
-import net.minecraft.nbt.CompressedStreamTools;
-import net.minecraftforge.common.util.Constants;
-//?} else {
-/*import net.minecraft.nbt.Tag;
- *///?}
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.player.Player;
+import net.minecraftforge.server.ServerLifecycleHooks;
+import net.minecraft.nbt.ListTag;
+
+import net.minecraft.nbt.Tag;
 
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -50,9 +46,29 @@ import java.util.Locale;
 import java.util.UUID;
 
 import static com.circulation.circulation_networks.network.nodes.HubNode.EMPTY;
-import static com.circulation.circulation_networks.utils.SideCompat.isClientWorld;
 
 public final class HubChannelManager {
+
+    private long onlinePlayersVersion = 1L;
+
+    public long getOnlinePlayersVersion() {
+        return onlinePlayersVersion;
+    }
+
+    public void markOnlinePlayersDirty() {
+        onlinePlayersVersion++;
+    }
+
+    public static boolean hasChannelManagementOverride(Player player) {
+        if (!(player instanceof ServerPlayer serverPlayer)) {
+            return false;
+        }
+        if (serverPlayer.server.isSingleplayer()) {
+            return serverPlayer.server.isSingleplayerOwner(serverPlayer.getGameProfile())
+                && serverPlayer.getAbilities().instabuild;
+        }
+        return serverPlayer.server.getPlayerList().isOp(serverPlayer.getGameProfile());
+    }
 
     private static final int MAX_CHANNEL_NAME_LENGTH = 32;
 
@@ -68,7 +84,6 @@ public final class HubChannelManager {
         hubChannels.defaultReturnValue(EMPTY);
     }
 
-    //~ if >=1.20 'net.minecraft.world.World' -> 'net.minecraft.world.level.Level' {
     public void bindHub(IHubNode hub) {
         if (hub == null || !NetworkManager.isServerAvailable()) {
             return;
@@ -94,7 +109,6 @@ public final class HubChannelManager {
         if (channelId.equals(EMPTY) || name.isEmpty()) {
             return;
         }
-
 
         HubChannel channel = channels.get(channelId);
         if (channel == null) {
@@ -215,9 +229,14 @@ public final class HubChannelManager {
 
         Map<UUID, String> playerNames = new Object2ObjectOpenHashMap<>();
         List<PermissionSnapshotEntry> entries = new ObjectArrayList<>();
-        for (HubPlatformServices.PlayerIdentity player : HubPlatformServices.INSTANCE.getOnlinePlayers()) {
-            playerNames.put(player.id(), player.name());
-            entries.add(new PermissionSnapshotEntry(player.id(), player.name(), channel.getPermissionLevel(player.id())));
+        var server = ServerLifecycleHooks.getCurrentServer();
+        if (server != null) {
+            for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+                UUID playerId = player.getUUID();
+                String playerName = player.getGameProfile().getName();
+                playerNames.put(playerId, playerName);
+                entries.add(new PermissionSnapshotEntry(playerId, playerName, channel.getPermissionLevel(playerId)));
+            }
         }
 
         if (channel.getOwner() != null && !playerNames.containsKey(channel.getOwner())) {
@@ -425,7 +444,7 @@ public final class HubChannelManager {
     }
 
     public void onBlockEntityValidate(BlockEntityLifeCycleEvent.Validate event) {
-        if (isClientWorld(event.getWorld())) {
+        if (event.getWorld().isClientSide) {
             return;
         }
         var te = event.getBlockEntity();
@@ -443,7 +462,7 @@ public final class HubChannelManager {
     }
 
     public void onBlockEntityInvalidate(BlockEntityLifeCycleEvent.Invalidate event) {
-        if (isClientWorld(event.getWorld())) {
+        if (event.getWorld().isClientSide) {
             return;
         }
         var te = event.getBlockEntity();
@@ -683,90 +702,7 @@ public final class HubChannelManager {
         return snapshot;
     }
 
-    //? if <1.20 {
     private void loadFromFile() {
-        File saveFile = new File(NetworkManager.getSaveFile(), "HubChannels.dat");
-        if (!saveFile.exists()) {
-            return;
-        }
-
-        try {
-            NBTTagCompound nbt = CompressedStreamTools.read(saveFile);
-            if (nbt == null) {
-                return;
-            }
-
-            channels.clear();
-            NBTTagList channelList = nbt.getTagList("channels", Constants.NBT.TAG_COMPOUND);
-            for (int i = 0; i < channelList.tagCount(); i++) {
-                NBTTagCompound channelNbt = channelList.getCompoundTagAt(i);
-                if (!channelNbt.hasKey("channelId") || !channelNbt.hasKey("name")) {
-                    continue;
-                }
-                try {
-                    UUID channelId = UUID.fromString(channelNbt.getString("channelId"));
-                    String name = channelNbt.getString("name");
-                    PermissionMode permissionMode = PermissionMode.fromId(channelNbt.getInteger("permissionMode"));
-                    UUID owner = null;
-                    if (channelNbt.hasKey("ownerUUID")) {
-                        owner = UUID.fromString(channelNbt.getString("ownerUUID"));
-                    }
-                    HubChannel channel = new HubChannel(channelId, name, owner, permissionMode, Object2ObjectMaps.emptyMap());
-                    if (channelNbt.hasKey("permissions", Constants.NBT.TAG_LIST)) {
-                        NBTTagList permissionList = channelNbt.getTagList("permissions", Constants.NBT.TAG_COMPOUND);
-                        for (int j = 0; j < permissionList.tagCount(); j++) {
-                            NBTTagCompound permissionNbt = permissionList.getCompoundTagAt(j);
-                            if (!permissionNbt.hasKey("playerUUID")) {
-                                continue;
-                            }
-                            UUID playerId = UUID.fromString(permissionNbt.getString("playerUUID"));
-                            HubPermissionLevel permission = HubPermissionLevel.fromId(permissionNbt.getInteger("permission"));
-                            channel.setExplicitPermission(playerId, permission);
-                        }
-                    }
-                    if (channelNbt.hasKey("chargingPreferences", Constants.NBT.TAG_LIST)) {
-                        NBTTagList chargingList = channelNbt.getTagList("chargingPreferences", Constants.NBT.TAG_COMPOUND);
-                        for (int j = 0; j < chargingList.tagCount(); j++) {
-                            NBTTagCompound chargingNbt = chargingList.getCompoundTagAt(j);
-                            if (!chargingNbt.hasKey("playerUUID")) {
-                                continue;
-                            }
-                            UUID playerId = UUID.fromString(chargingNbt.getString("playerUUID"));
-                            ChargingPreference pref = new ChargingPreference(chargingNbt.getByte("prefs"));
-                            channel.setChargingPreference(playerId, pref);
-                        }
-                    }
-                    channels.put(channelId, channel);
-                } catch (IllegalArgumentException ignored) {
-                }
-            }
-        } catch (IOException ignored) {
-        }
-    }
-
-    private boolean saveToFile() {
-        if (!dirty) {
-            return true;
-        }
-
-        File saveFile = getSaveFile();
-        List<ChannelDataSnapshot> snapshot = snapshotChannels();
-        if (snapshot.isEmpty()) {
-            if (NetworkManager.deleteFile(saveFile)) {
-                dirty = false;
-                return true;
-            }
-            return false;
-        }
-
-        if (writeSnapshot(saveFile, snapshot)) {
-            dirty = false;
-            return true;
-        }
-        return false;
-    }
-    //?} else {
-    /*private void loadFromFile() {
         File saveFile = new File(NetworkManager.getSaveFile(), "HubChannels.dat");
         if (!saveFile.exists()) {
             return;
@@ -889,52 +825,9 @@ public final class HubChannelManager {
             return false;
         }
     }
-    *///?}
-
-    //? if <1.20 {
-    private boolean writeSnapshot(File saveFile, List<ChannelDataSnapshot> snapshot) {
-        NBTTagCompound nbt = new NBTTagCompound();
-        NBTTagList channelList = new NBTTagList();
-        for (ChannelDataSnapshot channel : snapshot) {
-            NBTTagCompound channelNbt = new NBTTagCompound();
-            channelNbt.setString("channelId", channel.channelId.toString());
-            channelNbt.setString("name", channel.name);
-            channelNbt.setInteger("permissionMode", channel.permissionMode.getId());
-            if (channel.owner != null) {
-                channelNbt.setString("ownerUUID", channel.owner.toString());
-            }
-
-            NBTTagList permissionList = new NBTTagList();
-            for (var entry : channel.explicitPermissions.entrySet()) {
-                NBTTagCompound permissionNbt = new NBTTagCompound();
-                permissionNbt.setString("playerUUID", entry.getKey().toString());
-                permissionNbt.setInteger("permission", entry.getValue().getId());
-                permissionList.appendTag(permissionNbt);
-            }
-            channelNbt.setTag("permissions", permissionList);
-
-            NBTTagList chargingList = new NBTTagList();
-            for (var entry : channel.chargingPreferences.entrySet()) {
-                NBTTagCompound chargingNbt = new NBTTagCompound();
-                chargingNbt.setString("playerUUID", entry.getKey().toString());
-                chargingNbt.setByte("prefs", entry.getValue().toByte());
-                chargingList.appendTag(chargingNbt);
-            }
-            channelNbt.setTag("chargingPreferences", chargingList);
-
-            channelList.appendTag(channelNbt);
-        }
-        nbt.setTag("channels", channelList);
-
-        return NetworkManager.tryWriteCompressedNbt(nbt, saveFile, "hub channel save");
-    }
-    //?}
-
-    //? if <1.20
-    @Desugar
     private record ChannelDataSnapshot(UUID channelId, String name, PermissionMode permissionMode, @Nullable UUID owner,
                                        Map<UUID, HubPermissionLevel> explicitPermissions,
                                        Map<UUID, ChargingPreference> chargingPreferences) {
     }
-    //~}
+
 }

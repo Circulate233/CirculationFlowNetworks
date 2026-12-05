@@ -5,7 +5,7 @@
 Circulation Flow Networks provides a complete API for integrating custom energy systems, extending node types, and
 querying network state.
 
-This mod uses [Stonecutter](https://stonecutter.kikugie.dev/) for multi-version preprocessing. In this document, 1.12.2
+This branch targets Minecraft 1.20.1. Sources are under src. Build with the Gradle Wrapper at the repository root. A release tag on the current commit supplies the version. Development builds append the short commit hash to the latest reachable release tag. In this document, 1.12.2
 class names such as `TileEntity`, `World`, and `NBTTagCompound` correspond to `BlockEntity`, `Level`, and `CompoundTag`
 on 1.20+.
 

@@ -4,9 +4,9 @@ import com.circulation.circulation_networks.api.node.INode;
 import com.circulation.circulation_networks.client.render.PocketNodeModelCache;
 import com.circulation.circulation_networks.network.nodes.NodeFactory;
 import com.circulation.circulation_networks.registry.PocketNodeItems;
-//~ mc_imports
-import net.minecraft.item.ItemStack;
-import net.minecraft.world.World;
+
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.Level;
 import org.jetbrains.annotations.Nullable;
 
 public final class PocketNodeClientHost {
@@ -29,8 +29,7 @@ public final class PocketNodeClientHost {
         return renderStack;
     }
 
-    //~ if >=1.20 'World ' -> 'Level ' {
-    public @Nullable INode getNode(World world) {
+    public @Nullable INode getNode(Level world) {
         if (node == null || node.getWorld() != world || node.getNodeType() != record.nodeType()) {
             try {
                 node = NodeFactory.createNode(record.nodeType(), record.createNodeContext(world));
@@ -44,7 +43,6 @@ public final class PocketNodeClientHost {
         node.setActive(true);
         return node;
     }
-    //~}
 
     public void invalidateNode() {
         if (node != null) {

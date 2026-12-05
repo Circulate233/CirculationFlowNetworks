@@ -6,11 +6,9 @@ import com.circulation.circulation_networks.api.hub.HubPermissionLevel;
 import com.circulation.circulation_networks.api.hub.PermissionMode;
 import com.circulation.circulation_networks.network.hub.HubPluginCapability;
 import com.circulation.circulation_networks.network.nodes.HubNode;
-//? if <1.21 {
+
 import net.minecraftforge.items.IItemHandler;
-//?} else {
-/*import net.neoforged.neoforge.items.IItemHandler;
- *///?}
+
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import java.util.Map;

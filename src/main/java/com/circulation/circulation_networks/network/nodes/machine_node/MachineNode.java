@@ -4,8 +4,8 @@ import com.circulation.circulation_networks.api.node.IMachineNode;
 import com.circulation.circulation_networks.api.node.NodeContext;
 import com.circulation.circulation_networks.api.node.NodeType;
 import com.circulation.circulation_networks.network.nodes.Node;
-//~ mc_imports
-import net.minecraft.nbt.NBTTagCompound;
+
+import net.minecraft.nbt.CompoundTag;
 
 public abstract class MachineNode extends Node implements IMachineNode {
 
@@ -13,9 +13,7 @@ public abstract class MachineNode extends Node implements IMachineNode {
     protected final double energyScopeSq;
     private long maxEnergy;
 
-    //~ if >=1.20 'NBTTagCompound' -> 'CompoundTag' {
-    //~ if >=1.20 '.set' -> '.put' {
-    public MachineNode(NodeType<?> nodeType, NBTTagCompound compound) {
+    public MachineNode(NodeType<?> nodeType, CompoundTag compound) {
         super(nodeType, compound);
         this.energyScope = compound.getDouble("energyScope");
         this.energyScopeSq = energyScope * energyScope;
@@ -39,12 +37,11 @@ public abstract class MachineNode extends Node implements IMachineNode {
     }
 
     @Override
-    public NBTTagCompound serialize() {
+    public CompoundTag serialize() {
         var nbt = super.serialize();
-        nbt.setDouble("energyScope", energyScope);
-        nbt.setLong("maxEnergy", maxEnergy);
+        nbt.putDouble("energyScope", energyScope);
+        nbt.putLong("maxEnergy", maxEnergy);
         return nbt;
     }
-    //~}
-    //~}
+
 }
