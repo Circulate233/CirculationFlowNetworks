@@ -7,9 +7,9 @@ def gitOutput = { List<String> arguments ->
 }
 
 def exact = gitOutput(['tag', '--points-at', 'HEAD', '--sort=-version:refname'])
-    .readLines().find { it ==~ /v\d+\.\d+\.\d+-26\.1\.2/ }
+    .readLines().find { it ==~ /v\d+\.\d+\.\d+-26\.3/ }
 def previous = gitOutput(['tag', '--merged', 'HEAD', '--sort=-version:refname'])
-    .readLines().find { it ==~ /v\d+\.\d+\.\d+-(26\.1\.2|26\+)/ }
+    .readLines().find { it ==~ /v\d+\.\d+\.\d+-(26\.3|26\.1\.2|26\+)/ }
 def commit = gitOutput(['rev-parse', '--short=8', 'HEAD'])
 if (commit.isEmpty()) {
     throw new GradleException('Git metadata is required to determine the mod version.')

@@ -26,7 +26,7 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import org.jetbrains.annotations.NotNull;
-import org.lwjgl.glfw.GLFW;
+import com.mojang.blaze3d.platform.InputConstants;
 
 import java.util.List;
 import java.util.Objects;
@@ -470,8 +470,8 @@ public final class NodeListPanelComponent extends DraggableComponent implements 
                     entry.x(), entry.y(), entry.z())
             ));
         }
-        if (mc.screen != null) {
-            mc.screen.onClose();
+        if (mc.gui.screen() != null) {
+            mc.gui.screen().onClose();
         } else if (mc.player != null) {
             mc.player.closeContainer();
         }
@@ -537,7 +537,7 @@ public final class NodeListPanelComponent extends DraggableComponent implements 
         @Override
         protected boolean onKeyTyped(char typedChar, int keyCode) {
             boolean handled = super.onKeyTyped(typedChar, keyCode);
-            if (keyCode == GLFW.GLFW_KEY_ENTER || keyCode == GLFW.GLFW_KEY_KP_ENTER) {
+            if (keyCode == InputConstants.KEY_RETURN || keyCode == InputConstants.KEY_NUMPADENTER) {
                 commitIfDirty();
                 setFocused(false);
                 return true;

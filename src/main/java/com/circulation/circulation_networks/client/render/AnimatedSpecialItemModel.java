@@ -1,7 +1,7 @@
 package com.circulation.circulation_networks.client.render;
 
 import com.google.common.base.Suppliers;
-import com.mojang.logging.annotations.MethodsReturnNonnullByDefault;
+import org.jspecify.annotations.NullMarked;
 import com.mojang.math.Transformation;
 import com.mojang.serialization.MapCodec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
@@ -31,7 +31,7 @@ import java.util.Optional;
 import java.util.function.Supplier;
 
 @ParametersAreNonnullByDefault
-@MethodsReturnNonnullByDefault
+@NullMarked
 public final class AnimatedSpecialItemModel<T> implements ItemModel {
 
     public static final Identifier TYPE_ID = Identifier.fromNamespaceAndPath("circulation_networks", "animated_special");

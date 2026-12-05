@@ -19,7 +19,7 @@ import it.unimi.dsi.fastutil.objects.ObjectLists;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import org.jetbrains.annotations.NotNull;
-import org.lwjgl.glfw.GLFW;
+import com.mojang.blaze3d.platform.InputConstants;
 
 import java.util.List;
 import java.util.Objects;
@@ -108,7 +108,7 @@ public final class ChannelSettingsDialogComponent extends DraggableComponent {
 
     @Override
     protected boolean onKeyTyped(char typedChar, int keyCode) {
-        if (mode == DialogMode.SETTINGS && (keyCode == GLFW.GLFW_KEY_LEFT_SHIFT || keyCode == GLFW.GLFW_KEY_RIGHT_SHIFT)) {
+        if (mode == DialogMode.SETTINGS && (keyCode == InputConstants.KEY_LSHIFT || keyCode == InputConstants.KEY_RSHIFT)) {
             long now = ClientAnimationTicker.ticks();
             if (now - lastShiftPressTick >= DELETE_SHIFT_COOLDOWN_TICKS) {
                 lastShiftPressTick = now;
@@ -271,7 +271,7 @@ public final class ChannelSettingsDialogComponent extends DraggableComponent {
         @Override
         protected boolean onKeyTyped(char typedChar, int keyCode) {
             boolean handled = super.onKeyTyped(typedChar, keyCode);
-            if (keyCode == GLFW.GLFW_KEY_ENTER || keyCode == GLFW.GLFW_KEY_KP_ENTER) {
+            if (keyCode == InputConstants.KEY_RETURN || keyCode == InputConstants.KEY_NUMPADENTER) {
                 commitIfDirty();
                 setFocused(false);
                 return true;

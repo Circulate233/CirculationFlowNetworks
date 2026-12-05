@@ -4,8 +4,8 @@ import com.circulation.circulation_networks.CirculationFlowNetworks;
 import com.mojang.blaze3d.vertex.BufferBuilder;
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.MeshData;
-import com.mojang.blaze3d.vertex.Tesselator;
-import com.mojang.blaze3d.vertex.VertexFormat;
+import com.circulation.circulation_networks.client.render.ImmediateGeometry;
+import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.client.renderer.rendertype.RenderSetup;
@@ -27,7 +27,7 @@ public final class AtlasRenderHelper {
     public static void beginBatch(ComponentAtlas atlas) {
         if (batchDepth++ > 0) return;
         batchAtlas = atlas;
-        batchBuffer = Tesselator.getInstance().begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_TEX_COLOR);
+        batchBuffer = ImmediateGeometry.begin(PrimitiveTopology.QUADS, DefaultVertexFormat.POSITION_TEX_COLOR);
     }
 
     public static void endBatch() {
@@ -57,7 +57,7 @@ public final class AtlasRenderHelper {
             return;
         }
 
-        BufferBuilder buffer = Tesselator.getInstance().begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_TEX_COLOR);
+        BufferBuilder buffer = ImmediateGeometry.begin(PrimitiveTopology.QUADS, DefaultVertexFormat.POSITION_TEX_COLOR);
         appendQuad(buffer, region.u0(), region.v0(), region.u1(), region.v1(), screenX, screenY, renderW, renderH, red, green, blue, alpha);
         drawMesh(atlas.guiRenderType(), buffer.buildOrThrow());
     }
@@ -109,7 +109,7 @@ public final class AtlasRenderHelper {
             return;
         }
 
-        BufferBuilder buffer = Tesselator.getInstance().begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_TEX_COLOR);
+        BufferBuilder buffer = ImmediateGeometry.begin(PrimitiveTopology.QUADS, DefaultVertexFormat.POSITION_TEX_COLOR);
         appendQuad(buffer, u0, v0, u1, v1, screenX, screenY, renderW, renderH, 255, 255, 255, 255);
         drawMesh(atlas.guiRenderType(), buffer.buildOrThrow());
     }
@@ -119,7 +119,7 @@ public final class AtlasRenderHelper {
         int red = (argb >>> 16) & 0xFF;
         int green = (argb >>> 8) & 0xFF;
         int blue = argb & 0xFF;
-        BufferBuilder buffer = Tesselator.getInstance().begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_COLOR);
+        BufferBuilder buffer = ImmediateGeometry.begin(PrimitiveTopology.QUADS, DefaultVertexFormat.POSITION_COLOR);
         buffer.addVertex(x1, y2, 0.0F).setColor(red, green, blue, alpha);
         buffer.addVertex(x2, y2, 0.0F).setColor(red, green, blue, alpha);
         buffer.addVertex(x2, y1, 0.0F).setColor(red, green, blue, alpha);
@@ -183,7 +183,7 @@ public final class AtlasRenderHelper {
 
     private static void drawMesh(RenderType renderType, MeshData mesh) {
         try {
-            renderType.draw(mesh);
+            ImmediateGeometry.draw(renderType, mesh);
         } catch (Exception e) {
             CirculationFlowNetworks.LOGGER.error("Failed to draw atlas mesh", e);
         }

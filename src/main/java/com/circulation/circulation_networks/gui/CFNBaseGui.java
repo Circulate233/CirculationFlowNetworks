@@ -8,6 +8,8 @@ import com.circulation.circulation_networks.gui.component.base.RenderPhase;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectLists;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.neoforged.neoforge.client.event.ScreenEvent;
+import net.neoforged.neoforge.common.NeoForge;
 import net.minecraft.client.gui.components.Renderable;
 import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
@@ -20,8 +22,6 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
-import net.neoforged.neoforge.client.event.ContainerScreenEvent;
-import net.neoforged.neoforge.common.NeoForge;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.jspecify.annotations.NonNull;
@@ -225,10 +225,8 @@ public abstract class CFNBaseGui<T extends CFNBaseContainer> extends AbstractCon
         extractSlotHighlight(guiGraphics, SLOT_HIGHLIGHT_BACK_SPRITE);
         this.extractSlots(guiGraphics, mouseX, mouseY);
         extractSlotHighlight(guiGraphics, SLOT_HIGHLIGHT_FRONT_SPRITE);
+        NeoForge.EVENT_BUS.post(new ScreenEvent.Render.Foreground(this, guiGraphics, mouseX, mouseY, partialTicks));
 
-        NeoForge.EVENT_BUS.post(
-            new ContainerScreenEvent.Render.Foreground(this, guiGraphics, mouseX, mouseY)
-        );
         guiGraphics.pose().popMatrix();
         this.drawFG(this.leftPos, this.topPos, mouseX, mouseY);
         renderComponentPhase(guiGraphics, RenderPhase.NORMAL, mouseX, mouseY, partialTicks);

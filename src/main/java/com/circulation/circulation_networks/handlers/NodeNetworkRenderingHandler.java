@@ -114,7 +114,7 @@ public final class NodeNetworkRenderingHandler {
     }
 
     @SubscribeEvent
-    public void renderWorldLastEvent(RenderLevelStageEvent.AfterTranslucentParticles event) {
+    public void renderWorldLastEvent(RenderLevelStageEvent.AfterLevel event) {
         Minecraft mc = Minecraft.getInstance();
         LocalPlayer p = mc.player;
         if (p == null) return;
@@ -129,7 +129,7 @@ public final class NodeNetworkRenderingHandler {
         boolean showNodes = currentMode.showNodeLinks();
         boolean showMachines = currentMode.showMachineLinks();
 
-        var cameraPos = mc.gameRenderer.getMainCamera().position();
+        var cameraPos = mc.gameRenderer.mainCamera().position();
         double doubleX = cameraPos.x;
         double doubleY = cameraPos.y;
         double doubleZ = cameraPos.z;

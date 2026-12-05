@@ -30,7 +30,7 @@ public final class BlockHub extends BaseNodeBlock {
     private static final Long2ObjectMap<BlockPos[]> positions = new Long2ObjectOpenHashMap<>();
 
     public BlockHub(ResourceKey<Block> id) {
-        super(metalPropertiesNoOcclusion().setId(id).pushReaction(PushReaction.BLOCK),
+        super(metalPropertiesNoOcclusion().setId(id).pushReaction(PushReaction.IMMOVEABLE),
             () -> CFNBlockEntityTypes.HUB);
     }
 

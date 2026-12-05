@@ -1,12 +1,13 @@
 package com.circulation.circulation_networks;
 
-import com.circulation.circulation_networks.client.render.LongDistanceRelayNodeRenderer;
 import com.circulation.circulation_networks.blocks.MultiblockShellBlock;
 import com.circulation.circulation_networks.client.render.AnimatedNodeSpecialRenderer;
 import com.circulation.circulation_networks.client.render.AnimatedSpecialItemModel;
 import com.circulation.circulation_networks.client.render.ChargingNodeRenderer;
 import com.circulation.circulation_networks.client.render.ClientAnimationTicker;
 import com.circulation.circulation_networks.client.render.HubRenderer;
+import com.circulation.circulation_networks.client.render.LongDistanceRelayNodeRenderer;
+import com.circulation.circulation_networks.client.render.NodeInstanceBatch;
 import com.circulation.circulation_networks.client.render.NodePedestalRenderer;
 import com.circulation.circulation_networks.client.render.PocketNodeModelCache;
 import com.circulation.circulation_networks.client.render.PocketNodeSpecialRenderer;
@@ -14,7 +15,6 @@ import com.circulation.circulation_networks.client.render.PortNodeRenderer;
 import com.circulation.circulation_networks.client.render.RelayNodeRenderer;
 import com.circulation.circulation_networks.client.render.RotatingBlockModelCache;
 import com.circulation.circulation_networks.client.render.RotatingModelVBORenderer;
-import com.circulation.circulation_networks.client.render.NodeInstanceBatch;
 import com.circulation.circulation_networks.gui.GuiCirculationShielder;
 import com.circulation.circulation_networks.gui.GuiHub;
 import com.circulation.circulation_networks.gui.GuiMachinePriority;
@@ -34,6 +34,7 @@ import com.circulation.circulation_networks.registry.CFNMenuTypes;
 import com.circulation.circulation_networks.utils.CI18n;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.resources.language.I18n;
+import net.minecraft.locale.Language;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
 import net.neoforged.bus.api.IEventBus;
@@ -67,7 +68,7 @@ final class CirculationFlowNetworksClient {
         ComponentAtlas.INSTANCE.configure(modConfigDir);
         // Use addListener instead of register() to avoid NeoForge restriction
         // on @SubscribeEvent methods in superclass when registering a subclass
-        NeoForge.EVENT_BUS.addListener((RenderLevelStageEvent.AfterTranslucentParticles e) -> {
+        NeoForge.EVENT_BUS.addListener((RenderLevelStageEvent.AfterLevel e) -> {
             ensureClientBootstrap();
             if (SpoceRenderingHandler.INSTANCE != null) SpoceRenderingHandler.INSTANCE.onRenderWorldLast(e);
         });
@@ -84,7 +85,6 @@ final class CirculationFlowNetworksClient {
         NeoForge.EVENT_BUS.register(NodeHudRenderingHandler.INSTANCE);
         NeoForge.EVENT_BUS.register(ItemToolHandler.INSTANCE);
         NeoForge.EVENT_BUS.register(CirculationShielderRenderingHandler.INSTANCE);
-        NeoForge.EVENT_BUS.addListener(NodeInstanceBatch::begin);
         NeoForge.EVENT_BUS.addListener(NodeInstanceBatch::flush);
         NeoForge.EVENT_BUS.addListener(CirculationFlowNetworksClient::onClientLoggingOut);
         modEventBus.addListener(CirculationFlowNetworksClient::onRegisterMenuScreens);
@@ -115,7 +115,7 @@ final class CirculationFlowNetworksClient {
 
             @Override
             protected boolean hasKeyInternal(String key) {
-                return I18n.exists(key);
+                return Language.getInstance().has(key);
             }
         });
     }

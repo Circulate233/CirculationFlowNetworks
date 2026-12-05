@@ -20,7 +20,7 @@ public class ItemToolHandler {
     @SubscribeEvent
     public void onMouseEvent(InputEvent.MouseScrollingEvent event) {
         Minecraft mc = Minecraft.getInstance();
-        if (mc == null || mc.player == null || mc.screen != null || !mc.player.isShiftKeyDown()) {
+        if (mc == null || mc.player == null || mc.gui.screen() != null || !mc.player.isShiftKeyDown()) {
             return;
         }
 

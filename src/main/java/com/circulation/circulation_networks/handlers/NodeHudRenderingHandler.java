@@ -18,12 +18,13 @@ import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.BufferBuilder;
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.PoseStack;
-import com.mojang.blaze3d.vertex.Tesselator;
-import com.mojang.blaze3d.vertex.VertexFormat;
+import com.circulation.circulation_networks.client.render.ImmediateGeometry;
+import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
 import com.mojang.math.Axis;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
-import net.minecraft.client.renderer.MultiBufferSource;
+import net.minecraft.client.gui.font.TextRenderable;
+import net.minecraft.client.renderer.rendertype.RenderType;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.phys.BlockHitResult;
 import net.neoforged.bus.api.SubscribeEvent;
@@ -135,7 +136,7 @@ public final class NodeHudRenderingHandler {
     }
 
     @SubscribeEvent
-    public void onRenderWorldLast(RenderLevelStageEvent.AfterTranslucentParticles event) {
+    public void onRenderWorldLast(RenderLevelStageEvent.AfterLevel event) {
         if (!hasData) return;
         Minecraft mc = Minecraft.getInstance();
         if (mc.player == null || mc.level == null) return;
@@ -144,7 +145,7 @@ public final class NodeHudRenderingHandler {
             return;
         }
 
-        var cameraPos = mc.gameRenderer.getMainCamera().position();
+        var cameraPos = mc.gameRenderer.mainCamera().position();
         double cameraX = cameraPos.x;
         double cameraY = cameraPos.y;
         double cameraZ = cameraPos.z;
@@ -175,7 +176,7 @@ public final class NodeHudRenderingHandler {
         modelViewStack.set(event.getModelViewMatrix());
         double factor = hitDist > 1e-6 ? 1.0 - HUD_PULL_DIST / hitDist : 1.0;
         modelViewStack.translate((float) (hitX * factor), (float) (hitY * factor), (float) (hitZ * factor));
-        modelViewStack.rotate(mc.gameRenderer.getMainCamera().rotation());
+        modelViewStack.rotate(mc.gameRenderer.mainCamera().rotation());
         modelViewStack.rotate(Axis.YP.rotationDegrees(TILT_ANGLE));
         modelViewStack.scale(scaleFactor, -scaleFactor, scaleFactor);
 
@@ -205,38 +206,61 @@ public final class NodeHudRenderingHandler {
         float tooltipY = anchorY - tooltipHeight - 2;
         AtlasRenderHelper.drawColoredQuad(anchorX, tooltipY, anchorX + tooltipWidth, tooltipY + tooltipHeight, -1727004656);
 
-        var bufferSource = mc.renderBuffers().bufferSource();
         var textPose = new PoseStack();
-        drawScrollingText(font, displayName, 66, anchorX + 86, anchorY + 13, clientTick, partialTick, textPose, bufferSource);
-        drawScrollingText(font, formattedInput, 62, anchorX + 90, anchorY + 26, clientTick, partialTick, textPose, bufferSource);
-        drawScrollingText(font, formattedOutput, 62, anchorX + 90, anchorY + 40, clientTick, partialTick, textPose, bufferSource);
-        drawScrollingText(font, formattedLatency, 62, anchorX + 90, anchorY + 54, clientTick, partialTick, textPose, bufferSource);
-        drawScrollingText(font, formattedNodeCount, 62, anchorX + 90, anchorY + 68, clientTick, partialTick, textPose, bufferSource);
-        font.drawInBatch(tooltipText, anchorX + 3, tooltipY + 2, 0xFFFFFFFF, false, textPose.last().pose(), bufferSource, Font.DisplayMode.SEE_THROUGH, 0, 15728880);
-        bufferSource.endBatch();
+        drawScrollingText(font, displayName, 66, anchorX + 86, anchorY + 13, clientTick, partialTick, textPose);
+        drawScrollingText(font, formattedInput, 62, anchorX + 90, anchorY + 26, clientTick, partialTick, textPose);
+        drawScrollingText(font, formattedOutput, 62, anchorX + 90, anchorY + 40, clientTick, partialTick, textPose);
+        drawScrollingText(font, formattedLatency, 62, anchorX + 90, anchorY + 54, clientTick, partialTick, textPose);
+        drawScrollingText(font, formattedNodeCount, 62, anchorX + 90, anchorY + 68, clientTick, partialTick, textPose);
+        drawText(font, tooltipText, anchorX + 3, tooltipY + 2, 0xFFFFFFFF, textPose);
 
         modelViewStack.popMatrix();
     }
 
     private void drawScrollingText(Font font, String text, int maxWidth, float x, float y, long clientTick, float partialTick,
-                                   PoseStack textPose, MultiBufferSource.BufferSource bufferSource) {
+                                   PoseStack textPose) {
         int textWidth = font.width(text);
         if (textWidth <= maxWidth) {
-            font.drawInBatch(text, x, y, NodeHudRenderingHandler.TEXT_COLOR, false, textPose.last().pose(), bufferSource, Font.DisplayMode.SEE_THROUGH, 0, 15728880);
+            drawText(font, text, x, y, TEXT_COLOR, textPose);
             return;
         }
-        bufferSource.endBatch();
         float offset = ScrollingTextHelper.getScrollOffset(textWidth, maxWidth, clientTick, partialTick);
-        font.drawInBatch(text, x - offset, y, NodeHudRenderingHandler.TEXT_COLOR, false, textPose.last().pose(), bufferSource, Font.DisplayMode.SEE_THROUGH, 0, 15728880);
         enableHudScissor(x, y, maxWidth);
-        bufferSource.endBatch();
-        disableHudScissor();
+        try {
+            drawText(font, text, x - offset, y, TEXT_COLOR, textPose);
+        } finally {
+            disableHudScissor();
+        }
+    }
+
+    private void drawText(Font font, String text, float x, float y, int color, PoseStack pose) {
+        class Glyphs implements Font.GlyphVisitor {
+            RenderType type;
+            BufferBuilder buffer;
+
+            public void acceptRenderable(TextRenderable glyph) {
+                RenderType next = glyph.renderType(Font.DisplayMode.SEE_THROUGH);
+                if (next != type) {
+                    flush();
+                    type = next;
+                    buffer = ImmediateGeometry.begin(type.primitiveTopology(), type.format());
+                }
+                glyph.render(pose.last().pose(), buffer, 15728880, false);
+            }
+
+            void flush() {
+                if (buffer != null) ImmediateGeometry.draw(type, buffer.buildOrThrow());
+            }
+        }
+        var glyphs = new Glyphs();
+        font.prepareText(text, x, y, color, false, 0).visit(glyphs);
+        glyphs.flush();
     }
 
     private void enableHudScissor(float hudX, float hudY, int width) {
         Minecraft minecraft = Minecraft.getInstance();
         Matrix4f mv = new Matrix4f(RenderSystem.getModelViewStack());
-        Matrix4f mvp = new Matrix4f(minecraft.gameRenderer.getGameRenderState().levelRenderState.cameraRenderState.projectionMatrix).mul(mv);
+        Matrix4f mvp = new Matrix4f(minecraft.gameRenderer.gameRenderState().levelRenderState.cameraRenderState.projectionMatrix).mul(mv);
         Vector4f c1 = mvp.transform(new Vector4f(hudX, hudY, 0, 1));
         Vector4f c2 = mvp.transform(new Vector4f(hudX + width, hudY, 0, 1));
         Vector4f c3 = mvp.transform(new Vector4f(hudX + width, hudY + 9, 0, 1));
@@ -284,12 +308,11 @@ public final class NodeHudRenderingHandler {
         float x3 = cx + (-(float) 25.0 * cos + (float) 25.0 * sin);
         float y3 = cy + (-(float) 25.0 * sin - (float) 25.0 * cos);
 
-        BufferBuilder buffer = Tesselator.getInstance()
-                                                                                             .begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_TEX_COLOR);
+        BufferBuilder buffer = ImmediateGeometry.begin(PrimitiveTopology.QUADS, DefaultVertexFormat.POSITION_TEX_COLOR);
         buffer.addVertex(x0, y0, 0.0F).setUv(region.u0(), region.v1()).setColor(255, 255, 255, 255);
         buffer.addVertex(x1, y1, 0.0F).setUv(region.u1(), region.v1()).setColor(255, 255, 255, 255);
         buffer.addVertex(x2, y2, 0.0F).setUv(region.u1(), region.v0()).setColor(255, 255, 255, 255);
         buffer.addVertex(x3, y3, 0.0F).setUv(region.u0(), region.v0()).setColor(255, 255, 255, 255);
-        atlas.guiRenderType().draw(buffer.buildOrThrow());
+        ImmediateGeometry.draw(atlas.guiRenderType(), buffer.buildOrThrow());
     }
 }

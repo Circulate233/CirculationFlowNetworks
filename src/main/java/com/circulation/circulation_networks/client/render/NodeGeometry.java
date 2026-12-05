@@ -1,6 +1,6 @@
 package com.circulation.circulation_networks.client.render;
 
-import com.mojang.blaze3d.buffers.GpuBuffer;
+import com.mojang.renderpearl.api.buffers.GpuBuffer;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.BufferBuilder;
 import com.mojang.blaze3d.vertex.ByteBufferBuilder;
@@ -9,7 +9,7 @@ import com.mojang.blaze3d.vertex.MeshData;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.QuadInstance;
 import com.mojang.blaze3d.vertex.VertexConsumer;
-import com.mojang.blaze3d.vertex.VertexFormat;
+import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.minecraft.client.renderer.block.dispatch.BlockStateModel;
 import net.minecraft.client.renderer.block.dispatch.BlockStateModelPart;
@@ -57,7 +57,7 @@ final class NodeGeometry {
     GpuBuffer vertices() {
         if (vertices == null) {
             try (var arena = new ByteBufferBuilder(4096)) {
-                var builder = new BufferBuilder(arena, VertexFormat.Mode.QUADS, DefaultVertexFormat.ENTITY);
+                var builder = new BufferBuilder(arena, PrimitiveTopology.QUADS, DefaultVertexFormat.ENTITY);
                 emit(cutout, new PoseStack().last(), builder, 0);
                 try (MeshData mesh = builder.buildOrThrow()) {
                     vertices = RenderSystem.getDevice().createBuffer(() -> "CFN node mesh", GpuBuffer.USAGE_VERTEX, mesh.vertexBuffer());

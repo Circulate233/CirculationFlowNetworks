@@ -9,6 +9,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.Entity;
@@ -33,7 +34,6 @@ import net.minecraft.world.level.pathfinder.PathComputationType;
 import net.minecraft.world.level.redstone.Orientation;
 import net.minecraft.world.level.storage.loot.LootParams;
 import net.minecraft.world.phys.BlockHitResult;
-import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.shapes.CollisionContext;
 import net.minecraft.world.phys.shapes.Shapes;
 import net.minecraft.world.phys.shapes.VoxelShape;
@@ -41,16 +41,16 @@ import net.neoforged.neoforge.client.extensions.common.IClientBlockExtensions;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
-import javax.annotation.ParametersAreNonnullByDefault;
 import java.util.List;
 import java.util.function.BiConsumer;
+import javax.annotation.ParametersAreNonnullByDefault;
 
 @ParametersAreNonnullByDefault
 public class MultiblockShellBlock extends Block implements EntityBlock {
 
     public static final IClientBlockExtensions PARTICLE_CLIENT_EXTENSIONS = new IClientBlockExtensions() {
         @Override
-        public boolean addHitEffects(BlockState state, Level level, @Nullable HitResult target,
+        public boolean addHitEffects(BlockState state, Level level, BlockPos pos, Direction face,
                                      ParticleEngine manager) {
             return true;
         }
@@ -69,8 +69,8 @@ public class MultiblockShellBlock extends Block implements EntityBlock {
                                        .mapColor(MapColor.METAL)
                                        .strength(1.5F, 6.0F)
                                        .noOcclusion()
-                                       .pushReaction(PushReaction.BLOCK)
-                                       .isViewBlocking((s, l, p) -> false));
+                                       .pushReaction(PushReaction.IMMOVEABLE)
+                                       .isViewBlocking((s, l, p, box) -> false));
     }
 
     @Nullable
@@ -136,7 +136,7 @@ public class MultiblockShellBlock extends Block implements EntityBlock {
         }
     }
 
-    private static boolean destroyOriginByPlayer(Level level, BlockPos originPos, Player player,
+    private static boolean destroyOriginByPlayer(ServerLevel level, BlockPos originPos, ServerPlayer player,
                                                  ItemStack toolStack, boolean willHarvest) {
         BlockState originState = level.getBlockState(originPos);
         if (originState.isAir()) {
@@ -242,7 +242,7 @@ public class MultiblockShellBlock extends Block implements EntityBlock {
         if (originPos == null) {
             return super.onDestroyedByPlayer(state, level, pos, player, toolStack, willHarvest, fluid);
         }
-        if (level.isClientSide()) {
+        if (!(level instanceof ServerLevel serverLevel) || !(player instanceof ServerPlayer serverPlayer)) {
             return super.onDestroyedByPlayer(state, level, pos, player, toolStack, willHarvest, fluid);
         }
         if (isOriginRemovalGuarded(originPos)) {
@@ -252,7 +252,7 @@ public class MultiblockShellBlock extends Block implements EntityBlock {
             return false;
         }
         try {
-            return destroyOriginByPlayer(level, originPos, player, toolStack, willHarvest);
+            return destroyOriginByPlayer(serverLevel, originPos, serverPlayer, toolStack, willHarvest);
         } finally {
             exitOriginRemovalGuard(originPos);
         }
@@ -263,12 +263,6 @@ public class MultiblockShellBlock extends Block implements EntityBlock {
     public BlockState playerWillDestroy(Level level, BlockPos pos,
                                         BlockState state, Player player) {
         return super.playerWillDestroy(level, pos, state, player);
-    }
-
-    @Override
-    public void playerDestroy(Level level, Player player, BlockPos pos,
-                              BlockState state, @Nullable BlockEntity be, ItemStack stack) {
-        super.playerDestroy(level, player, pos, state, be, stack);
     }
 
     @Override

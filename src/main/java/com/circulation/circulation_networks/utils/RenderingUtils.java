@@ -1,17 +1,16 @@
 package com.circulation.circulation_networks.utils;
 
-import com.mojang.blaze3d.pipeline.BlendFunction;
-import com.mojang.blaze3d.pipeline.ColorTargetState;
-import com.mojang.blaze3d.pipeline.RenderPipeline;
+import com.mojang.renderpearl.api.pipeline.BlendFunction;
+import com.mojang.renderpearl.api.pipeline.ColorTargetState;
+import com.mojang.renderpearl.api.pipeline.RenderPipeline;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.BufferBuilder;
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.PoseStack;
-import com.mojang.blaze3d.vertex.Tesselator;
-import com.mojang.blaze3d.vertex.VertexFormat;
+import com.circulation.circulation_networks.client.render.ImmediateGeometry;
+import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
 import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.client.renderer.rendertype.LayeringTransform;
-import net.minecraft.client.renderer.rendertype.OutputTarget;
 import net.minecraft.client.renderer.rendertype.RenderSetup;
 import net.minecraft.client.renderer.rendertype.RenderType;
 import net.minecraft.client.renderer.rendertype.RenderTypes;
@@ -41,7 +40,6 @@ public final class RenderingUtils {
         RenderSetup.builder(OVERLAY_DEBUG_QUADS_PIPELINE)
                    .sortOnUpload()
                    .setLayeringTransform(LayeringTransform.VIEW_OFFSET_Z_LAYERING)
-                   .setOutputTarget(OutputTarget.ITEM_ENTITY_TARGET)
                    .createRenderSetup()
     );
     private static final RenderType INTERSECTION_LINES = RenderType.create(
@@ -82,7 +80,7 @@ public final class RenderingUtils {
     public static void drawFilledBox(double x0, double y0, double z0,
                               double x1, double y1, double z1,
                               float r, float g, float b, float a) {
-        BufferBuilder buffer = Tesselator.getInstance().begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_COLOR);
+        BufferBuilder buffer = ImmediateGeometry.begin(PrimitiveTopology.QUADS, DefaultVertexFormat.POSITION_COLOR);
         int ri = RenderingGeometryCore.toColorComponent(r);
         int gi = RenderingGeometryCore.toColorComponent(g);
         int bi = RenderingGeometryCore.toColorComponent(b);
@@ -91,13 +89,13 @@ public final class RenderingUtils {
         for (int i = 0; i < vertices.length; i += 3) {
             addVertex(buffer, vertices[i], vertices[i + 1], vertices[i + 2], ri, gi, bi, ai);
         }
-        RenderTypes.debugFilledBox().draw(buffer.buildOrThrow());
+        ImmediateGeometry.draw(RenderTypes.debugFilledBox(), buffer.buildOrThrow());
     }
 
     public static void drawFilledBoxDoubleSided(double x0, double y0, double z0,
                                          double x1, double y1, double z1,
                                          float r, float g, float b, float a) {
-        BufferBuilder buffer = Tesselator.getInstance().begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_COLOR);
+        BufferBuilder buffer = ImmediateGeometry.begin(PrimitiveTopology.QUADS, DefaultVertexFormat.POSITION_COLOR);
         int ri = RenderingGeometryCore.toColorComponent(r);
         int gi = RenderingGeometryCore.toColorComponent(g);
         int bi = RenderingGeometryCore.toColorComponent(b);
@@ -106,13 +104,13 @@ public final class RenderingUtils {
         for (int i = 0; i < vertices.length; i += 3) {
             addVertex(buffer, vertices[i], vertices[i + 1], vertices[i + 2], ri, gi, bi, ai);
         }
-        RenderTypes.debugQuads().draw(buffer.buildOrThrow());
+        ImmediateGeometry.draw(RenderTypes.debugQuads(), buffer.buildOrThrow());
     }
 
     public static void drawOverlayFilledBox(double x0, double y0, double z0,
                                      double x1, double y1, double z1,
                                      float r, float g, float b, float a) {
-        BufferBuilder buffer = Tesselator.getInstance().begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_COLOR);
+        BufferBuilder buffer = ImmediateGeometry.begin(PrimitiveTopology.QUADS, DefaultVertexFormat.POSITION_COLOR);
         int ri = RenderingGeometryCore.toColorComponent(r);
         int gi = RenderingGeometryCore.toColorComponent(g);
         int bi = RenderingGeometryCore.toColorComponent(b);
@@ -121,14 +119,14 @@ public final class RenderingUtils {
         for (int i = 0; i < vertices.length; i += 3) {
             addVertex(buffer, vertices[i], vertices[i + 1], vertices[i + 2], ri, gi, bi, ai);
         }
-        OVERLAY_DEBUG_QUADS.draw(buffer.buildOrThrow());
+        ImmediateGeometry.draw(OVERLAY_DEBUG_QUADS, buffer.buildOrThrow());
     }
 
     public static void drawBoxEdges(double x0, double y0, double z0,
                              double x1, double y1, double z1,
                              float r, float g, float b, float a,
                              float lineWidth) {
-        BufferBuilder buffer = Tesselator.getInstance().begin(VertexFormat.Mode.LINES, DefaultVertexFormat.POSITION_COLOR_NORMAL_LINE_WIDTH);
+        BufferBuilder buffer = ImmediateGeometry.begin(PrimitiveTopology.LINES, DefaultVertexFormat.POSITION_COLOR_NORMAL_LINE_WIDTH);
         int ri = RenderingGeometryCore.toColorComponent(r);
         int gi = RenderingGeometryCore.toColorComponent(g);
         int bi = RenderingGeometryCore.toColorComponent(b);
@@ -137,14 +135,14 @@ public final class RenderingUtils {
         for (int i = 0; i < vertices.length; i += 6) {
             addLine(buffer, vertices[i], vertices[i + 1], vertices[i + 2], vertices[i + 3], vertices[i + 4], vertices[i + 5], ri, gi, bi, ai, lineWidth);
         }
-        RenderTypes.linesTranslucent().draw(buffer.buildOrThrow());
+        ImmediateGeometry.draw(RenderTypes.linesTranslucent(), buffer.buildOrThrow());
     }
 
     public static void drawOverlayBoxEdges(double x0, double y0, double z0,
                                     double x1, double y1, double z1,
                                     float r, float g, float b, float a,
                                     float lineWidth) {
-        BufferBuilder buffer = Tesselator.getInstance().begin(VertexFormat.Mode.LINES, DefaultVertexFormat.POSITION_COLOR_NORMAL_LINE_WIDTH);
+        BufferBuilder buffer = ImmediateGeometry.begin(PrimitiveTopology.LINES, DefaultVertexFormat.POSITION_COLOR_NORMAL_LINE_WIDTH);
         int ri = RenderingGeometryCore.toColorComponent(r);
         int gi = RenderingGeometryCore.toColorComponent(g);
         int bi = RenderingGeometryCore.toColorComponent(b);
@@ -153,7 +151,7 @@ public final class RenderingUtils {
         for (int i = 0; i < vertices.length; i += 6) {
             addLine(buffer, vertices[i], vertices[i + 1], vertices[i + 2], vertices[i + 3], vertices[i + 4], vertices[i + 5], ri, gi, bi, ai, lineWidth);
         }
-        OVERLAY_LINES.draw(buffer.buildOrThrow());
+        ImmediateGeometry.draw(OVERLAY_LINES, buffer.buildOrThrow());
     }
 
     public static void drawLaserCylinder(double fromX, double fromY, double fromZ,
@@ -187,7 +185,7 @@ public final class RenderingUtils {
         if (vertices.length == 0) {
             return;
         }
-        BufferBuilder buffer = Tesselator.getInstance().begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_COLOR);
+        BufferBuilder buffer = ImmediateGeometry.begin(PrimitiveTopology.QUADS, DefaultVertexFormat.POSITION_COLOR);
         int ri = RenderingGeometryCore.toColorComponent(r);
         int gi = RenderingGeometryCore.toColorComponent(g);
         int bi = RenderingGeometryCore.toColorComponent(b);
@@ -195,7 +193,7 @@ public final class RenderingUtils {
         for (int i = 0; i < vertices.length; i += 3) {
             addVertex(buffer, vertices[i], vertices[i + 1], vertices[i + 2], ri, gi, bi, ai);
         }
-        renderType.draw(buffer.buildOrThrow());
+        ImmediateGeometry.draw(renderType, buffer.buildOrThrow());
     }
 
     private static void drawSphereWithRenderType(RenderType renderType,
@@ -204,7 +202,7 @@ public final class RenderingUtils {
         if (cachedSphereQuadVertices.length == 0) {
             return;
         }
-        BufferBuilder buffer = Tesselator.getInstance().begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_COLOR);
+        BufferBuilder buffer = ImmediateGeometry.begin(PrimitiveTopology.QUADS, DefaultVertexFormat.POSITION_COLOR);
         int ri = RenderingGeometryCore.toColorComponent(r);
         int gi = RenderingGeometryCore.toColorComponent(g);
         int bi = RenderingGeometryCore.toColorComponent(b);
@@ -221,7 +219,7 @@ public final class RenderingUtils {
                 ai
             );
         }
-        renderType.draw(buffer.buildOrThrow());
+        ImmediateGeometry.draw(renderType, buffer.buildOrThrow());
     }
 
     public static void drawCachedIntersection(float[] verts, float r, float g, float b, float lineWidth) {
@@ -231,11 +229,11 @@ public final class RenderingUtils {
         int ri = RenderingGeometryCore.toColorComponent(r);
         int gi = RenderingGeometryCore.toColorComponent(g);
         int bi = RenderingGeometryCore.toColorComponent(b);
-        BufferBuilder buffer = Tesselator.getInstance().begin(VertexFormat.Mode.LINES, DefaultVertexFormat.POSITION_COLOR_NORMAL_LINE_WIDTH);
+        BufferBuilder buffer = ImmediateGeometry.begin(PrimitiveTopology.LINES, DefaultVertexFormat.POSITION_COLOR_NORMAL_LINE_WIDTH);
         for (int i = 0; i + 5 < verts.length; i += 6) {
             addLine(buffer, verts[i], verts[i + 1], verts[i + 2], verts[i + 3], verts[i + 4], verts[i + 5], ri, gi, bi, 255, lineWidth);
         }
-        INTERSECTION_LINES.draw(buffer.buildOrThrow());
+        ImmediateGeometry.draw(INTERSECTION_LINES, buffer.buildOrThrow());
     }
 
     private static void ensureSphereGeometry(int slices, int stacks) {

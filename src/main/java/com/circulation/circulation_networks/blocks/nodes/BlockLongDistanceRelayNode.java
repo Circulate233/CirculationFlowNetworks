@@ -27,7 +27,7 @@ import org.jetbrains.annotations.Nullable;
 @SuppressWarnings("deprecation")
 public final class BlockLongDistanceRelayNode extends PedestalRequiredNodeBlock {
     public BlockLongDistanceRelayNode(ResourceKey<Block> id) {
-        super(metalPropertiesNoOcclusion().setId(id).pushReaction(PushReaction.BLOCK),
+        super(metalPropertiesNoOcclusion().setId(id).pushReaction(PushReaction.IMMOVEABLE),
             () -> CFNBlockEntityTypes.LONG_DISTANCE_RELAY_NODE);
     }
 

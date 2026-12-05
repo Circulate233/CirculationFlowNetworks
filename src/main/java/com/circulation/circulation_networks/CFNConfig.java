@@ -91,7 +91,7 @@ public final class CFNConfig {
     }
 
     public static void register(ModContainer modContainer) {
-        modContainer.registerConfig(ModConfig.Type.COMMON, SPEC);
+        modContainer.registerConfig(ModConfig.Type.LOCAL, SPEC);
     }
 
     public static void onConfigLoad(ModConfigEvent.Loading event) {

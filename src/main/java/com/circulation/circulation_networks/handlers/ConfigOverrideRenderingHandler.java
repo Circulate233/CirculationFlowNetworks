@@ -36,7 +36,7 @@ public final class ConfigOverrideRenderingHandler {
     }
 
     @SubscribeEvent
-    public void renderWorldLastEvent(RenderLevelStageEvent.AfterTranslucentParticles event) {
+    public void renderWorldLastEvent(RenderLevelStageEvent.AfterLevel event) {
         if (overrides.isEmpty()) return;
 
         Minecraft mc = Minecraft.getInstance();
@@ -48,7 +48,7 @@ public final class ConfigOverrideRenderingHandler {
             && CirculationConfiguratorState.getFunction(stack) == ToolFunction.CONFIGURATION))
             return;
 
-        var cameraPos = mc.gameRenderer.getMainCamera().position();
+        var cameraPos = mc.gameRenderer.mainCamera().position();
         double doubleX = cameraPos.x;
         double doubleY = cameraPos.y;
         double doubleZ = cameraPos.z;

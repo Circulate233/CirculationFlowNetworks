@@ -95,11 +95,11 @@ public final class CirculationShielderRenderingHandler {
     }
 
     @SubscribeEvent
-    public void onRenderWorldLast(RenderLevelStageEvent.AfterTranslucentParticles event) {
+    public void onRenderWorldLast(RenderLevelStageEvent.AfterLevel event) {
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null || mc.player == null) return;
 
-        var cameraPos = mc.gameRenderer.getMainCamera().position();
+        var cameraPos = mc.gameRenderer.mainCamera().position();
         double playerX = cameraPos.x;
         double playerY = cameraPos.y;
         double playerZ = cameraPos.z;

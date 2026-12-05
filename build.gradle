@@ -15,6 +15,7 @@ java.toolchain.languageVersion = JavaLanguageVersion.of(25)
 
 repositories {
     mavenCentral()
+    maven { url = uri('https://maven.blamejared.com'); content { includeGroup 'mezz.jei'; includeGroup 'net.mezzdev.config' } }
     exclusiveContent {
         forRepository {
             maven {
@@ -58,12 +59,13 @@ dependencies {
     testImplementation 'net.bytebuddy:byte-buddy:1.17.8'
     testImplementation 'net.bytebuddy:byte-buddy-agent:1.17.8'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
-    runtimeOnly "top.theillusivec4.curios:curios-neoforge:15.0.0-beta.2+26.1.2"
-    compileOnly "top.theillusivec4.curios:curios-neoforge:15.0.0-beta.2+26.1.2:api"
-    implementation "curse.maven:jei-238222:7920926"
-    implementation "curse.maven:ftb-library-forge-404465:7921509"
-    implementation "curse.maven:ftb-teams-forge-404468:7921353"
-    implementation "curse.maven:ender-io-64578:7958101"
+    runtimeOnly "top.theillusivec4.curios:curios-neoforge:17.0.2+26.3"
+    compileOnly "top.theillusivec4.curios:curios-neoforge:17.0.2+26.3:api"
+    runtimeOnly 'net.mezzdev.config:mezz_config-26.3-neoforge:0.6.11@jar'
+    implementation "mezz.jei:jei-26.3-neoforge:31.24.0.132@jar"
+    // FTB Teams has no published build for this Minecraft version. Keep its optional API off the runtime classpath.
+    compileOnly "curse.maven:ftb-library-forge-404465:7921509"
+    compileOnly "curse.maven:ftb-teams-forge-404468:7921353"
 }
 
 def metadata = tasks.register('generateModMetadata', ProcessResources) {
