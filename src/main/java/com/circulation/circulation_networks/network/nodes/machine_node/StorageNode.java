@@ -3,8 +3,8 @@ package com.circulation.circulation_networks.network.nodes.machine_node;
 import com.circulation.circulation_networks.api.IEnergyHandler;
 import com.circulation.circulation_networks.api.node.NodeContext;
 import com.circulation.circulation_networks.registry.NodeTypes;
-//~ mc_imports
-import net.minecraft.nbt.NBTTagCompound;
+
+import net.minecraft.nbt.CompoundTag;
 
 public final class StorageNode extends MachineNode {
 
@@ -12,11 +12,9 @@ public final class StorageNode extends MachineNode {
         super(NodeTypes.STORAGE, context, energyScope, linkScope);
     }
 
-    //~ if >=1.20 'NBTTagCompound' -> 'CompoundTag' {
-    public StorageNode(NBTTagCompound tag) {
+    public StorageNode(CompoundTag tag) {
         super(NodeTypes.STORAGE, tag);
     }
-    //~}
 
     @Override
     public IEnergyHandler.EnergyType getType() {

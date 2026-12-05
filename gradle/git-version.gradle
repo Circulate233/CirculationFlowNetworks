@@ -1,0 +1,22 @@
+def gitOutput = { List<String> arguments ->
+    providers.exec {
+        workingDir rootProject.projectDir
+        commandLine(['git'] + arguments)
+        ignoreExitValue = true
+    }.standardOutput.asText.get().trim()
+}
+
+def exact = gitOutput(['tag', '--points-at', 'HEAD', '--sort=-version:refname'])
+    .readLines().find { it ==~ /v\d+\.\d+\.\d+-1\.21\.1/ }
+def previous = gitOutput(['tag', '--merged', 'HEAD', '--sort=-version:refname'])
+    .readLines().find { it ==~ /v\d+\.\d+\.\d+(-1\.21\.1)?/ }
+def commit = gitOutput(['rev-parse', '--short=8', 'HEAD'])
+if (commit.isEmpty()) {
+    throw new GradleException('Git metadata is required to determine the mod version.')
+}
+version = exact ? exact.substring(1) : (previous ? previous.substring(1) : '0.0.0') + '+' + commit
+
+tasks.register('printModVersion') {
+    def resolvedVersion = project.version.toString()
+    doLast { println(resolvedVersion) }
+}

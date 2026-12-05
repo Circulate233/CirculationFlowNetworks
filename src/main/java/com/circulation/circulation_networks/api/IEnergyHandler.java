@@ -4,9 +4,9 @@ import com.circulation.circulation_networks.manager.HandlerBindingPolicy;
 import com.circulation.circulation_networks.manager.HandlerInvalidationSink;
 import com.circulation.circulation_networks.registry.RegistryEnergyHandler;
 import com.circulation.circulation_networks.network.nodes.HubNode;
-//~ mc_imports
-import net.minecraft.item.ItemStack;
-import net.minecraft.tileentity.TileEntity;
+
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.block.entity.BlockEntity;
 
 import org.jetbrains.annotations.Nullable;
 
@@ -46,9 +46,8 @@ public interface IEnergyHandler {
      * @param blockEntity bound energy block entity
      * @param invalidationSink callback to invoke when the binding becomes invalid
      */
-    //~ if >=1.20 '(TileEntity ' -> '(BlockEntity ' {
-    void bindBlockEntity(TileEntity blockEntity, HandlerInvalidationSink invalidationSink);
-    //~}
+
+    void bindBlockEntity(BlockEntity blockEntity, HandlerInvalidationSink invalidationSink);
 
     /**
      * Starts one server-tick interaction window for a bound block entity.

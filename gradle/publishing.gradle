@@ -1,0 +1,22 @@
+publishing {
+    publications { mavenJava(MavenPublication) { from components.java } }
+}
+def publishTaskType = plugins.getPlugin('net.darkhax.curseforgegradle').class.classLoader
+    .loadClass('net.darkhax.curseforgegradle.TaskPublishCurseForge')
+tasks.register('publishCurseForge', publishTaskType) {
+    def releaseJar = tasks.findByName('reobfJar') ?: tasks.named('jar').get()
+    dependsOn releaseJar
+    apiToken = providers.environmentVariable('CURSEFORGE_TOKEN')
+    debugMode = curseforge_debug.toBoolean()
+    disableVersionDetection()
+    def artifact = upload(curseforge_project_id, releaseJar)
+    artifact.releaseType = release_type
+    artifact.changelogType = 'markdown'
+    def changelog = providers.gradleProperty('curseforge_changelog_file')
+    if (changelog.isPresent()) artifact.changelog = file(changelog.get())
+    curseforge_game_versions.split(',').each { artifact.addGameVersion(it.trim()) }
+    curseforge_mod_loaders.split(',').each { artifact.addModLoader(it.trim()) }
+    curseforge_java_versions.split(',').each { artifact.addJavaVersion(it.trim()) }
+    artifact.addEnvironment('Client', 'Server')
+    (findProperty('curseforge_relations_required') ?: '').split(',').findAll { !it.isBlank() }.each { artifact.addRequirement(it.trim()) }
+}

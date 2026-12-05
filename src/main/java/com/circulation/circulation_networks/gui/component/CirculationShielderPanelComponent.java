@@ -9,13 +9,9 @@ import com.circulation.circulation_networks.tooltip.LocalizedComponent;
 import com.circulation.circulation_networks.utils.CI18n;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import org.jetbrains.annotations.NotNull;
-//? if <1.20 {
-import com.circulation.circulation_networks.tiles.TileEntityCirculationShielder;
+
+import com.circulation.circulation_networks.tiles.CirculationShielderBlockEntity;
 import net.minecraft.client.Minecraft;
-//?} else {
-/*import com.circulation.circulation_networks.tiles.CirculationShielderBlockEntity;
-import net.minecraft.client.Minecraft;
-*///?}
 
 import java.util.List;
 
@@ -43,11 +39,9 @@ public class CirculationShielderPanelComponent extends Component implements Hori
     private static final int REDSTONE_Y = 27;
 
     private final ContainerCirculationShielder container;
-    //? if <1.20 {
-    private final TileEntityCirculationShielder shielder;
-    //?} else {
-    /*private final CirculationShielderBlockEntity shielder;
-     *///?}
+
+    private final CirculationShielderBlockEntity shielder;
+
     private final HorizontalSliderComponent slider;
     private final ButtonComponent redstoneOff;
     private final ButtonComponent redstoneOffRe;
@@ -57,11 +51,8 @@ public class CirculationShielderPanelComponent extends Component implements Hori
     private boolean lastRedstoneMode;
     private boolean lastPowered;
 
-    //? if <1.20 {
-    public CirculationShielderPanelComponent(ContainerCirculationShielder container, TileEntityCirculationShielder shielder, CFNBaseGui<?> gui) {
-    //?} else {
-    /*public CirculationShielderPanelComponent(ContainerCirculationShielder container, CirculationShielderBlockEntity shielder, CFNBaseGui<?> gui) {
-    *///?}
+    public CirculationShielderPanelComponent(ContainerCirculationShielder container, CirculationShielderBlockEntity shielder, CFNBaseGui<?> gui) {
+
         super(0, 0, GUI_WIDTH, GUI_HEIGHT, gui);
         this.container = container;
         this.shielder = shielder;
@@ -237,10 +228,8 @@ public class CirculationShielderPanelComponent extends Component implements Hori
 
     private static String trimToWidth(String text, int width) {
         String safe = text == null ? "" : text;
-        //? if <1.20 {
-        return Minecraft.getMinecraft().fontRenderer.trimStringToWidth(safe, width);
-        //?} else {
-        /*return Minecraft.getInstance().font.plainSubstrByWidth(safe, width);
-        *///?}
+
+        return Minecraft.getInstance().font.plainSubstrByWidth(safe, width);
+
     }
 }

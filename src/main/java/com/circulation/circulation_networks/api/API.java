@@ -11,14 +11,13 @@ import com.circulation.circulation_networks.manager.NetworkManager;
 import com.circulation.circulation_networks.registry.RegistryEnergyHandler;
 import com.circulation.circulation_networks.registry.NodeTypes;
 import com.circulation.circulation_networks.registry.PocketNodeItems;
-import static com.circulation.circulation_networks.utils.SideCompat.isClientWorld;
-//~ mc_imports
-import net.minecraft.item.Item;
-import net.minecraft.item.ItemStack;
-import net.minecraft.tileentity.TileEntity;
-import net.minecraft.util.math.BlockPos;
-import net.minecraft.util.math.ChunkPos;
-import net.minecraft.world.World;
+
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.Level;
 
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -36,10 +35,6 @@ import java.util.UUID;
 @SuppressWarnings("unused")
 public final class API {
 
-    //~ if >=1.20 ' World ' -> ' Level ' {
-    //~ if >=1.20 ' TileEntity ' -> ' BlockEntity ' {
-    //~ if >=1.20 '<TileEntity>' -> '<BlockEntity>' {
-
     // -------------------------------------------------------------------------
     // 节点查询 / Node queries
     // -------------------------------------------------------------------------
@@ -54,8 +49,8 @@ public final class API {
      * @return 该位置的节点，若不存在则为 {@code null} / the node at that position, or {@code null} if absent
      */
     @Nullable
-    public static INode getNodeAt(@NotNull World world, @NotNull BlockPos pos) {
-        if (isClientWorld(world)) {
+    public static INode getNodeAt(@NotNull Level world, @NotNull BlockPos pos) {
+        if (world.isClientSide) {
             INode clientNode = getClientNodeAt(world, pos);
             if (clientNode != null) {
                 return clientNode;
@@ -65,10 +60,10 @@ public final class API {
     }
 
     @Nullable
-    private static INode getClientNodeAt(@NotNull World world, @NotNull BlockPos pos) {
-        //~ if >=1.20 'world.getTileEntity(pos)' -> 'world.getBlockEntity(pos)' {
-        var blockEntity = world.getTileEntity(pos);
-        //~}
+    private static INode getClientNodeAt(@NotNull Level world, @NotNull BlockPos pos) {
+
+        var blockEntity = world.getBlockEntity(pos);
+
         if (blockEntity instanceof INodeBlockEntity nodeBlockEntity) {
             return nodeBlockEntity.getNode();
         }
@@ -109,7 +104,7 @@ public final class API {
      * @return 可能可以链接该位置上节点的所有节点 / all nodes that may link to nodes at that position
      */
     @NotNull
-    public static ReferenceSet<INode> getNodesCoveringPos(@NotNull World world, @NotNull BlockPos pos) {
+    public static ReferenceSet<INode> getNodesCoveringPos(@NotNull Level world, @NotNull BlockPos pos) {
         return NetworkManager.INSTANCE.getNodesCoveringPosition(world, pos);
     }
 
@@ -124,7 +119,7 @@ public final class API {
      * @return 可能可以链接该区块中节点的所有节点 / all nodes that may link to nodes in that chunk
      */
     @NotNull
-    public static ReferenceSet<INode> getNodesCoveringChunk(@NotNull World world, int chunkX, int chunkZ) {
+    public static ReferenceSet<INode> getNodesCoveringChunk(@NotNull Level world, int chunkX, int chunkZ) {
         return NetworkManager.INSTANCE.getNodesCoveringPosition(world, chunkX, chunkZ);
     }
 
@@ -139,7 +134,7 @@ public final class API {
      * @return 区块中所有的生效节点 / all active nodes inside that chunk
      */
     @NotNull
-    public static ReferenceSet<INode> getNodesInChunk(@NotNull World world, int chunkX, int chunkZ) {
+    public static ReferenceSet<INode> getNodesInChunk(@NotNull Level world, int chunkX, int chunkZ) {
         return NetworkManager.INSTANCE.getNodesInChunk(world, chunkX, chunkZ);
     }
 
@@ -157,7 +152,7 @@ public final class API {
      * @return 可能为此位置的机器供能的所有节点 / all nodes that may supply energy to machines at that position
      */
     @NotNull
-    public static ReferenceSet<IEnergySupplyNode> getEnergyNodes(@NotNull World world, @NotNull BlockPos pos) {
+    public static ReferenceSet<IEnergySupplyNode> getEnergyNodes(@NotNull Level world, @NotNull BlockPos pos) {
         return EnergyMachineManager.INSTANCE.getEnergyNodes(world, pos);
     }
 
@@ -172,7 +167,7 @@ public final class API {
      * @return 可能为此区块供能的所有节点 / all nodes that may supply energy to machines in that chunk
      */
     @NotNull
-    public static ReferenceSet<IEnergySupplyNode> getEnergyNodes(@NotNull World world, int chunkX, int chunkZ) {
+    public static ReferenceSet<IEnergySupplyNode> getEnergyNodes(@NotNull Level world, int chunkX, int chunkZ) {
         return EnergyMachineManager.INSTANCE.getEnergyNodes(world, chunkX, chunkZ);
     }
 
@@ -189,7 +184,7 @@ public final class API {
      */
     @NotNull
     @Deprecated
-    public static ReferenceSet<IEnergySupplyNode> getEnergyNodes(@NotNull World world, @NotNull ChunkPos pos) {
+    public static ReferenceSet<IEnergySupplyNode> getEnergyNodes(@NotNull Level world, @NotNull ChunkPos pos) {
         return EnergyMachineManager.INSTANCE.getEnergyNodes(world, pos.x, pos.z);
     }
 
@@ -274,7 +269,7 @@ public final class API {
      * @param blockEntity 目标方块实体 / the block entity to check
      * @return 是否在黑名单中 / {@code true} if blacklisted
      */
-    public static boolean isEnergyBlacklisted(@NotNull TileEntity blockEntity) {
+    public static boolean isEnergyBlacklisted(@NotNull BlockEntity blockEntity) {
         return RegistryEnergyHandler.isBlack(blockEntity);
     }
 
@@ -291,7 +286,7 @@ public final class API {
      * @param blockEntity 目标方块实体 / the block entity to check
      * @return 是否在供应黑名单中 / {@code true} if on the supply blacklist
      */
-    public static boolean isSupplyBlacklisted(@NotNull TileEntity blockEntity) {
+    public static boolean isSupplyBlacklisted(@NotNull BlockEntity blockEntity) {
         return RegistryEnergyHandler.isSupplyBlack(blockEntity);
     }
 
@@ -316,7 +311,7 @@ public final class API {
      * @param blockEntity 目标方块实体 / the block entity to check
      * @return 是否为能源容器 / {@code true} if the block entity is an energy container
      */
-    public static boolean isEnergyTileEntity(@NotNull TileEntity blockEntity) {
+    public static boolean isEnergyTileEntity(@NotNull BlockEntity blockEntity) {
         return RegistryEnergyHandler.isEnergyTileEntity(blockEntity);
     }
 
@@ -332,7 +327,7 @@ public final class API {
      * @return 匹配的能量管理器，若无匹配则为 {@code null} / a matching manager, or {@code null} if none applies
      */
     @Nullable
-    public static IEnergyHandlerManager getEnergyManager(@NotNull TileEntity blockEntity) {
+    public static IEnergyHandlerManager getEnergyManager(@NotNull BlockEntity blockEntity) {
         return RegistryEnergyHandler.getEnergyManager(blockEntity);
     }
 
@@ -395,7 +390,5 @@ public final class API {
     public static void registerPocketNodeItem(@NotNull NodeType<? extends INode> nodeType, @NotNull Item item) {
         PocketNodeItems.register(nodeType, item);
     }
-    //~}
-    //~}
-    //~}
+
 }

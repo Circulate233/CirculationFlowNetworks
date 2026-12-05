@@ -124,11 +124,9 @@ final class MachineLifecyclePositionIndex<T> {
 
     static long chunkOf(long packedPosition) {
         // 1.12 stores Z in the low 26 bits; modern BlockPos stores Y in the low 12 bits.
-        //? if <1.20 {
-        return ((packedPosition >> 42) << 32) | ((packedPosition << 38 >> 42) & 0xffffffffL);
-        //?} else {
-        /*return ((packedPosition >> 42) << 32) | ((packedPosition << 26 >> 42) & 0xffffffffL);
-        *///?}
+
+        return ((packedPosition >> 42) << 32) | ((packedPosition << 26 >> 42) & 0xffffffffL);
+
     }
 
     public void releaseChunk(int dimensionId, long chunkCoordinate) {

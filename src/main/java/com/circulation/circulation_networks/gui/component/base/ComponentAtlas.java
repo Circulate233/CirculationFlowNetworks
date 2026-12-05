@@ -4,32 +4,15 @@ import it.unimi.dsi.fastutil.objects.ObjectLists;
 import com.circulation.circulation_networks.CirculationFlowNetworks;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.minecraft.client.Minecraft;
-//~ mc_imports
-import net.minecraft.util.ResourceLocation;
-//? if <1.20 {
-import net.minecraftforge.fml.relauncher.Side;
-import net.minecraftforge.fml.relauncher.SideOnly;
-//?} else if <1.21 {
-/*import net.minecraftforge.fml.relauncher.Side;
-import net.minecraftforge.fml.relauncher.SideOnly;
-*///?} else {
-/*import net.neoforged.api.distmarker.Dist;
+
+import net.minecraft.resources.ResourceLocation;
+
+import net.neoforged.api.distmarker.Dist;
 import net.neoforged.api.distmarker.OnlyIn;
-*///?}
-//? if <1.20 {
-import net.minecraft.client.renderer.GlStateManager;
-import net.minecraft.client.renderer.OpenGlHelper;
-import com.github.bsideup.jabel.Desugar;
-//?}
-//? if <1.20 {
-import net.minecraftforge.common.MinecraftForge;
-//?} else if <1.21 {
-/*import net.minecraftforge.common.MinecraftForge;
+
+import net.neoforged.neoforge.common.NeoForge;
 import com.mojang.blaze3d.systems.RenderSystem;
-*///?} else {
-/*import net.neoforged.neoforge.common.NeoForge;
-import com.mojang.blaze3d.systems.RenderSystem;
- *///?}
+
 import org.jetbrains.annotations.Nullable;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
@@ -66,9 +49,9 @@ import java.util.zip.CRC32;
  *       base-name (without extension).</li>
  * </ol>
  */
-//~ if >=1.20 '@SideOnly(Side.CLIENT)' -> '@OnlyIn(Dist.CLIENT)' {
-@SideOnly(Side.CLIENT)
-//~}
+
+@OnlyIn(Dist.CLIENT)
+
 public final class ComponentAtlas extends ComponentAtlasRegistry {
 
     public static final ComponentAtlas INSTANCE = new ComponentAtlas();
@@ -324,23 +307,17 @@ public final class ComponentAtlas extends ComponentAtlasRegistry {
         buf.flip();
 
         int texId = GL11.glGenTextures();
-        //? if <1.20 {
-        GlStateManager.setActiveTexture(OpenGlHelper.defaultTexUnit);
-        GlStateManager.bindTexture(texId);
-        //?} else {
-        /*GL11.glBindTexture(GL11.GL_TEXTURE_2D, texId);
-         *///?}
+
+        GL11.glBindTexture(GL11.GL_TEXTURE_2D, texId);
+
         GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_NEAREST);
         GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_NEAREST);
         GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, GL12.GL_CLAMP_TO_EDGE);
         GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_T, GL12.GL_CLAMP_TO_EDGE);
         GL11.glTexImage2D(GL11.GL_TEXTURE_2D, 0, GL11.GL_RGBA8, width, height,
             0, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, buf);
-        //? if <1.20 {
-        GlStateManager.bindTexture(0);
-        //?} else {
-        /*GL11.glBindTexture(GL11.GL_TEXTURE_2D, 0);
-         *///?}
+
+        GL11.glBindTexture(GL11.GL_TEXTURE_2D, 0);
 
         return texId;
     }
@@ -384,35 +361,24 @@ public final class ComponentAtlas extends ComponentAtlasRegistry {
         // Always register this mod's built-in component sprites directly.
         // The event bus is only for third-party additions.
         GeneratedComponentAtlasRegistration.register(event);
-        //? if <1.21 {
-        MinecraftForge.EVENT_BUS.post(event);
-        //?} else {
-        /*NeoForge.EVENT_BUS.post(event);
-         *///?}
+
+        NeoForge.EVENT_BUS.post(event);
+
         List<String> sprites = event.getSprites();
         if (!sprites.isEmpty()) {
             for (String sprite : sprites) addSprite(sprite);
         }
 
-        //? if <1.20 {
-        Minecraft mc = Minecraft.getMinecraft();
-        //?} else {
-        /*Minecraft mc = Minecraft.getInstance();
-         *///?}
+        Minecraft mc = Minecraft.getInstance();
+
         String[] names = registeredSpriteNames();
 
         List<RawSprite> rawSprites = new ObjectArrayList<>();
         for (String name : names) {
-            //? if <1.20 {
-            ResourceLocation loc = new ResourceLocation(DOMAIN, COMPONENT_DIR + name + ".png");
-            try (InputStream is = mc.getResourceManager().getResource(loc).getInputStream()) {
-                //?} else if <1.21 {
-            /*ResourceLocation loc = new ResourceLocation(DOMAIN, COMPONENT_DIR + name + ".png");
+
+            ResourceLocation loc = ResourceLocation.fromNamespaceAndPath(DOMAIN, COMPONENT_DIR + name + ".png");
             try (InputStream is = mc.getResourceManager().getResourceOrThrow(loc).open()) {
-            *///?} else {
-            /*ResourceLocation loc = ResourceLocation.fromNamespaceAndPath(DOMAIN, COMPONENT_DIR + name + ".png");
-            try (InputStream is = mc.getResourceManager().getResourceOrThrow(loc).open()) {
-            *///?}
+
                 ByteArrayOutputStream baos = new ByteArrayOutputStream();
                 byte[] chunk = new byte[8192];
                 int n;
@@ -528,12 +494,9 @@ public final class ComponentAtlas extends ComponentAtlasRegistry {
      */
     public void bind() {
         if (glTextureId != 0) {
-            //? if <1.20 {
-            GlStateManager.setActiveTexture(OpenGlHelper.defaultTexUnit);
-            GlStateManager.bindTexture(glTextureId);
-            //?} else {
-            /*RenderSystem.setShaderTexture(0, glTextureId);
-             *///?}
+
+            RenderSystem.setShaderTexture(0, glTextureId);
+
         }
     }
 
@@ -560,39 +523,21 @@ public final class ComponentAtlas extends ComponentAtlasRegistry {
 
     // ── Inner types ───────────────────────────────────────────────────────────
 
-    //? if =1.12.2 {
-    @Desugar
-        //?}
     private record RawSprite(String name, byte[] bytes) {
     }
 
-    //? if =1.12.2 {
-    @Desugar
-        //?}
     private record SpriteData(String name, BufferedImage image) {
     }
 
-    //? if =1.12.2 {
-    @Desugar
-        //?}
     private record PackedSprite(SpriteData sprite, int x, int y) {
     }
 
-    //? if =1.12.2 {
-    @Desugar
-        //?}
     private record FreeRect(int x, int y, int width, int height) {
     }
 
-    //? if =1.12.2 {
-    @Desugar
-        //?}
     private record AtlasDimensions(int width, int height) {
     }
 
-    //? if =1.12.2 {
-    @Desugar
-        //?}
     record StitchResult(BufferedImage image, List<AtlasRegion> regions) {
         static final StitchResult EMPTY = new StitchResult(null, ObjectLists.emptyList());
     }

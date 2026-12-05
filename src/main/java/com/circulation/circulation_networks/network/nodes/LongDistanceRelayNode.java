@@ -7,9 +7,9 @@ import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongSet;
 import it.unimi.dsi.fastutil.longs.LongSets;
-//~ mc_imports
-import net.minecraft.nbt.NBTTagCompound;
-import net.minecraft.nbt.NBTTagList;
+
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
 import java.util.UUID;
 
 /** Placed relay with zero automatic reach and explicit, persistent peer links. */
@@ -23,8 +23,7 @@ public final class LongDistanceRelayNode extends Node {
         super(NodeTypes.LONG_DISTANCE_RELAY_NODE, context, 0);
     }
 
-    //~ if >=1.20 'NBTTagCompound' -> 'CompoundTag' {
-    public LongDistanceRelayNode(NBTTagCompound tag) {
+    public LongDistanceRelayNode(CompoundTag tag) {
         super(NodeTypes.LONG_DISTANCE_RELAY_NODE, tag);
         readLinkData(tag);
     }
@@ -55,31 +54,29 @@ public final class LongDistanceRelayNode extends Node {
         return 0;
     }
 
-    //~ if >=1.20 '.toLong()' -> '.asLong()' {
     @Override
     public boolean canLinkTo(INode other) {
         return other instanceof LongDistanceRelayNode relay && other != this
             && getSerializedDimensionKey().equals(relay.getSerializedDimensionKey())
-            && relay.relayId.equals(peers.get(relay.getPos().toLong()))
-            && relayId.equals(relay.peers.get(getPos().toLong()));
+            && relay.relayId.equals(peers.get(relay.getPos().asLong()))
+            && relayId.equals(relay.peers.get(getPos().asLong()));
     }
 
     public void rememberPeer(LongDistanceRelayNode peer) {
-        peers.put(peer.getPos().toLong(), peer.relayId);
+        peers.put(peer.getPos().asLong(), peer.relayId);
         persistentState = true;
     }
 
     public void forgetPeer(LongDistanceRelayNode peer) {
-        peers.remove(peer.getPos().toLong(), peer.relayId);
+        peers.remove(peer.getPos().asLong(), peer.relayId);
     }
 
     public void clearPeers() {
         peers.clear();
         persistentState = true;
     }
-    //~}
 
-    public void readLinkData(NBTTagCompound tag) {
+    public void readLinkData(CompoundTag tag) {
         persistentState = true;
         String id = tag.getString("relayId");
         if (!id.isEmpty()) {
@@ -91,15 +88,11 @@ public final class LongDistanceRelayNode extends Node {
             }
         }
         peers.clear();
-        //? if <1.20 {
-        NBTTagList list = tag.getTagList("relayPeers", 10);
-        for (int i = 0; i < list.tagCount(); i++) {
-            NBTTagCompound entry = list.getCompoundTagAt(i);
-        //?} else {
-        /*ListTag list = tag.getList("relayPeers", 10);
+
+        ListTag list = tag.getList("relayPeers", 10);
         for (int i = 0; i < list.size(); i++) {
             CompoundTag entry = list.getCompound(i);
-        *///?}
+
             try {
                 peers.put(entry.getLong("pos"), UUID.fromString(entry.getString("id")));
             } catch (IllegalArgumentException ignored) {
@@ -108,19 +101,9 @@ public final class LongDistanceRelayNode extends Node {
         }
     }
 
-    public NBTTagCompound writeLinkData(NBTTagCompound tag) {
-        //? if <1.20 {
-        tag.setString("relayId", relayId.toString());
-        NBTTagList list = new NBTTagList();
-        for (var peer : peers.long2ObjectEntrySet()) {
-            NBTTagCompound entry = new NBTTagCompound();
-            entry.setLong("pos", peer.getLongKey());
-            entry.setString("id", peer.getValue().toString());
-            list.appendTag(entry);
-        }
-        tag.setTag("relayPeers", list);
-        //?} else {
-        /*tag.putString("relayId", relayId.toString());
+    public CompoundTag writeLinkData(CompoundTag tag) {
+
+        tag.putString("relayId", relayId.toString());
         ListTag list = new ListTag();
         for (var peer : peers.long2ObjectEntrySet()) {
             CompoundTag entry = new CompoundTag();
@@ -129,13 +112,13 @@ public final class LongDistanceRelayNode extends Node {
             list.add(entry);
         }
         tag.put("relayPeers", list);
-        *///?}
+
         return tag;
     }
 
     @Override
-    public NBTTagCompound serialize() {
+    public CompoundTag serialize() {
         return writeLinkData(super.serialize());
     }
-    //~}
+
 }

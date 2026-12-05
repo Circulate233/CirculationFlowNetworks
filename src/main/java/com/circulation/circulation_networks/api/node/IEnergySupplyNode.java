@@ -1,8 +1,8 @@
 package com.circulation.circulation_networks.api.node;
 
 import com.circulation.circulation_networks.api.CFNBlockEntityEx;
-//~ mc_imports
-import net.minecraft.util.math.BlockPos;
+
+import net.minecraft.core.BlockPos;
 
 /**
  * 标识符，确定节点可用于与设备交互能量

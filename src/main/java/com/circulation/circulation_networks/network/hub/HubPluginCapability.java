@@ -1,8 +1,6 @@
 package com.circulation.circulation_networks.network.hub;
 
-//~ mc_imports
-
-import net.minecraft.item.ItemStack;
+import net.minecraft.world.item.ItemStack;
 import org.jetbrains.annotations.NotNull;
 
 public abstract class HubPluginCapability<T> {

@@ -1,5 +1,4 @@
-//? if >=1.20 {
-/*package com.circulation.circulation_networks.client.render;
+package com.circulation.circulation_networks.client.render;
 
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.VertexBuffer;
@@ -174,4 +173,3 @@ final class ModernNodeInstances {
         stream = null;
     }
 }
-*///?}

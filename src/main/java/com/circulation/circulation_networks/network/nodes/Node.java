@@ -12,20 +12,19 @@ import it.unimi.dsi.fastutil.objects.Reference2DoubleOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
 import it.unimi.dsi.fastutil.objects.ReferenceSet;
 import it.unimi.dsi.fastutil.objects.ReferenceSets;
-//~ mc_imports
-import net.minecraft.nbt.NBTTagCompound;
-import net.minecraft.nbt.NBTTagList;
-import net.minecraft.nbt.NBTTagLong;
-import net.minecraft.util.math.BlockPos;
-import net.minecraft.world.World;
-//? if <1.20
-import net.minecraftforge.common.DimensionManager;
+
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.LongTag;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.Level;
+
+//import net.minecraftforge.common.DimensionManager;
 import org.jetbrains.annotations.Nullable;
 import org.jetbrains.annotations.NotNull;
 import java.lang.ref.WeakReference;
 import java.util.Objects;
 
-import static com.circulation.circulation_networks.utils.SideCompat.isServerWorld;
 
 public class Node implements INode {
 
@@ -33,12 +32,12 @@ public class Node implements INode {
     private final NodeType<?> nodeType;
     private final BlockPos pos;
     private final Vec3d vec3d;
-    //~ if >=1.20 '<World>' -> '<Level>' {
-    private final WeakReference<World> world;
-    //~}
+
+    private final WeakReference<Level> world;
+
     private final int dimensionId;
-    //? if >=1.20
-    //private final String dimensionKey;
+
+    private final String dimensionKey;
     private final ReferenceSet<INode> neighbors = new ReferenceOpenHashSet<>();
     private final Reference2DoubleMap<INode> distanceMap = new Reference2DoubleOpenHashMap<>();
     private final double linkScope;
@@ -49,41 +48,32 @@ public class Node implements INode {
     private boolean active;
     private IGrid grid;
 
-    //~ if >=1.20 'NBTTagCompound' -> 'CompoundTag' {
-    //~ if >=1.20 'BlockPos.fromLong(' -> 'BlockPos.of(' {
-    //~ if >=1.20 '.hasKey(' -> '.contains(' {
-    public Node(NBTTagCompound nbt) {
+    public Node(CompoundTag nbt) {
         this(resolveNodeType(nbt), nbt);
     }
 
-    public Node(NodeType<?> nodeType, NBTTagCompound nbt) {
+    public Node(NodeType<?> nodeType, CompoundTag nbt) {
         this.nodeType = nodeType;
-        //? if <1.20 {
-        this.dimensionId = nbt.getInteger("dim");
-        this.world = new WeakReference<>(resolveWorld(dimensionId));
-        //?} else {
-        /*this.dimensionKey = nbt.getString("dim");
-        //~ if >=1.21 'new net.minecraft.resources.ResourceLocation(' -> 'net.minecraft.resources.ResourceLocation.parse(' {
-        this.dimensionId = new net.minecraft.resources.ResourceLocation(dimensionKey).hashCode();
-        //~}
+
+        this.dimensionKey = nbt.getString("dim");
+
+        this.dimensionId = net.minecraft.resources.ResourceLocation.parse(dimensionKey).hashCode();
+
         this.world = new WeakReference<>(resolveWorld(dimensionKey));
-        *///?}
-        this.pos = BlockPos.fromLong(nbt.getLong("pos"));
+
+        this.pos = BlockPos.of(nbt.getLong("pos"));
         this.vec3d = Vec3d.ofCenter(new Vec3i(pos.getX(), pos.getY(), pos.getZ()));
         this.linkScope = nbt.getDouble("linkScope");
         this.linkScopeSq = linkScope * linkScope;
-        this.visualId = normalizeVisualId(nbt.hasKey("visualId") ? nbt.getString("visualId") : null);
-        this.customName = normalizeCustomName(nbt.hasKey("customName") ? nbt.getString("customName") : null);
+        this.visualId = normalizeVisualId(nbt.contains("visualId") ? nbt.getString("visualId") : null);
+        this.customName = normalizeCustomName(nbt.contains("customName") ? nbt.getString("customName") : null);
     }
-    //~}
-    //~}
-    //~}
 
     public Node(NodeType<?> nodeType, NodeContext context, double linkScope) {
         this.nodeType = nodeType;
-        this.dimensionId = getDimensionId(context.getWorld());
-        //? if >=1.20
-        //this.dimensionKey = context.getWorld().dimension().location().toString();
+        this.dimensionId = context.getWorld().dimension().location().hashCode();
+
+        this.dimensionKey = context.getWorld().dimension().location().toString();
         this.world = new WeakReference<>(context.getWorld());
         this.pos = context.getPos();
         this.vec3d = Vec3d.ofCenter(new Vec3i(pos.getX(), pos.getY(), pos.getZ()));
@@ -93,23 +83,7 @@ public class Node implements INode {
         this.customName = normalizeCustomName(context.getDefaultName());
     }
 
-    //? if <1.20 {
-    private static World resolveWorld(int dimensionId) {
-        return DimensionManager.getWorld(dimensionId);
-    }
-    //?} else if <1.21 {
-    /*private static Level resolveWorld(String dimensionKey) {
-        var server = net.minecraftforge.server.ServerLifecycleHooks.getCurrentServer();
-        if (server == null) return null;
-        return server.getLevel(
-            net.minecraft.resources.ResourceKey.create(
-                net.minecraft.core.registries.Registries.DIMENSION,
-                new net.minecraft.resources.ResourceLocation(dimensionKey)
-            )
-        );
-    }
-    *///?} else {
-    /*private static Level resolveWorld(String dimensionKey) {
+    private static Level resolveWorld(String dimensionKey) {
         var server = net.neoforged.neoforge.server.ServerLifecycleHooks.getCurrentServer();
         if (server == null) return null;
         return server.getLevel(
@@ -119,15 +93,7 @@ public class Node implements INode {
             )
         );
     }
-    *///?}
 
-    //~ if >=1.20 'World ' -> 'Level ' {
-    //~ if >=1.20 '.provider.getDimension()' -> '.dimension().location().hashCode()' {
-    private static int getDimensionId(World world) {
-        return world.provider.getDimension();
-    }
-    //~}
-    //~}
 
     @Nullable
     private static String normalizeCustomName(@Nullable String customName) {
@@ -151,12 +117,10 @@ public class Node implements INode {
         return trimmedId.isEmpty() ? "" : trimmedId;
     }
 
-    //~ if >=1.20 'NBTTagCompound' -> 'CompoundTag' {
-    private static NodeType<?> resolveNodeType(NBTTagCompound nbt) {
+    private static NodeType<?> resolveNodeType(CompoundTag nbt) {
         NodeType<?> resolved = com.circulation.circulation_networks.registry.NodeTypes.getById(nbt.getString("type"));
         return resolved != null ? resolved : com.circulation.circulation_networks.registry.NodeTypes.RELAY_NODE;
     }
-    //~}
 
     public @NotNull BlockPos getPos() {
         return pos;
@@ -186,7 +150,7 @@ public class Node implements INode {
         }
         boolean oldActive = this.active;
         IGrid oldGrid = grid;
-        if (isServerWorld(getWorld())) {
+        if (!getWorld().isClientSide) {
             MachineBindingIndex.INSTANCE.onNodeActiveChanged(this, oldActive, active, oldGrid);
         }
         this.active = active;
@@ -196,58 +160,40 @@ public class Node implements INode {
         }
     }
 
-    //~ if >=1.20 'NBTTagCompound' -> 'CompoundTag' {
-    //~ if >=1.20 '.toLong()' -> '.asLong()' {
-    //~ if >=1.20 'NBTTagList' -> 'ListTag' {
-    //~ if >=1.20 '.appendTag(new NBTTagLong(' -> '.add(LongTag.valueOf(' {
-    //~ if >=1.20 '.set' -> '.put' {
-    //~ if >=1.20 '.setTag("nei' -> '.put("nei' {
     @Override
-    public NBTTagCompound serialize() {
-        var nbt = new NBTTagCompound();
-        nbt.setString("type", nodeType.id());
-        nbt.setLong("pos", pos.toLong());
-        //? if <1.20 {
-        nbt.setInteger("dim", dimensionId);
-        //?} else {
-        /*nbt.setString("dim", dimensionKey);
-         *///?}
-        var list = new NBTTagList();
-        neighbors.forEach(neighbor -> list.appendTag(new NBTTagLong(neighbor.getPos().toLong())));
-        nbt.setTag("neighbors", list);
-        nbt.setDouble("linkScope", linkScope);
+    public CompoundTag serialize() {
+        var nbt = new CompoundTag();
+        nbt.putString("type", nodeType.id());
+        nbt.putLong("pos", pos.asLong());
+
+        nbt.putString("dim", dimensionKey);
+
+        var list = new ListTag();
+        neighbors.forEach(neighbor -> list.add(LongTag.valueOf(neighbor.getPos().asLong())));
+        nbt.put("neighbors", list);
+        nbt.putDouble("linkScope", linkScope);
         if (!visualId.isEmpty()) {
-            nbt.setString("visualId", visualId);
+            nbt.putString("visualId", visualId);
         }
         if (customName != null) {
-            nbt.setString("customName", customName);
+            nbt.putString("customName", customName);
         }
         return nbt;
     }
-    //~}
-    //~}
-    //~}
-    //~}
-    //~}
-    //~}
 
-    //~ if >=1.20 ' World ' -> ' Level ' {
-    public @NotNull World getWorld() {
+    public @NotNull Level getWorld() {
         var cachedWorld = world.get();
         if (cachedWorld != null) {
             return cachedWorld;
         }
-        //? if <1.20 {
-        var resolvedWorld = resolveWorld(dimensionId);
-        //?} else {
-        /*var resolvedWorld = resolveWorld(dimensionKey);
-         *///?}
+
+        var resolvedWorld = resolveWorld(dimensionKey);
+
         if (resolvedWorld != null) {
             return resolvedWorld;
         }
         throw new IllegalStateException("World is null");
     }
-    //~}
 
     @Override
     public int getDimensionId() {
@@ -256,11 +202,9 @@ public class Node implements INode {
 
     @Override
     public @NotNull String getSerializedDimensionKey() {
-        //? if <1.20 {
-        return Integer.toString(dimensionId);
-        //?} else {
-        /*return dimensionKey;
-         *///?}
+
+        return dimensionKey;
+
     }
 
     @Override
@@ -299,7 +243,7 @@ public class Node implements INode {
         if (oldGrid == grid) {
             return;
         }
-        if (isServerWorld(getWorld())) {
+        if (!getWorld().isClientSide) {
             MachineBindingIndex.INSTANCE.onNodeGridChanged(this, oldGrid, grid);
         }
         this.grid = grid;
