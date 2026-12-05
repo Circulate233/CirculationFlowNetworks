@@ -58,7 +58,7 @@ public final class PortNodeRenderer implements BlockEntityRenderer<BlockEntityPo
         float crystalAngle = NodeRotationAnimation.relayCrystalAngle(clientTicks, renderState.partialTick);
         float bottomAngle = NodeRotationAnimation.relayTopSpiralAngle(clientTicks, renderState.partialTick);
 
-        try (RotatingModelVBORenderer.RenderSession ignored = RotatingModelVBORenderer.beginRenderSession(submitNodeCollector)) {
+        try (RotatingModelVBORenderer.RenderSession ignored = RotatingModelVBORenderer.beginRenderSession(submitNodeCollector, renderState)) {
             BlockState state = te.getBlockState();
             RotatingModelVBORenderer.renderAmbientLit(poseStack, te.getLevel(), te.getBlockPos(), state, PORT_IN_BASE,
                 topAngle, CENTER, CENTER, CENTER, 0.0F, 1.0F, 0.0F);

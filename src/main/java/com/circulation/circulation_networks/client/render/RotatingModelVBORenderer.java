@@ -1,62 +1,47 @@
 package com.circulation.circulation_networks.client.render;
 
 import com.mojang.blaze3d.vertex.PoseStack;
-import com.mojang.blaze3d.vertex.QuadInstance;
-import com.mojang.blaze3d.vertex.VertexConsumer;
-import it.unimi.dsi.fastutil.objects.ObjectArrayList;
-import it.unimi.dsi.fastutil.objects.ObjectList;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.renderer.Sheets;
 import net.minecraft.client.renderer.SubmitNodeCollector;
-import net.minecraft.client.renderer.block.dispatch.BlockStateModel;
-import net.minecraft.client.renderer.block.dispatch.BlockStateModelPart;
+import net.minecraft.client.renderer.blockentity.state.BlockEntityRenderState;
 import net.minecraft.client.renderer.rendertype.RenderType;
 import net.minecraft.client.renderer.rendertype.RenderTypes;
-import net.minecraft.client.resources.model.geometry.BakedQuad;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.Direction;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.LightCoordsUtil;
-import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
 import net.neoforged.neoforge.client.NeoForgeRenderTypes;
 import org.joml.Quaternionf;
 
-import java.util.List;
+import java.util.HashMap;
+import java.util.Map;
 
 public final class RotatingModelVBORenderer {
 
-    private static final Direction[] DIRECTIONS = Direction.values();
+    private static final Map<Identifier, NodeGeometry> GEOMETRY = new HashMap<>();
 
     private static final Quaternionf ROTATION = new Quaternionf();
-    private static final QuadInstance FULL_BRIGHT_QUAD = new QuadInstance();
     private static final RenderType WORLD_CUTOUT_RENDER_TYPE = Sheets.cutoutBlockSheet();
     private static final RenderType WORLD_TRANSLUCENT_RENDER_TYPE = NeoForgeRenderTypes.BLOCK_ITEM_UNSORTED_TRANSLUCENT.get();
     private static final RenderType WORLD_CUTOUT_NO_CULL_RENDER_TYPE = RenderTypes.entityCutout(Sheets.BLOCKS_MAPPER.sheet());
     private static final RenderType WORLD_TRANSLUCENT_NO_CULL_RENDER_TYPE = RenderTypes.entityTranslucent(Sheets.BLOCKS_MAPPER.sheet());
     private static final RenderType ITEM_CUTOUT_RENDER_TYPE = Sheets.cutoutBlockItemSheet();
     private static final RenderType ITEM_TRANSLUCENT_RENDER_TYPE = NeoForgeRenderTypes.BLOCK_ITEM_UNSORTED_TRANSLUCENT.get();
-    private static int renderSessionDepth;
-    private static SubmitNodeCollector renderSessionCollector;
-
-    static {
-        FULL_BRIGHT_QUAD.setColor(-1);
-        FULL_BRIGHT_QUAD.setLightCoords(LightCoordsUtil.FULL_BRIGHT);
-    }
+    private static RenderSession currentSession;
 
     private RotatingModelVBORenderer() {
     }
 
     public static RenderSession beginRenderSession(SubmitNodeCollector submitNodeCollector) {
-        if (submitNodeCollector == null) {
-            return RenderSession.NOOP;
-        }
-        if (renderSessionDepth++ == 0) {
-            renderSessionCollector = submitNodeCollector;
-        }
-        return new RenderSession(true);
+        return beginRenderSession(submitNodeCollector, null);
+    }
+
+    static RenderSession beginRenderSession(SubmitNodeCollector submitNodeCollector, BlockEntityRenderState state) {
+        currentSession = new RenderSession(currentSession, submitNodeCollector, state);
+        return currentSession;
     }
 
     public static void renderFullBrightYAxis(PoseStack poseStack, BlockState state, Identifier modelLocation,
@@ -84,26 +69,14 @@ public final class RotatingModelVBORenderer {
     private static void renderFullBright(PoseStack poseStack, BlockState state, Identifier modelLocation,
                                          float angle, float pivotX, float pivotY, float pivotZ,
                                          float axisX, float axisY, float axisZ, boolean noCull) {
-        SubmitNodeCollector submitNodeCollector = renderSessionCollector;
+        SubmitNodeCollector submitNodeCollector = currentSession == null ? null : currentSession.collector;
         if (submitNodeCollector == null) {
             return;
         }
-        BlockStateModel model = RotatingBlockModelCache.get(modelLocation);
-        ObjectList<BlockStateModelPart> parts = collectParts(model);
-        submitModelPasses(
-            poseStack,
-            submitNodeCollector,
+        submitParts(poseStack, submitNodeCollector, modelLocation, LightCoordsUtil.FULL_BRIGHT,
             noCull ? WORLD_CUTOUT_NO_CULL_RENDER_TYPE : WORLD_CUTOUT_RENDER_TYPE,
-            noCull ? WORLD_TRANSLUCENT_NO_CULL_RENDER_TYPE : WORLD_TRANSLUCENT_RENDER_TYPE,
-            angle,
-            pivotX,
-            pivotY,
-            pivotZ,
-            axisX,
-            axisY,
-            axisZ,
-            (pose, buffer, translucentPass) -> renderFullBrightModel(pose, buffer, parts, translucentPass)
-        );
+            noCull ? WORLD_TRANSLUCENT_NO_CULL_RENDER_TYPE : WORLD_TRANSLUCENT_RENDER_TYPE, true,
+            angle, pivotX, pivotY, pivotZ, axisX, axisY, axisZ);
     }
 
     public static void renderFullBrightYAxis(PoseStack poseStack, Identifier modelLocation,
@@ -114,26 +87,13 @@ public final class RotatingModelVBORenderer {
     public static void renderFullBright(PoseStack poseStack, Identifier modelLocation,
                                         float angle, float pivotX, float pivotY, float pivotZ,
                                         float axisX, float axisY, float axisZ) {
-        SubmitNodeCollector submitNodeCollector = renderSessionCollector;
+        SubmitNodeCollector submitNodeCollector = currentSession == null ? null : currentSession.collector;
         if (submitNodeCollector == null) {
             return;
         }
-        BlockStateModel model = RotatingBlockModelCache.get(modelLocation);
-        ObjectList<BlockStateModelPart> parts = collectParts(model);
-        submitModelPasses(
-            poseStack,
-            submitNodeCollector,
-            ITEM_CUTOUT_RENDER_TYPE,
-            ITEM_TRANSLUCENT_RENDER_TYPE,
-            angle,
-            pivotX,
-            pivotY,
-            pivotZ,
-            axisX,
-            axisY,
-            axisZ,
-            (pose, buffer, translucentPass) -> renderFullBrightModel(pose, buffer, parts, translucentPass)
-        );
+        submitParts(poseStack, submitNodeCollector, modelLocation, LightCoordsUtil.FULL_BRIGHT,
+            ITEM_CUTOUT_RENDER_TYPE, ITEM_TRANSLUCENT_RENDER_TYPE, false,
+            angle, pivotX, pivotY, pivotZ, axisX, axisY, axisZ);
     }
 
     public static void renderAmbientLit(PoseStack poseStack, Level level, BlockPos pos,
@@ -154,33 +114,27 @@ public final class RotatingModelVBORenderer {
                                          BlockState state, Identifier modelLocation,
                                          float angle, float pivotX, float pivotY, float pivotZ,
                                          float axisX, float axisY, float axisZ, boolean noCull) {
-        SubmitNodeCollector submitNodeCollector = renderSessionCollector;
+        SubmitNodeCollector submitNodeCollector = currentSession == null ? null : currentSession.collector;
         if (submitNodeCollector == null || !(level instanceof ClientLevel clientLevel)) {
             return;
         }
-        BlockStateModel model = RotatingBlockModelCache.get(modelLocation);
-        ObjectList<BlockStateModelPart> parts = collectParts(model);
-        int lightCoords = LevelRenderer.getLightCoords(clientLevel, lightSamplePos);
-        submitModelPasses(
-            poseStack,
-            submitNodeCollector,
+        BlockEntityRenderState worldState = currentSession.state;
+        int light = worldState != null && worldState.blockPos.equals(lightSamplePos)
+            ? worldState.lightCoords : LevelRenderer.getLightCoords(clientLevel, lightSamplePos);
+        submitParts(poseStack, submitNodeCollector, modelLocation, light,
             noCull ? WORLD_CUTOUT_NO_CULL_RENDER_TYPE : WORLD_CUTOUT_RENDER_TYPE,
-            noCull ? WORLD_TRANSLUCENT_NO_CULL_RENDER_TYPE : WORLD_TRANSLUCENT_RENDER_TYPE,
-            angle,
-            pivotX,
-            pivotY,
-            pivotZ,
-            axisX,
-            axisY,
-            axisZ,
-            (pose, buffer, translucentPass) -> renderLitModel(pose, buffer, parts, lightCoords, translucentPass)
-        );
+            noCull ? WORLD_TRANSLUCENT_NO_CULL_RENDER_TYPE : WORLD_TRANSLUCENT_RENDER_TYPE, true,
+            angle, pivotX, pivotY, pivotZ, axisX, axisY, axisZ);
     }
 
     public static void removePosition(int worldId, BlockPos pos) {
+        // Geometry is shared across positions and lives until the next model reload.
     }
 
     public static void clearAll() {
+        NodeInstanceBatch.clear();
+        GEOMETRY.values().forEach(NodeGeometry::close);
+        GEOMETRY.clear();
     }
 
     public static void renderLitYAxis(PoseStack poseStack, int lightCoords, Identifier modelLocation,
@@ -191,177 +145,51 @@ public final class RotatingModelVBORenderer {
     public static void renderLit(PoseStack poseStack, int lightCoords, Identifier modelLocation,
                                  float angle, float pivotX, float pivotY, float pivotZ,
                                  float axisX, float axisY, float axisZ) {
-        SubmitNodeCollector submitNodeCollector = renderSessionCollector;
+        SubmitNodeCollector submitNodeCollector = currentSession == null ? null : currentSession.collector;
         if (submitNodeCollector == null) {
             return;
         }
-        BlockStateModel model = RotatingBlockModelCache.get(modelLocation);
-        ObjectList<BlockStateModelPart> parts = collectParts(model);
-        submitModelPasses(
-            poseStack,
-            submitNodeCollector,
-            ITEM_CUTOUT_RENDER_TYPE,
-            ITEM_TRANSLUCENT_RENDER_TYPE,
-            angle,
-            pivotX,
-            pivotY,
-            pivotZ,
-            axisX,
-            axisY,
-            axisZ,
-            (pose, buffer, translucentPass) -> renderLitModel(pose, buffer, parts, lightCoords, translucentPass)
-        );
+        submitParts(poseStack, submitNodeCollector, modelLocation, lightCoords,
+            ITEM_CUTOUT_RENDER_TYPE, ITEM_TRANSLUCENT_RENDER_TYPE, false,
+            angle, pivotX, pivotY, pivotZ, axisX, axisY, axisZ);
     }
 
-    private static void submitModelPasses(
-        PoseStack poseStack,
-        SubmitNodeCollector submitNodeCollector,
-        RenderType cutoutRenderType,
-        RenderType translucentRenderType,
-        float angle,
-        float pivotX,
-        float pivotY,
-        float pivotZ,
-        float axisX,
-        float axisY,
-        float axisZ,
-        PassRenderer renderer
-    ) {
-        submitRotated(
-            poseStack,
-            submitNodeCollector,
-            cutoutRenderType,
-            angle,
-            pivotX,
-            pivotY,
-            pivotZ,
-            axisX,
-            axisY,
-            axisZ,
-            (pose, buffer) -> renderer.render(pose, buffer, false)
-        );
-        submitRotated(
-            poseStack,
-            submitNodeCollector,
-            translucentRenderType,
-            angle,
-            pivotX,
-            pivotY,
-            pivotZ,
-            axisX,
-            axisY,
-            axisZ,
-            (pose, buffer) -> renderer.render(pose, buffer, true)
-        );
-    }
-
-    private static void submitRotated(
-        PoseStack poseStack,
-        SubmitNodeCollector submitNodeCollector,
-        RenderType renderType,
-        float angle,
-        float pivotX,
-        float pivotY,
-        float pivotZ,
-        float axisX,
-        float axisY,
-        float axisZ,
-        SubmitNodeCollector.CustomGeometryRenderer renderer
-    ) {
-        poseStack.pushPose();
-        poseStack.translate(pivotX, pivotY, pivotZ);
-        ROTATION.rotationAxis((float) Math.toRadians(angle), axisX, axisY, axisZ);
-        poseStack.mulPose(ROTATION);
-        poseStack.translate(-pivotX, -pivotY, -pivotZ);
-        submitNodeCollector.submitCustomGeometry(poseStack, renderType, renderer);
-        poseStack.popPose();
-    }
-
-    @SuppressWarnings("deprecation")
-    private static ObjectList<BlockStateModelPart> collectParts(BlockStateModel model) {
-        ObjectList<BlockStateModelPart> parts = new ObjectArrayList<>();
-        model.collectParts(RandomSource.create(42L), parts);
-        return parts;
-    }
-
-    private static void renderFullBrightModel(PoseStack.Pose pose, VertexConsumer buffer, List<BlockStateModelPart> parts, boolean translucentPass) {
-        for (BlockStateModelPart part : parts) {
-            emitFullBrightQuads(pose, buffer, part.getQuads(null), translucentPass);
-            for (Direction direction : DIRECTIONS) {
-                emitFullBrightQuads(pose, buffer, part.getQuads(direction), translucentPass);
+    private static void submitParts(PoseStack stack, SubmitNodeCollector collector, Identifier location, int light,
+                                    RenderType cutout, RenderType translucent, boolean world,
+                                    float angle, float pivotX, float pivotY, float pivotZ,
+                                    float axisX, float axisY, float axisZ) {
+        NodeGeometry model = GEOMETRY.computeIfAbsent(location, id -> new NodeGeometry(RotatingBlockModelCache.get(id)));
+        stack.pushPose();
+        try {
+            stack.rotateAround(ROTATION.rotationAxis((float) Math.toRadians(angle), axisX, axisY, axisZ), pivotX, pivotY, pivotZ);
+            boolean batch = world && currentSession.state != null && currentSession.state.breakProgress == null;
+            if (!model.cutout.isEmpty() && !(batch && NodeInstanceBatch.add(collector, cutout, model, stack.last(), light))) {
+                collector.submitCustomGeometry(stack, cutout, (pose, buffer) -> NodeGeometry.emit(model.cutout, pose, buffer, light));
             }
-        }
-    }
-
-    private static void renderLitModel(
-        PoseStack.Pose pose,
-        VertexConsumer buffer,
-        List<BlockStateModelPart> parts,
-        int lightCoords,
-        boolean translucentPass
-    ) {
-        QuadInstance litQuad = new QuadInstance();
-        litQuad.setColor(-1);
-        litQuad.setLightCoords(lightCoords);
-        for (BlockStateModelPart part : parts) {
-            emitLitQuads(pose, buffer, part.getQuads(null), litQuad, translucentPass);
-            for (Direction direction : DIRECTIONS) {
-                emitLitQuads(pose, buffer, part.getQuads(direction), litQuad, translucentPass);
+            if (!model.translucent.isEmpty()) {
+                collector.submitCustomGeometry(stack, translucent, (pose, buffer) -> NodeGeometry.emit(model.translucent, pose, buffer, light));
             }
+        } finally {
+            stack.popPose();
         }
-    }
-
-    private static void emitFullBrightQuads(PoseStack.Pose pose, VertexConsumer buffer, List<BakedQuad> quads, boolean translucentPass) {
-        for (BakedQuad quad : quads) {
-            if (quad.materialInfo().layer().translucent() != translucentPass) {
-                continue;
-            }
-            buffer.putBakedQuad(pose, quad, FULL_BRIGHT_QUAD);
-        }
-    }
-
-    private static void emitLitQuads(PoseStack.Pose pose, VertexConsumer buffer, List<BakedQuad> quads, QuadInstance litQuad, boolean translucentPass) {
-        for (BakedQuad quad : quads) {
-            if (quad.materialInfo().layer().translucent() != translucentPass) {
-                continue;
-            }
-            buffer.putBakedQuad(pose, quad, litQuad);
-        }
-    }
-
-    private static void endRenderSession() {
-        if (renderSessionDepth <= 0) {
-            return;
-        }
-        if (--renderSessionDepth > 0) {
-            return;
-        }
-        renderSessionCollector = null;
-    }
-
-    @FunctionalInterface
-    private interface PassRenderer {
-        void render(PoseStack.Pose pose, VertexConsumer buffer, boolean translucentPass);
     }
 
     public static final class RenderSession implements AutoCloseable {
+        private final RenderSession previous;
+        private final SubmitNodeCollector collector;
+        private final BlockEntityRenderState state;
 
-        private static final RenderSession NOOP = new RenderSession(false);
-
-        private final boolean active;
-        private boolean closed;
-
-        private RenderSession(boolean active) {
-            this.active = active;
+        private RenderSession(RenderSession previous, SubmitNodeCollector collector, BlockEntityRenderState state) {
+            this.previous = previous;
+            this.collector = collector;
+            this.state = state;
         }
 
         @Override
         public void close() {
-            if (closed || !active) {
-                return;
+            if (currentSession == this) {
+                currentSession = previous;
             }
-            closed = true;
-            endRenderSession();
         }
     }
 }

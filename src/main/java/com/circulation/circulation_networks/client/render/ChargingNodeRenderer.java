@@ -57,7 +57,7 @@ public final class ChargingNodeRenderer implements BlockEntityRenderer<BlockEnti
         float crystalAngle = NodeRotationAnimation.relayCrystalAngle(clientTicks, renderState.partialTick);
         float bottomAngle = NodeRotationAnimation.relayBottomSpiralAngle(clientTicks, renderState.partialTick);
 
-        try (RotatingModelVBORenderer.RenderSession ignored = RotatingModelVBORenderer.beginRenderSession(submitNodeCollector)) {
+        try (RotatingModelVBORenderer.RenderSession ignored = RotatingModelVBORenderer.beginRenderSession(submitNodeCollector, renderState)) {
             BlockState state = te.getBlockState();
             RotatingModelVBORenderer.renderAmbientLit(poseStack, te.getLevel(), te.getBlockPos(), state, CHARGING_IN_BASE,
                 topAngle, CENTER, CENTER, CENTER, 0.0F, 1.0F, 0.0F);

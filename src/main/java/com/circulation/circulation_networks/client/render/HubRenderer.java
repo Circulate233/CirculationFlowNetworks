@@ -213,7 +213,7 @@ public final class HubRenderer implements BlockEntityRenderer<BlockEntityHub, CF
         long clientTicks = ClientAnimationTicker.ticks();
         BlockState state = hub.getBlockState();
 
-        try (RotatingModelVBORenderer.RenderSession ignored = RotatingModelVBORenderer.beginRenderSession(submitNodeCollector)) {
+        try (RotatingModelVBORenderer.RenderSession ignored = RotatingModelVBORenderer.beginRenderSession(submitNodeCollector, renderState)) {
             renderBaseCached(hub, poseStack, state, clientTicks, renderState.partialTick);
             renderChannelCached(hub, poseStack, state, clientTicks, renderState.partialTick);
             renderPluginsCached(hub, poseStack, state, clientTicks, renderState.partialTick);

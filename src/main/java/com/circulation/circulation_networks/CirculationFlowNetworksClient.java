@@ -14,7 +14,7 @@ import com.circulation.circulation_networks.client.render.PortNodeRenderer;
 import com.circulation.circulation_networks.client.render.RelayNodeRenderer;
 import com.circulation.circulation_networks.client.render.RotatingBlockModelCache;
 import com.circulation.circulation_networks.client.render.RotatingModelVBORenderer;
-import com.circulation.circulation_networks.events.BlockEntityLifeCycleEvent;
+import com.circulation.circulation_networks.client.render.NodeInstanceBatch;
 import com.circulation.circulation_networks.gui.GuiCirculationShielder;
 import com.circulation.circulation_networks.gui.GuiHub;
 import com.circulation.circulation_networks.gui.GuiMachinePriority;
@@ -87,7 +87,8 @@ final class CirculationFlowNetworksClient {
         NeoForge.EVENT_BUS.register(NodeHudRenderingHandler.INSTANCE);
         NeoForge.EVENT_BUS.register(ItemToolHandler.INSTANCE);
         NeoForge.EVENT_BUS.register(CirculationShielderRenderingHandler.INSTANCE);
-        NeoForge.EVENT_BUS.addListener(CirculationFlowNetworksClient::onBlockEntityInvalidate);
+        NeoForge.EVENT_BUS.addListener(NodeInstanceBatch::begin);
+        NeoForge.EVENT_BUS.addListener(NodeInstanceBatch::flush);
         NeoForge.EVENT_BUS.addListener(CirculationFlowNetworksClient::onClientLoggingOut);
         modEventBus.addListener(CirculationFlowNetworksClient::onRegisterMenuScreens);
         modEventBus.addListener(CirculationFlowNetworksClient::onRegisterClientExtensions);
@@ -176,12 +177,5 @@ final class CirculationFlowNetworksClient {
                 SpoceRenderingHandler.INSTANCE.clear();
             }
         });
-    }
-
-    private static void onBlockEntityInvalidate(BlockEntityLifeCycleEvent.Invalidate event) {
-        if (!event.getWorld().isClientSide()) {
-            return;
-        }
-        RotatingModelVBORenderer.removePosition(System.identityHashCode(event.getWorld()), event.getPos());
     }
 }

@@ -55,7 +55,7 @@ public final class LongDistanceRelayNodeRenderer implements BlockEntityRenderer<
         float travel = LongDistanceRelayLayout.ringTravel(ticks, partialTick);
         BlockState state = relay.getBlockState();
 
-        try (RotatingModelVBORenderer.RenderSession ignored = RotatingModelVBORenderer.beginRenderSession(submitNodeCollector)) {
+        try (RotatingModelVBORenderer.RenderSession ignored = RotatingModelVBORenderer.beginRenderSession(submitNodeCollector, renderState)) {
             renderRing(relay, poseStack, state, HUB_RING_UP_BASE, HUB_RING_UP_EMISSIVE,
                 NodeRotationAnimation.hubUpperRingAngle(ticks, partialTick),
                 LongDistanceRelayLayout.MIDDLE_RING_Y_OFFSET + travel);

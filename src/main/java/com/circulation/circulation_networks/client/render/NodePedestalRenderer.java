@@ -57,7 +57,7 @@ public final class NodePedestalRenderer implements BlockEntityRenderer<BlockEnti
 
         long clientTicks = ClientAnimationTicker.ticks();
 
-        try (RotatingModelVBORenderer.RenderSession ignored = RotatingModelVBORenderer.beginRenderSession(submitNodeCollector)) {
+        try (RotatingModelVBORenderer.RenderSession ignored = RotatingModelVBORenderer.beginRenderSession(submitNodeCollector, renderState)) {
             BlockState state = te.getBlockState();
             RotatingModelVBORenderer.renderAmbientLit(poseStack, te.getLevel(), te.getBlockPos(), state, PEDESTAL_BASE,
                 0.0F, CENTER, CENTER, CENTER, 0.0F, 1.0F, 0.0F);
