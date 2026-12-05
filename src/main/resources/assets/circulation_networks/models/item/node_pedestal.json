@@ -1,4 +1,7 @@
 {
+  "textures": {
+    "particle": "circulation_networks:block/particle/node_pedestal_particle"
+  },
   "display": {
     "thirdperson_righthand": {
       "translation": [

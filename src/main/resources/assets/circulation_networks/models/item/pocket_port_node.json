@@ -1,4 +1,7 @@
 {
+  "textures": {
+    "particle": "circulation_networks:block/node/node_crystal"
+  },
   "gui_light": "front",
   "display": {
     "thirdperson_righthand": {
