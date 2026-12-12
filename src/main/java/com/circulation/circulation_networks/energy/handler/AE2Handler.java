@@ -170,7 +170,8 @@ public final class AE2Handler implements IEnergyHandler {
     private @Nullable IEnergyService resolveComponent(AENetworkedPoweredBlockEntity endpoint,
                                                        ReferenceSet<IEnergyService> destination) {
         var mainNode = endpoint.getMainNode();
-        if (mainNode == null || mainNode.getNode() == null) {
+        var node = mainNode == null ? null : mainNode.getNode();
+        if (node == null) {
             return null;
         }
         IGrid grid = mainNode.getGrid();
@@ -184,19 +185,12 @@ public final class AE2Handler implements IEnergyHandler {
         if (ownService instanceof EnergyService service) {
             serviceQueue.add(service);
         }
-        IEnergyOverlayGridConnection endpointConnection = mainNode.getNode()
+        IEnergyOverlayGridConnection endpointConnection = node
             .getService(IEnergyOverlayGridConnection.class);
         if (endpointConnection != null) {
             connectionScratch.add(endpointConnection);
-        }
-        for (int index = 0; index < serviceQueue.size(); index++) {
-            connectionScratch.addAll(serviceQueue.get(index).getOverlayGridConnections());
-        }
-        for (IEnergyOverlayGridConnection connection : connectionScratch) {
-            for (EnergyService connected : connection.connectedEnergyServices()) {
-                if (destination.add(connected)) {
-                    serviceQueue.add(connected);
-                }
+            for (EnergyService connected : endpointConnection.connectedEnergyServices()) {
+                if (destination.add(connected)) serviceQueue.add(connected);
             }
         }
         for (int index = 0; index < serviceQueue.size(); index++) {

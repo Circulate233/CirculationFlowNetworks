@@ -34,6 +34,7 @@ public class Node implements INode {
     private final Vec3d vec3d;
 
     private final WeakReference<Level> world;
+    private final boolean clientSide;
 
     private final int dimensionId;
 
@@ -55,6 +56,7 @@ public class Node implements INode {
     public Node(NodeType<?> nodeType, CompoundTag nbt) {
         this.nodeType = nodeType;
 
+        this.clientSide = false;
         this.dimensionKey = nbt.getString("dim");
 
         this.dimensionId = net.minecraft.resources.ResourceLocation.parse(dimensionKey).hashCode();
@@ -75,6 +77,7 @@ public class Node implements INode {
 
         this.dimensionKey = context.getWorld().dimension().location().toString();
         this.world = new WeakReference<>(context.getWorld());
+        this.clientSide = context.getWorld().isClientSide;
         this.pos = context.getPos();
         this.vec3d = Vec3d.ofCenter(new Vec3i(pos.getX(), pos.getY(), pos.getZ()));
         this.linkScope = linkScope;
@@ -150,7 +153,7 @@ public class Node implements INode {
         }
         boolean oldActive = this.active;
         IGrid oldGrid = grid;
-        if (!getWorld().isClientSide) {
+        if (!clientSide) {
             MachineBindingIndex.INSTANCE.onNodeActiveChanged(this, oldActive, active, oldGrid);
         }
         this.active = active;
@@ -182,17 +185,19 @@ public class Node implements INode {
     }
 
     public @NotNull Level getWorld() {
-        var cachedWorld = world.get();
-        if (cachedWorld != null) {
-            return cachedWorld;
+        Level level = world.get();
+        // The old level can remain reachable while the server already hosts a replacement.
+        if (!clientSide) {
+            var server = net.neoforged.neoforge.server.ServerLifecycleHooks.getCurrentServer();
+            if (server != null) {
+                level = level != null ? server.getLevel(level.dimension())
+                    : resolveWorld(dimensionKey);
+            }
         }
-
-        var resolvedWorld = resolveWorld(dimensionKey);
-
-        if (resolvedWorld != null) {
-            return resolvedWorld;
+        if (level != null) {
+            return level;
         }
-        throw new IllegalStateException("World is null");
+        throw new IllegalStateException("Dimension " + dimensionKey + " is not loaded");
     }
 
     @Override
@@ -243,7 +248,7 @@ public class Node implements INode {
         if (oldGrid == grid) {
             return;
         }
-        if (!getWorld().isClientSide) {
+        if (!clientSide) {
             MachineBindingIndex.INSTANCE.onNodeGridChanged(this, oldGrid, grid);
         }
         this.grid = grid;

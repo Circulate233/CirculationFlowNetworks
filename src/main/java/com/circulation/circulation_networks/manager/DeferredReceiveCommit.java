@@ -11,6 +11,14 @@ import com.circulation.circulation_networks.api.EnergyAmount;
 public interface DeferredReceiveCommit {
 
     /**
+     * True when zero demand is a normal, short-lived state and this backend needs
+     * to be polled again on the next transfer tick. Failed probes still back off.
+     */
+    default boolean pollWhenFull() {
+        return false;
+    }
+
+    /**
      * Confirms an unmet receive budget after the physical commit has completed.
      * A rejection can mean that another source filled the backend, and conservative
      * integer refunds can also outlive fractional physical demand. Returning false

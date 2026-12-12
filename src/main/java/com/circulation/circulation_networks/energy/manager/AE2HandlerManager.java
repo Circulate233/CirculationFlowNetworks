@@ -74,7 +74,10 @@ public final class AE2HandlerManager implements IEnergyHandlerManager, MappedEne
     }
 
     private void removeIdentityMappings(BackendLease retired) {
-        identities.reference2ObjectEntrySet().removeIf(entry -> entry.getValue() == retired);
+        // A newer component may already have claimed some of these identities.
+        for (var identity : retired.services) {
+            if (identities.get(identity) == retired) identities.remove(identity);
+        }
     }
 
     private BackendLease findExactComponent(ReferenceSet<IEnergyService> component) {
