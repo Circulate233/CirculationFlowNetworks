@@ -147,6 +147,11 @@ public final class AE2BackendHandler implements IEnergyHandler, DeferredReceiveC
     }
 
     @Override
+    public boolean pollWhenFull() {
+        return demandInitialized;
+    }
+
+    @Override
     public boolean hasUnmetReceiveDemand() {
         requireOpen();
         // Recheck live demand after commit; rounded-up refunds are accounting, not a power shortage.

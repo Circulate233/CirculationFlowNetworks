@@ -1,10 +1,119 @@
 package com.circulation.circulation_networks.manager;
 
 import com.circulation.circulation_networks.api.IEnergyHandler.EnergyType;
+import com.circulation.circulation_networks.network.Grid;
+import com.circulation.circulation_networks.network.nodes.HubNode;
+import net.minecraft.nbt.NBTTagCompound;
 import org.junit.jupiter.api.Test;
+import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.*;
 
 class EnergyIndexRecoveryTest {
+    @Test
+    void restoredEndHubCanJoinAndLeaveBeforeItsWorldLoads() {
+        NBTTagCompound tag = new NBTTagCompound();
+        tag.setInteger("dim", 1);
+        HubNode hub = new HubNode(tag);
+        Grid grid = new Grid(UUID.randomUUID());
+        UUID channel = UUID.randomUUID();
+        MachineBindingIndex bindings = MachineBindingIndex.INSTANCE;
+        try {
+            hub.setChannelId(channel);
+            hub.setGrid(grid);
+            grid.setHubNode(hub);
+            hub.setActive(true);
+            bindings.beginServerTick(1);
+            bindings.endServerTick(1);
+            assertEquals(channel, grid.getParticipantIndex().channelId());
+            hub.setActive(false);
+            bindings.beginServerTick(2);
+            bindings.endServerTick(2);
+            assertNull(grid.getParticipantIndex().channelId());
+        } finally {
+            bindings.onServerStop();
+        }
+    }
+
+    @Test
+    void pruningColdChunksDropsOnlyTheirPendingTransitions() {
+        MachineChunkResidencyIndex<MachineChunkResidencyIndex.PositionRecord> index =
+            new MachineChunkResidencyIndex<>();
+        for (int dim = 0; dim < 2; dim++) {
+            index.put(dim, 1L, () -> 1L);
+            index.put(dim, 2L, () -> 2L);
+            index.markLoaded(dim, 1L);
+            index.markLoaded(dim, 2L);
+        }
+        index.removeIf(record -> record.packedPosition() == 1L);
+        java.util.List<Integer> loaded = new java.util.ArrayList<>();
+        index.tick(new MachineChunkResidencyIndex.TransitionSink<MachineChunkResidencyIndex.PositionRecord>() {
+            public void dehydrateUnloaded(int dim, long chunk,
+                    java.util.List<MachineChunkResidencyIndex.PositionRecord> records) {
+                fail("Unexpected unload");
+            }
+
+            public boolean reconcileLoaded(int dim, long chunk, MachineChunkResidencyIndex.PositionRecord record) {
+                assertEquals(2L, chunk);
+                loaded.add(dim);
+                return true;
+            }
+        });
+        java.util.Collections.sort(loaded);
+        assertEquals(java.util.Arrays.asList(0, 1), loaded);
+        index.removeIf(record -> true);
+        assertNull(index.get(1, 2L, 2L));
+    }
+
+    @Test
+    void reloadBeforeNextTickRetiresOldMachinesEvenAtTheSameCoordinates() {
+        MachineChunkResidencyIndex<MachineChunkResidencyIndex.PositionRecord> index =
+            new MachineChunkResidencyIndex<>();
+        java.util.List<String> calls = new java.util.ArrayList<>();
+        MachineChunkResidencyIndex.TransitionSink<MachineChunkResidencyIndex.PositionRecord> sink =
+            new MachineChunkResidencyIndex.TransitionSink<MachineChunkResidencyIndex.PositionRecord>() {
+                public void dehydrateUnloaded(int dim, long chunk,
+                        java.util.List<MachineChunkResidencyIndex.PositionRecord> records) {
+                    calls.add("remove " + dim);
+                }
+
+                public boolean reconcileLoaded(int dim, long chunk, MachineChunkResidencyIndex.PositionRecord record) {
+                    calls.add("load " + dim);
+                    return true;
+                }
+            };
+        for (int dim = 0; dim <= 1; dim++) {
+            index.markLoaded(dim, 0);
+            index.put(dim, 0, () -> 42L);
+        }
+        index.markUnloaded(1, 0);
+        index.markLoaded(1, 0);
+        index.tick(sink);
+        index.tick(sink);
+        assertEquals(java.util.Arrays.asList("remove 1", "load 1"), calls);
+        calls.clear();
+        index.clearDimensionResidency(0);
+        index.markLoaded(0, 0);
+        index.tick(sink);
+        assertEquals(java.util.Arrays.asList("remove 0", "load 0"), calls);
+    }
+
+    @Test
+    void reloadKeepsNewReadyEventAndRejectsStaleWorkAtTheSamePosition() {
+        MachineLifecyclePositionIndex<Object> index = new MachineLifecyclePositionIndex<>();
+        Object oldMachine = new Object();
+        Object newMachine = new Object();
+        var ready = MachineLifecyclePositionIndex.Action.READY;
+        long otherDimension = index.submit(0, 42L, oldMachine, ready);
+        long stale = index.submit(1, 42L, oldMachine, ready);
+        index.releaseChunk(1, MachineLifecyclePositionIndex.chunkOf(42L));
+        long current = index.submit(1, 42L, newMachine, ready);
+        assertEquals(-1L, index.submit(1, 42L, newMachine, MachineLifecyclePositionIndex.Action.DISCOVERED));
+        assertEquals(-1L, index.submit(1, 42L, oldMachine, MachineLifecyclePositionIndex.Action.INVALIDATE));
+        assertFalse(index.isCurrent(1, 42L, oldMachine, stale, ready));
+        assertTrue(index.isCurrent(1, 42L, newMachine, current, ready));
+        assertTrue(index.isCurrent(0, 42L, oldMachine, otherDimension, ready));
+    }
+
     @Test
     void topologyChangesAreNotDiscardedAsDuplicateDiscovery() {
         MachineLifecyclePositionIndex<Object> index = new MachineLifecyclePositionIndex<>();

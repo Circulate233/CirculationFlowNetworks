@@ -56,8 +56,7 @@ public class TileEntityHub extends BaseNodeTileEntity<IHubNode> implements IHubN
 
         return isUniquePluginCapability(inventory, slot, capability);
     });
-    private boolean init;
-    private transient NBTTagCompound initNbt;
+    private boolean pluginsBound;
     private transient boolean initialPluginSyncRequested;
 
     private static boolean isUniquePluginCapability(@NotNull CFNInternalInventory inventory, int slot, @NotNull HubPluginCapability<?> capability) {
@@ -102,10 +101,11 @@ public class TileEntityHub extends BaseNodeTileEntity<IHubNode> implements IHubN
     @Override
     protected void onNodeBound(@NotNull IHubNode node) {
         if (node instanceof HubNode hubNode) {
+            if (pluginsBound && hubNode.getPlugins() == getPlugins()) return;
             hubNode.bindPlugins(getPlugins());
         }
         initializeHubPluginState();
-        init = true;
+        pluginsBound = true;
     }
 
     public CFNInternalInventory getPlugins() {
@@ -163,29 +163,9 @@ public class TileEntityHub extends BaseNodeTileEntity<IHubNode> implements IHubN
         super.readFromNBT(nbt);
         plugins.readFromNBT(nbt, "plugins");
 
-        if (!init) {
-            initNbt = nbt;
-            init = true;
-        } else {
+        // First load is handled by onNodeBound. Only live data updates need a refresh here.
+        if (pluginsBound) {
             initializeHubPluginState();
-        }
-    }
-
-    protected void onValidate() {
-        super.onValidate();
-        if (initNbt != null) {
-            initializeHubPluginState();
-            initNbt = null;
-        }
-    }
-
-    @Override
-    @SideOnly(Side.CLIENT)
-    protected void onClientValidate() {
-        super.onClientValidate();
-        if (initNbt != null) {
-            initializeHubPluginState();
-            initNbt = null;
         }
     }
 
@@ -204,10 +184,10 @@ public class TileEntityHub extends BaseNodeTileEntity<IHubNode> implements IHubN
 
     @Override
     public void onChangeInventory(@NotNull CFNInternalInventory inventory, int slot, @NotNull CFNInventoryChangeOperation operation, @NotNull ItemStack oldStack, @NotNull ItemStack newStack) {
-        if (init && world != null && !world.isRemote) {
-            HubPluginStateTracker.saveAllPluginData(getNode(), plugins);
+        if (pluginsBound && world != null && !world.isRemote) {
             HubPluginStateTracker.savePluginData(getNode(), oldStack);
             HubPluginStateTracker.syncInventoryChange(getNode(), oldStack, newStack);
+            HubPluginStateTracker.saveAllPluginData(getNode(), plugins);
             notifyPluginInventoryChanged();
         }
         markDirty();

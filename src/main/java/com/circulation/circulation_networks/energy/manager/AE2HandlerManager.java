@@ -1,7 +1,6 @@
 package com.circulation.circulation_networks.energy.manager;
 
 import appeng.api.networking.energy.IEnergyGrid;
-import appeng.api.networking.energy.IEnergyGridProvider;
 import appeng.tile.networking.TileController;
 import appeng.tile.networking.TileEnergyAcceptor;
 import com.circulation.circulation_networks.api.IEnergyHandler;
@@ -9,7 +8,6 @@ import com.circulation.circulation_networks.api.IEnergyHandlerManager;
 import com.circulation.circulation_networks.energy.handler.AE2BackendHandler;
 import com.circulation.circulation_networks.energy.handler.AE2Handler;
 import com.circulation.circulation_networks.manager.MappedEnergyHandlerProvider;
-import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectMap;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
@@ -44,20 +42,7 @@ public final class AE2HandlerManager implements IEnergyHandlerManager, MappedEne
     public @NotNull IEnergyHandler acquireSharedBackend(IEnergyHandler boundHandler) {
         AE2Handler endpoint = requireEndpoint(boundHandler);
         IEnergyGrid identity = endpoint.backendIdentity();
-        ReferenceSet<IEnergyGridProvider> visited = new ReferenceOpenHashSet<>();
-        ReferenceSet<IEnergyGrid> connectedGrids = new ReferenceOpenHashSet<>();
-        ObjectArrayList<IEnergyGridProvider> queue = new ObjectArrayList<>();
-        queue.add(identity);
-        while (!queue.isEmpty()) {
-            IEnergyGridProvider provider = queue.remove(queue.size() - 1);
-            if (!visited.add(provider)) {
-                continue;
-            }
-            if (provider instanceof IEnergyGrid grid) {
-                connectedGrids.add(grid);
-            }
-            queue.addAll(provider.providers());
-        }
+        ReferenceSet<IEnergyGrid> connectedGrids = endpoint.componentGrids();
         BackendLease lease = findExactComponent(connectedGrids);
         if (lease == null) {
             lease = new BackendLease(new AE2BackendHandler(identity), connectedGrids);
@@ -89,7 +74,10 @@ public final class AE2HandlerManager implements IEnergyHandlerManager, MappedEne
     }
 
     private void removeGridMappings(BackendLease retired) {
-        grids.reference2ObjectEntrySet().removeIf(entry -> entry.getValue() == retired);
+        // A newer component may already have claimed some of these identities.
+        for (var identity : retired.grids) {
+            if (grids.get(identity) == retired) grids.remove(identity);
+        }
     }
 
     private BackendLease findExactComponent(ReferenceSet<IEnergyGrid> component) {

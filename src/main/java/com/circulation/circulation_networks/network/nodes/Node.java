@@ -5,6 +5,7 @@ import com.circulation.circulation_networks.api.node.INode;
 import com.circulation.circulation_networks.api.node.NodeContext;
 import com.circulation.circulation_networks.api.node.NodeType;
 import com.circulation.circulation_networks.manager.MachineBindingIndex;
+import com.circulation.circulation_networks.manager.NetworkManager;
 import com.circulation.circulation_networks.math.Vec3d;
 import com.circulation.circulation_networks.math.Vec3i;
 import it.unimi.dsi.fastutil.objects.Reference2DoubleMap;
@@ -33,6 +34,7 @@ public class Node implements INode {
     private final Vec3d vec3d;
 
     private final WeakReference<World> world;
+    private final boolean clientSide;
 
     private final int dimensionId;
 
@@ -55,7 +57,9 @@ public class Node implements INode {
         this.nodeType = nodeType;
 
         this.dimensionId = nbt.getInteger("dim");
-        this.world = new WeakReference<>((DimensionManager.getWorld((dimensionId))));
+        // Saved server topology may be restored before Forge loads this dimension.
+        this.world = new WeakReference<>(null);
+        this.clientSide = false;
 
         this.pos = BlockPos.fromLong(nbt.getLong("pos"));
         this.vec3d = Vec3d.ofCenter(new Vec3i(pos.getX(), pos.getY(), pos.getZ()));
@@ -71,6 +75,7 @@ public class Node implements INode {
 
         //this.dimensionKey = context.getWorld().dimension().location().toString();
         this.world = new WeakReference<>(context.getWorld());
+        this.clientSide = context.getWorld().isRemote;
         this.pos = context.getPos();
         this.vec3d = Vec3d.ofCenter(new Vec3i(pos.getX(), pos.getY(), pos.getZ()));
         this.linkScope = linkScope;
@@ -134,7 +139,7 @@ public class Node implements INode {
         }
         boolean oldActive = this.active;
         IGrid oldGrid = grid;
-        if (!(getWorld()).isRemote) {
+        if (!clientSide) {
             MachineBindingIndex.INSTANCE.onNodeActiveChanged(this, oldActive, active, oldGrid);
         }
         this.active = active;
@@ -166,17 +171,15 @@ public class Node implements INode {
     }
 
     public @NotNull World getWorld() {
-        var cachedWorld = world.get();
-        if (cachedWorld != null) {
-            return cachedWorld;
+        // A server world can be replaced while a weak reference to the old one is still live.
+        World resolvedWorld = clientSide ? world.get() : DimensionManager.getWorld(dimensionId);
+        if (resolvedWorld == null && !clientSide && !NetworkManager.isServerAvailable()) {
+            resolvedWorld = world.get();
         }
-
-        var resolvedWorld = (DimensionManager.getWorld((dimensionId)));
-
         if (resolvedWorld != null) {
             return resolvedWorld;
         }
-        throw new IllegalStateException("World is null");
+        throw new IllegalStateException("Dimension " + dimensionId + " is not loaded");
     }
 
     @Override
@@ -227,7 +230,7 @@ public class Node implements INode {
         if (oldGrid == grid) {
             return;
         }
-        if (!(getWorld()).isRemote) {
+        if (!clientSide) {
             MachineBindingIndex.INSTANCE.onNodeGridChanged(this, oldGrid, grid);
         }
         this.grid = grid;

@@ -3,6 +3,7 @@ package com.circulation.circulation_networks.energy.handler;
 import appeng.api.networking.IGrid;
 import appeng.api.networking.IGridNode;
 import appeng.api.networking.energy.IEnergyGrid;
+import appeng.api.networking.energy.IEnergyGridProvider;
 import appeng.tile.grid.AENetworkPowerTile;
 import appeng.tile.networking.TileController;
 import appeng.tile.networking.TileEnergyAcceptor;
@@ -13,6 +14,9 @@ import com.circulation.circulation_networks.manager.EnergyHandlerNotReadyExcepti
 import com.circulation.circulation_networks.manager.HandlerBindingPolicy;
 import com.circulation.circulation_networks.manager.HandlerInvalidationSink;
 import com.circulation.circulation_networks.network.nodes.HubNode;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
+import it.unimi.dsi.fastutil.objects.ReferenceSet;
 import net.minecraft.item.ItemStack;
 import net.minecraft.tileentity.TileEntity;
 import org.jetbrains.annotations.Nullable;
@@ -33,12 +37,12 @@ public final class AE2Handler implements IEnergyHandler {
     @Nullable
     private IEnergyGrid backendIdentity;
     @Nullable
-    private IGridNode node;
-    @Nullable
-    private IGrid gridIdentity;
-    @Nullable
     private HandlerInvalidationSink invalidationSink;
     private long activeEpoch = Long.MIN_VALUE;
+    private final ReferenceSet<IEnergyGrid> component = new ReferenceOpenHashSet<>(1);
+    private final ReferenceSet<IEnergyGrid> componentScratch = new ReferenceOpenHashSet<>(1);
+    private final ReferenceSet<IEnergyGridProvider> visited = new ReferenceOpenHashSet<>(2);
+    private final ObjectArrayList<IEnergyGridProvider> queue = new ObjectArrayList<>();
 
     private static IllegalStateException endpointTransferCall() {
         return new IllegalStateException("AE2 endpoint handler cannot be used as a transfer backend");
@@ -70,9 +74,8 @@ public final class AE2Handler implements IEnergyHandler {
         if (grid == null) {
             throw new EnergyHandlerNotReadyException("AE2 endpoint energy-grid cache is not ready");
         }
+        collectComponent(grid, component);
         blockEntity = (AENetworkPowerTile) boundTileEntity;
-        this.node = node;
-        this.gridIdentity = gridIdentity;
         backendIdentity = grid;
         this.invalidationSink = Objects.requireNonNull(invalidationSink, "invalidationSink");
     }
@@ -86,26 +89,45 @@ public final class AE2Handler implements IEnergyHandler {
             throw new IllegalArgumentException("AE2 endpoint epoch must increase: previous " + activeEpoch + ", got " + epoch);
         }
         activeEpoch = epoch;
-        IGridNode boundNode = node;
-        IGrid currentGrid = boundNode == null ? null : boundNode.getGrid();
-        if (currentGrid == null) {
-            gridIdentity = null;
+        // A proxy can replace its node while the old node still reports a live grid.
+        IGridNode currentNode = blockEntity.getProxy().getNode();
+        IGrid currentGrid = currentNode == null ? null : currentNode.getGrid();
+        IEnergyGrid current = currentGrid == null ? null : currentGrid.getCache(IEnergyGrid.class);
+        if (current == null) {
             backendIdentity = null;
             return HandlerTickResult.RETRY_BINDING;
         }
-        if (currentGrid != gridIdentity) {
-            IEnergyGrid current = currentGrid.getCache(IEnergyGrid.class);
-            if (current == null) {
-                gridIdentity = null;
-                backendIdentity = null;
-                return HandlerTickResult.RETRY_BINDING;
-            }
-            gridIdentity = currentGrid;
-            backendIdentity = current;
-            invalidationSink.backendChanged();
-            return HandlerTickResult.STATE_CHANGED;
+        if (current == backendIdentity && component.size() == 1 && current.providers().isEmpty()) {
+            return HandlerTickResult.UNCHANGED;
         }
-        return HandlerTickResult.UNCHANGED;
+        // An energy bridge can split or join without replacing either endpoint's own grid.
+        collectComponent(current, componentScratch);
+        if (current == backendIdentity && component.equals(componentScratch)) {
+            return HandlerTickResult.UNCHANGED;
+        }
+        component.clear();
+        component.addAll(componentScratch);
+        backendIdentity = current;
+        invalidationSink.backendChanged();
+        return HandlerTickResult.STATE_CHANGED;
+    }
+
+    private void collectComponent(IEnergyGrid root, ReferenceSet<IEnergyGrid> destination) {
+        destination.clear();
+        queue.add(root);
+        visited.add(root);
+        try {
+            for (int i = 0; i < queue.size(); i++) {
+                IEnergyGridProvider provider = queue.get(i);
+                if (provider instanceof IEnergyGrid grid) destination.add(grid);
+                for (IEnergyGridProvider next : provider.providers()) {
+                    if (visited.add(next)) queue.add(next);
+                }
+            }
+        } finally {
+            queue.clear();
+            visited.clear();
+        }
     }
 
     @Override
@@ -116,15 +138,19 @@ public final class AE2Handler implements IEnergyHandler {
     @Override
     public void unbindBlockEntity() {
         blockEntity = null;
-        node = null;
-        gridIdentity = null;
         backendIdentity = null;
         invalidationSink = null;
+        component.clear();
+        componentScratch.clear();
         activeEpoch = Long.MIN_VALUE;
     }
 
     public IEnergyGrid backendIdentity() {
         return Objects.requireNonNull(backendIdentity, "AE2 endpoint has no backend identity");
+    }
+
+    public ReferenceSet<IEnergyGrid> componentGrids() {
+        return component;
     }
 
     @Override

@@ -8,6 +8,7 @@ import com.circulation.circulation_networks.api.IGrid;
 import com.circulation.circulation_networks.api.INodeBlockEntity;
 import com.circulation.circulation_networks.api.CFNBlockEntityEx;
 import com.circulation.circulation_networks.api.node.IHubNode;
+import com.circulation.circulation_networks.items.HubChannelPluginData;
 import com.circulation.circulation_networks.api.node.IMachineNode;
 import com.circulation.circulation_networks.api.node.INode;
 import com.circulation.circulation_networks.events.BlockEntityLifeCycleEvent;
@@ -717,6 +718,10 @@ public final class NetworkManager {
 
         if (newNode instanceof IHubNode hub) {
             newNode.getGrid().setHubNode(hub);
+            // The block entity can restore its plugin before this new node has a grid.
+            if (HubChannelPluginData.isComplete(hub.getChannelId(), hub.getChannelName())) {
+                HubChannelManager.INSTANCE.bindHub(hub);
+            }
         }
 
         var players = NodeNetworkRendering.getPlayers(newNode.getGrid());
@@ -1025,7 +1030,8 @@ public final class NetworkManager {
                 continue;
             }
 
-            if (!nbt.hasKey("dim")) continue;
+            // An unavailable mod dimension must not deserialize as an empty, deletable grid.
+            if (!nbt.hasKey("dim") || !DimensionManager.isDimensionRegistered(nbt.getInteger("dim"))) continue;
 
             var grid = Grid.deserialize(nbt);
             if (grid == null) continue;

@@ -1,9 +1,7 @@
 package com.circulation.circulation_networks.packets;
 
 import com.circulation.circulation_networks.api.hub.PermissionMode;
-import com.circulation.circulation_networks.container.ContainerHub;
 import com.circulation.circulation_networks.manager.HubChannelManager;
-import com.circulation.circulation_networks.network.hub.HubCapabilitys;
 import com.circulation.circulation_networks.network.nodes.HubNode;
 import com.circulation.circulation_networks.utils.Packet;
 import io.netty.buffer.ByteBuf;
@@ -39,24 +37,19 @@ public final class CreateHubChannel implements Packet<CreateHubChannel> {
 
     @Override
     public @Nullable IMessage onMessage(CreateHubChannel message, MessageContext ctx) {
-        if (!(ctx.getServerHandler().player.openContainer instanceof ContainerHub containerHub)) {
-            return null;
-        }
-        if (!containerHub.node.hasPluginCapability(HubCapabilitys.CHANNEL_CAPABILITY)) {
-            return null;
-        }
-        if (!containerHub.node.getChannelId().equals(HubNode.EMPTY)
-            && !containerHub.node.canEditPermissions(ctx.getServerHandler().player.getUniqueID())
-            && !HubChannelManager.hasChannelManagementOverride(ctx.getServerHandler().player)) {
-            return null;
-        }
-
-        HubChannelManager.INSTANCE.createChannel(
-            containerHub.node,
-            ctx.getServerHandler().player.getUniqueID(),
-            message.name,
-            PermissionMode.fromId(message.permissionModeId)
-        );
+        HubChannelAction.schedule(ctx, (player, hub) -> {
+            if (!hub.getChannelId().equals(HubNode.EMPTY)
+                && !hub.canEditPermissions(player.getUniqueID())
+                && !HubChannelManager.hasChannelManagementOverride(player)) {
+                return;
+            }
+            HubChannelManager.INSTANCE.createChannel(
+                hub,
+                player.getUniqueID(),
+                message.name,
+                PermissionMode.fromId(message.permissionModeId)
+            );
+        });
         return null;
     }
 }
