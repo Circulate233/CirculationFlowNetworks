@@ -44,7 +44,9 @@ import static com.circulation.circulation_networks.manager.EnergyMachineManager.
 public final class ChargingManager {
 
     public static final ChargingManager INSTANCE = new ChargingManager();
-    private static final boolean loadAccessoryIntegration = ModList.get().isLoaded("curios");
+    private static final class Accessories {
+        private static final boolean LOADED = ModList.get().isLoaded("curios");
+    }
     private static final byte CHARGE_PREF_INVENTORY = 0x01;
     private static final byte CHARGE_PREF_HOTBAR = 0x02;
     private static final byte CHARGE_PREF_MAIN_HAND = 0x04;
@@ -54,6 +56,7 @@ public final class ChargingManager {
     private static final byte CHARGE_PREF_ALL = 0b00111111;
     private final Int2ObjectMap<Long2ObjectMap<ReferenceSet<IChargingNode>>> scopeNode = new Int2ObjectOpenHashMap<>();
     private final Int2ObjectMap<Object2ObjectMap<IChargingNode, LongSet>> nodeScope = new Int2ObjectOpenHashMap<>();
+    private final ReferenceSet<IHubNode> dimensionalHubs = new ReferenceOpenHashSet<>();
     private final Int2ObjectMap<ReferenceSet<IHubNode>> wideAreaHubs = new Int2ObjectOpenHashMap<>();
     private final Reference2ObjectMap<IGrid, ObjectArrayList<EnergyTransferParticipant>> tickChargeTargetsByGrid = new Reference2ObjectOpenHashMap<>();
     private final ObjectArrayList<IGrid> activeChargeTargetGrids = new ObjectArrayList<>();
@@ -113,7 +116,7 @@ public final class ChargingManager {
         if ((preferences & CHARGE_PREF_ARMOR) != 0) {
             collectFromSlots(result, state.armor, 0, state.armor.size(), grid, hubMetadata);
         }
-        if (loadAccessoryIntegration && (preferences & CHARGE_PREF_ACCESSORY) != 0) {
+        if ((preferences & CHARGE_PREF_ACCESSORY) != 0 && Accessories.LOADED) {
             collectAccessory(result, player, grid, hubMetadata);
         }
     }
@@ -224,7 +227,7 @@ public final class ChargingManager {
     }
 
     private static int getDimensionId(INode node) {
-        return node.getWorld().dimension().identifier().hashCode();
+        return EnergyMachineManager.dimensionIndexKey(node.getDimensionId());
     }
 
     @Nullable
@@ -285,7 +288,7 @@ public final class ChargingManager {
                         player.getUUID(), exception);
                 }
             }
-            collectDimensionalChargeTargets(epoch);
+            collectDimensionalChargeTargets();
             transferEnergyToTargets(epoch);
         } finally {
             recycleChargeTargets();
@@ -315,31 +318,17 @@ public final class ChargingManager {
         onlinePlayersVersion = version;
     }
 
-    private void collectDimensionalChargeTargets(long epoch) {
-        LocalParticipantRoutingIndex localRoutes = LocalParticipantRoutingIndex.INSTANCE;
-        for (int index = 0, count = localRoutes.routingGridCount(); index < count; index++) {
-            IGrid grid = localRoutes.routingGridAt(index);
-            if (grid.getParticipantIndex().isRoutingActive()) {
-                collectDimensionalChargeTargetsForGrid(grid);
-            }
-        }
-        ChannelParticipantIndex channels = ChannelParticipantIndex.INSTANCE;
-        for (int index = 0, count = channels.routingChannelCount(); index < count; index++) {
-            ChannelParticipantIndex.ChannelEntry channel = channels.routingChannelAt(index);
-            if (!channel.isRoutingActive() || channel.routingEpoch() != epoch) {
-                continue;
-            }
-            for (int gridIndex = 0, gridCount = channel.gridCount(); gridIndex < gridCount; gridIndex++) {
-                collectDimensionalChargeTargetsForGrid(channel.gridAt(gridIndex));
+    private void collectDimensionalChargeTargets() {
+        if (activePlayerStates.isEmpty() || dimensionalHubs.isEmpty()) return;
+        for (IHubNode hub : dimensionalHubs) {
+            IGrid grid = hub.getGrid();
+            if (grid != null && grid.getHubNode() == hub && hub.isActive()) {
+                collectDimensionalChargeTargetsForGrid(grid, hub);
             }
         }
     }
 
-    private void collectDimensionalChargeTargetsForGrid(IGrid grid) {
-        IHubNode hub = grid.getHubNode();
-        if (hub == null || !hub.isActive() || getChargingPluginScope(hub) != ChargingPluginScope.DIMENSIONAL) {
-            return;
-        }
+    private void collectDimensionalChargeTargetsForGrid(IGrid grid, IHubNode hub) {
         if (!canSupplyCharge(grid)) {
             return;
         }
@@ -500,7 +489,7 @@ public final class ChargingManager {
         if (chargingNode instanceof IHubNode hubNode) {
             var scope = getChargingPluginScope(hubNode);
             if (scope == ChargingPluginScope.WIDE_AREA || scope == ChargingPluginScope.DIMENSIONAL) {
-                addWideAreaHub(hubNode, dimId);
+                addWideAreaHub(hubNode, dimId, scope);
             }
         }
     }
@@ -544,7 +533,8 @@ public final class ChargingManager {
         }
     }
 
-    private void addWideAreaHub(IHubNode hub, int dimId) {
+    private void addWideAreaHub(IHubNode hub, int dimId, ChargingPluginScope scope) {
+        if (scope == ChargingPluginScope.DIMENSIONAL) dimensionalHubs.add(hub);
         ReferenceSet<IHubNode> dimSet = wideAreaHubs.get(dimId);
         if (dimSet == null) {
             dimSet = new ReferenceOpenHashSet<>();
@@ -554,6 +544,7 @@ public final class ChargingManager {
     }
 
     private void removeWideAreaHub(IHubNode hub, int dimId) {
+        dimensionalHubs.remove(hub);
         ReferenceSet<IHubNode> dimSet = wideAreaHubs.get(dimId);
         if (dimSet == null) return;
         dimSet.remove(hub);
@@ -567,7 +558,7 @@ public final class ChargingManager {
         removeWideAreaHub(hub, dimId);
         var scope = getChargingPluginScope(hub);
         if (scope == ChargingPluginScope.WIDE_AREA || scope == ChargingPluginScope.DIMENSIONAL) {
-            addWideAreaHub(hub, dimId);
+            addWideAreaHub(hub, dimId, scope);
         }
     }
 
@@ -584,6 +575,7 @@ public final class ChargingManager {
         scopeNode.clear();
         nodeScope.clear();
         wideAreaHubs.clear();
+        dimensionalHubs.clear();
         recycleChargeTargets();
         tickChargeTargetsByGrid.clear();
         channelTargetsScratch.clear();

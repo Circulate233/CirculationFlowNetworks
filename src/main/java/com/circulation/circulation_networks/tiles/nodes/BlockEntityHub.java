@@ -54,8 +54,7 @@ public class BlockEntityHub extends BaseNodeBlockEntity<IHubNode> implements IHu
 
         return isUniquePluginCapability(inventory, slot, capability);
     });
-    private boolean init;
-    private transient boolean pendingPluginStateInit;
+    private boolean pluginsBound;
     private transient boolean initialPluginSyncRequested;
 
     public BlockEntityHub(@NotNull BlockPos pos, @NotNull BlockState state) {
@@ -88,10 +87,11 @@ public class BlockEntityHub extends BaseNodeBlockEntity<IHubNode> implements IHu
     @Override
     protected void onNodeBound(@NotNull IHubNode node) {
         if (node instanceof HubNode hubNode) {
+            if (pluginsBound && hubNode.getPlugins() == getPlugins()) return;
             hubNode.bindPlugins(getPlugins());
         }
         initializeHubPluginState();
-        init = true;
+        pluginsBound = true;
     }
 
     public CFNInternalInventory getPlugins() {
@@ -118,38 +118,18 @@ public class BlockEntityHub extends BaseNodeBlockEntity<IHubNode> implements IHu
         super.loadAdditional(input);
         input.child("plugins").ifPresent(plugins::deserialize);
 
-        if (!init) {
-            pendingPluginStateInit = true;
-            init = true;
-        } else {
+        // First load is handled by onNodeBound. Only live data updates need a refresh here.
+        if (pluginsBound) {
             initializeHubPluginState();
-        }
-    }
-
-    @Override
-    protected void onServerValidate() {
-        super.onServerValidate();
-        if (pendingPluginStateInit) {
-            initializeHubPluginState();
-            pendingPluginStateInit = false;
-        }
-    }
-
-    @Override
-    protected void onClientValidate() {
-        super.onClientValidate();
-        if (pendingPluginStateInit) {
-            initializeHubPluginState();
-            pendingPluginStateInit = false;
         }
     }
 
     @Override
     public void onChangeInventory(@NotNull CFNInternalInventory inventory, int slot, @NotNull CFNInventoryChangeOperation operation, @NotNull ItemStack oldStack, @NotNull ItemStack newStack) {
-        if (init && level != null && !level.isClientSide()) {
-            HubPluginStateTracker.saveAllPluginData(getNode(), plugins);
+        if (pluginsBound && level != null && !level.isClientSide()) {
             HubPluginStateTracker.savePluginData(getNode(), oldStack);
             HubPluginStateTracker.syncInventoryChange(getNode(), oldStack, newStack);
+            HubPluginStateTracker.saveAllPluginData(getNode(), plugins);
             notifyPluginInventoryChanged();
         }
         setChanged();

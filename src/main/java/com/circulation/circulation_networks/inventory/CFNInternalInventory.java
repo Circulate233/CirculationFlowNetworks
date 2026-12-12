@@ -133,6 +133,12 @@ public class CFNInternalInventory extends ItemStacksResourceHandler implements I
         return this;
     }
 
+    /** Persist an in-place data edit without firing a plugin removal and reinstallation. */
+    public void markStackDataChanged(int slot) {
+        lastKnownStacks[slot] = getStackInSlot(slot).copy();
+        if (host instanceof net.minecraft.world.level.block.entity.BlockEntity blockEntity) blockEntity.setChanged();
+    }
+
     public void setHost(@Nullable CFNInternalInventoryHost host) {
         this.host = host;
     }

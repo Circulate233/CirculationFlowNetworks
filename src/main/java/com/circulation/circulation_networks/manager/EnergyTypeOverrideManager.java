@@ -64,7 +64,7 @@ public final class EnergyTypeOverrideManager {
         long packedPos = pos.asLong();
         IEnergyHandler.EnergyType oldType = overrides.computeIfAbsent(dim, _ -> new Long2ObjectOpenHashMap<>())
             .put(packedPos, type);
-        MachineBindingIndex.INSTANCE.onEnergyTypeOverrideChanged(dim.hashCode(), packedPos, oldType, type);
+        MachineBindingIndex.INSTANCE.onEnergyTypeOverrideChanged(EnergyMachineManager.dimensionIndexKey(dim), packedPos, oldType, type);
         markDirty();
     }
 
@@ -76,7 +76,7 @@ public final class EnergyTypeOverrideManager {
             oldType = dimMap.remove(packedPos);
             if (dimMap.isEmpty()) overrides.remove(dim);
         }
-        MachineBindingIndex.INSTANCE.onEnergyTypeOverrideChanged(dim.hashCode(), packedPos, oldType, null);
+        MachineBindingIndex.INSTANCE.onEnergyTypeOverrideChanged(EnergyMachineManager.dimensionIndexKey(dim), packedPos, oldType, null);
         markDirty();
     }
 

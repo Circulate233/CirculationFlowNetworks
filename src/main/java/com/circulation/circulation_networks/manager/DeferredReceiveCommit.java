@@ -11,6 +11,14 @@ import com.circulation.circulation_networks.api.EnergyAmount;
 public interface DeferredReceiveCommit {
 
     /**
+     * True when zero demand is a normal, short-lived state and this backend needs
+     * to be polled again on the next transfer tick. Failed probes still back off.
+     */
+    default boolean pollWhenFull() {
+        return false;
+    }
+
+    /**
      * Drains the amount accepted logically during the tick but rejected by the
      * physical commit. The result is owned by the caller and must be recycled.
      * Repeated drains without another completed tick return zero.

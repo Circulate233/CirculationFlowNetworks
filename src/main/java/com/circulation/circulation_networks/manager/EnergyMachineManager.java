@@ -112,6 +112,9 @@ public final class EnergyMachineManager {
     private final WarningSnapshotSynchronizer warningSnapshots =
         new WarningSnapshotSynchronizer(WARNING_RANGE_SYNC_INTERVAL_TICKS);
     private final ObjectOpenHashSet<UUID> onlineWarningPlayerIdsScratch = new ObjectOpenHashSet<>();
+    // Lazy, tick-local lookup for rehydration and position events. Do not keep worlds
+    // across ticks, including the unload/reload of a dimension under the same key.
+    private final Int2ObjectMap<Level> lifecycleLevels = new Int2ObjectOpenHashMap<>();
     private final Object lifecycleLock = new Object();
     private final MachineLifecyclePositionIndex<CFNBlockEntityEx> lifecyclePositions =
         new MachineLifecyclePositionIndex<>();
@@ -130,11 +133,11 @@ public final class EnergyMachineManager {
             public boolean reconcileLoaded(int dimensionId,
                                            long chunkCoordinate,
                                            MachinePositionRecord record) {
-                return reconcileLoadedMachinePosition(dimensionId, record);
+                return reconcileLoadedMachinePosition(dimensionId, chunkCoordinate, record);
             }
         };
-    private final ObjectArrayList<LifecycleCommand> lifecycleInbox = new ObjectArrayList<>();
-    private final ObjectArrayList<LifecycleCommand> lifecycleDrain = new ObjectArrayList<>();
+    private ObjectArrayList<LifecycleCommand> lifecycleInbox = new ObjectArrayList<>();
+    private ObjectArrayList<LifecycleCommand> lifecycleDrain = new ObjectArrayList<>();
     private final ReferenceSet<CFNBlockEntityEx> unloadedLifecycleEntities = new ReferenceOpenHashSet<>();
     private final ObjectArrayList<ObjectArrayList<CFNBlockEntityEx>> discoveryThrottleWheel =
         new ObjectArrayList<>(DISCOVERY_THROTTLE_WHEEL_SIZE);
@@ -143,9 +146,9 @@ public final class EnergyMachineManager {
         new Reference2LongOpenHashMap<>();
     private final ObjectArrayList<Runnable> deferredInteractionQueries = new ObjectArrayList<>();
     private final ObjectArrayList<Runnable> deferredInteractionQueryDrain = new ObjectArrayList<>();
-    private final Object2ObjectMap<PositionLifecycleKey, PositionLifecycleCommand> positionLifecycleInbox =
+    private Object2ObjectMap<PositionLifecycleKey, PositionLifecycleCommand> positionLifecycleInbox =
         new Object2ObjectOpenHashMap<>();
-    private final Object2ObjectMap<PositionLifecycleKey, PositionLifecycleCommand> positionLifecycleDrain =
+    private Object2ObjectMap<PositionLifecycleKey, PositionLifecycleCommand> positionLifecycleDrain =
         new Object2ObjectOpenHashMap<>();
     private final PriorityRoleCursor sendCursor = new PriorityRoleCursor();
     private final PriorityRoleCursor receiveCursor = new PriorityRoleCursor();
@@ -178,17 +181,23 @@ public final class EnergyMachineManager {
         return ServerLifecycleHooks.getCurrentServer();
     }
 
+    // Saved topology, overrides and shielders store text. Live machine and chunk
+    // events key their primitive maps by the parsed identifier.
+    static int dimensionIndexKey(String key) {
+        return net.minecraft.resources.Identifier.parse(key).hashCode();
+    }
+
     private static int getDimensionId(Level world) {
         return world.dimension().identifier().hashCode();
     }
 
-    private static Level resolveDimension(MinecraftServer server, int dimensionId) {
-        for (ServerLevel level : server.getAllLevels()) {
-            if (getDimensionId(level) == dimensionId) {
-                return level;
+    private Level resolveDimension(MinecraftServer server, int dimensionId) {
+        if (lifecycleLevels.isEmpty()) {
+            for (ServerLevel level : server.getAllLevels()) {
+                lifecycleLevels.putIfAbsent(getDimensionId(level), level);
             }
         }
-        return null;
+        return lifecycleLevels.get(dimensionId);
     }
 
     private static String getDimensionKey(Level world) {
@@ -276,9 +285,13 @@ public final class EnergyMachineManager {
         boolean routingWindowOpen = false;
         boolean evaluateWarnings;
         try {
-            reconcileMachineChunkResidency();
-            advanceDiscoveryThrottleWheel();
-            loadPositionLifecycle(server);
+            try {
+                reconcileMachineChunkResidency();
+                advanceDiscoveryThrottleWheel();
+                loadPositionLifecycle(server);
+            } finally {
+                lifecycleLevels.clear();
+            }
             loadCache();
             if (interactionEpoch == Long.MAX_VALUE) {
                 throw new IllegalStateException("Machine transfer epoch exhausted");
@@ -376,7 +389,7 @@ public final class EnergyMachineManager {
         for (int index = 0, count = channels.routingChannelCount(); index < count; index++) {
             ChannelParticipantIndex.ChannelEntry channel = channels.routingChannelAt(index);
             try {
-                channels.beginRouting(channel.channelId(), interactionEpoch);
+                channel.beginRouting(interactionEpoch);
             } catch (RuntimeException exception) {
                 CirculationFlowNetworks.LOGGER.error("Failed to open machine routing for channel {}", channel.channelId(), exception);
             }
@@ -470,7 +483,7 @@ public final class EnergyMachineManager {
                 continue;
             }
             try {
-                channels.endRouting(channel.channelId(), interactionEpoch);
+                channel.endRouting(interactionEpoch);
             } catch (RuntimeException exception) {
                 CirculationFlowNetworks.LOGGER.error("Failed to close machine routing for channel {}", channel.channelId(), exception);
             }
@@ -549,6 +562,7 @@ public final class EnergyMachineManager {
         }
         cancelDiscoveryThrottle(blockEntity);
         MachinePositionRecord coldRecord = machineChunkResidency.get(dim, chunkCoord, packedPosition);
+        ReferenceSet<IEnergySupplyNode> retainedNodes = null;
         IEnergyHandlerManager selectedManager = handlerManager;
         if (!explicitOwnerInvalidation && coldRecord != null && coldRecord.ownerManager() != null) {
             selectedManager = selectRegistrationManager(
@@ -564,14 +578,20 @@ public final class EnergyMachineManager {
                     currentRuntime.ownerManager(), currentRuntime.ownerPriority(), handlerManager,
                     explicitOwnerInvalidation
                 );
-                if (selectedManager == currentRuntime.ownerManager() && validCurrentNodes.equals(candidateNodes)) {
-                    rememberMachinePosition(blockEntity, currentRuntime.ownerManager(), false);
-                    return RegistrationResult.ALREADY_REGISTERED;
+                if (!explicitOwnerInvalidation && selectedManager == currentRuntime.ownerManager()
+                    && candidateNodes.containsAll(validCurrentNodes)) {
+                    if (candidateNodes.size() == validCurrentNodes.size()) {
+                        if (coldRecord == null || coldRecord.ownerManager() != selectedManager) {
+                            rememberMachinePosition(blockEntity, selectedManager, false);
+                        }
+                        return RegistrationResult.ALREADY_REGISTERED;
+                    }
+                    retainedNodes = validCurrentNodes;
                 }
             }
         }
         rememberMachinePosition(blockEntity, selectedManager, false);
-        return replaceMachineRegistration(blockEntity, selectedManager, candidateNodes, dim, packedPosition);
+        return updateMachineRegistration(blockEntity, selectedManager, candidateNodes, retainedNodes, dim, packedPosition);
     }
 
     private boolean isDiscoveryThrottled(CFNBlockEntityEx blockEntity) {
@@ -740,40 +760,51 @@ public final class EnergyMachineManager {
         return currentOwner == Objects.requireNonNull(expectedOwner, "expectedOwner");
     }
 
-    private RegistrationResult replaceMachineRegistration(CFNBlockEntityEx blockEntity,
-                                                          IEnergyHandlerManager handlerManager,
-                                                          ReferenceSet<IEnergySupplyNode> candidateNodes,
-                                                          int dimensionId,
-                                                          long packedPosition) {
+    private RegistrationResult updateMachineRegistration(CFNBlockEntityEx blockEntity,
+                                                         IEnergyHandlerManager handlerManager,
+                                                         ReferenceSet<IEnergySupplyNode> candidateNodes,
+                                                         @Nullable ReferenceSet<IEnergySupplyNode> retainedNodes,
+                                                         int dimensionId,
+                                                         long packedPosition) {
         MachineBindingIndex bindingIndex = MachineBindingIndex.INSTANCE;
         boolean transactionOpen = false;
         try {
             evictDisplacedMachineRoute(dimensionId, packedPosition, blockEntity);
             bindingIndex.beginTopologyTransaction();
             transactionOpen = true;
-            removeMachine(blockEntity);
-            MappedEnergyHandlerProvider mappedProvider = handlerManager instanceof MappedEnergyHandlerProvider provider
-                ? provider : null;
-            MachineHandlerRuntime runtime = new MachineHandlerRuntime(
-                blockEntity, Objects.requireNonNull(handlerManager.newBlockEntityInstance(), "Energy handler manager returned null"),
-                mappedProvider, handlerManager, dimensionId, packedPosition
-            );
-            try {
-                blockEntity.cfn_installMachineHandlerRuntime(runtime);
-            } catch (RuntimeException | Error exception) {
-                runtime.unbind();
-                throw exception;
+            ReferenceSet<IEnergySupplyNode> additions = candidateNodes;
+            if (retainedNodes != null) {
+                // Expanding coverage does not replace the physical account, its reserved
+                // energy or the priority order of slots already on the same grid.
+                additions = new ReferenceOpenHashSet<>(candidateNodes);
+                additions.removeAll(retainedNodes);
+            } else {
+                removeMachine(blockEntity);
+                MappedEnergyHandlerProvider mappedProvider = handlerManager instanceof MappedEnergyHandlerProvider provider
+                    ? provider : null;
+                MachineHandlerRuntime runtime = new MachineHandlerRuntime(
+                    blockEntity, Objects.requireNonNull(handlerManager.newBlockEntityInstance(), "Energy handler manager returned null"),
+                    mappedProvider, handlerManager, dimensionId, packedPosition
+                );
+                try {
+                    blockEntity.cfn_installMachineHandlerRuntime(runtime);
+                } catch (RuntimeException | Error exception) {
+                    runtime.unbind();
+                    throw exception;
+                }
             }
-            for (IEnergySupplyNode node : candidateNodes) {
+            for (IEnergySupplyNode node : additions) {
                 attachSupplyNodeToMachine(blockEntity, node);
             }
-            refreshMachineRoute(blockEntity);
+            if (retainedNodes == null) {
+                refreshMachineRoute(blockEntity);
+            }
             if (!isValidMachineRegistration(blockEntity, handlerManager, candidateNodes, dimensionId, packedPosition)) {
                 throw new IllegalStateException("Machine registration transaction did not produce a complete binding");
             }
             transactionOpen = false;
             bindingIndex.endTopologyTransaction();
-            for (IEnergySupplyNode node : candidateNodes) {
+            for (IEnergySupplyNode node : additions) {
                 notifyMachineLink(blockEntity, node, true);
             }
             return RegistrationResult.REGISTERED;
@@ -847,6 +878,9 @@ public final class EnergyMachineManager {
             unindexMachineRoute(route);
         }
         MachineHandlerRuntime runtime = blockEntity.cfn_removeMachineHandlerRuntime();
+        if (supplyNodes == null && connectedNodes == null && route == null && runtime == null) {
+            return;
+        }
 
         if (supplyNodes == null) {
             supplyNodes = new ReferenceOpenHashSet<>();
@@ -959,7 +993,8 @@ public final class EnergyMachineManager {
     private boolean isCurrentBlockEntity(CFNBlockEntityEx blockEntity) {
         var world = blockEntity.cfn_getWorld();
         var position = blockEntity.cfn_getBlockPos();
-        if (world == null || position == null || !ChunkCoordUtils.isChunkLoaded(world, position)) {
+        if (world == null || position == null || blockEntity.cfn_isRemoved()
+            || !ChunkCoordUtils.isChunkLoaded(world, position)) {
             return false;
         }
         Object currentBlockEntity = world.getBlockEntity(position);
@@ -1065,7 +1100,8 @@ public final class EnergyMachineManager {
         ReferenceSet<IEnergySupplyNode> supplyNodes = machineSupplyNodes.get(blockEntity);
         ReferenceSet<INode> legacyNodes = machineGridMap.get(blockEntity);
         if (supplyNodes == null || legacyNodes == null || supplyNodes.size() != expectedNodes.size()
-            || legacyNodes.size() != expectedNodes.size() || !supplyNodes.containsAll(expectedNodes)) {
+            || legacyNodes.size() != expectedNodes.size()
+            || (supplyNodes != expectedNodes && !supplyNodes.containsAll(expectedNodes))) {
             return false;
         }
         for (IEnergySupplyNode node : expectedNodes) {
@@ -1202,9 +1238,10 @@ public final class EnergyMachineManager {
 
     public void addNode(INode node) {
         if (node instanceof IEnergySupplyNode energySupplyNode) {
-            int dimId = getDimensionId(node.getWorld());
+            var world = node.getWorld();
+            int dimId = getDimensionId(world);
             LongSet chunksCovered = indexSupplyNodeScope(energySupplyNode, dimId);
-            bootstrapLoadedChunks(node.getWorld(), chunksCovered);
+            bootstrapLoadedChunks(world, chunksCovered);
         }
     }
 
@@ -1252,6 +1289,7 @@ public final class EnergyMachineManager {
         }
         nodeRescanTicks.put(node, currentTick);
 
+        var world = node.getWorld();
         int nodeX = node.getPos().getX();
         int nodeZ = node.getPos().getZ();
         int range = (int) node.getEnergyScope();
@@ -1262,7 +1300,7 @@ public final class EnergyMachineManager {
 
         for (int cx = minChunkX; cx <= maxChunkX; ++cx) {
             for (int cz = minChunkZ; cz <= maxChunkZ; ++cz) {
-                var chunk = node.getWorld().getChunkSource().getChunkNow(cx, cz);
+                var chunk = world.getChunkSource().getChunkNow(cx, cz);
                 if (chunk == null) {
                     continue;
                 }
@@ -1277,11 +1315,11 @@ public final class EnergyMachineManager {
     void initGrid(Collection<NetworkManager.GridEntry> entries) {
         Reference2ObjectMap<Level, LongSet> bootstrapChunks = new Reference2ObjectOpenHashMap<>();
         for (var entry : entries) {
-            var dim = entry.dimId();
+            int dim = dimensionIndexKey(entry.dimId());
             if (entry.grid().getNodes().isEmpty()) continue;
             for (INode node : entry.grid().getNodes()) {
                 if (!(node instanceof IEnergySupplyNode energySupplyNode)) continue;
-                LongSet chunksCovered = indexSupplyNodeScope(energySupplyNode, dim.hashCode());
+                LongSet chunksCovered = indexSupplyNodeScope(energySupplyNode, dim);
                 LongSet worldChunks = bootstrapChunks.computeIfAbsent(node.getWorld(), ignored -> new LongOpenHashSet());
                 worldChunks.addAll(chunksCovered);
             }
@@ -1318,12 +1356,6 @@ public final class EnergyMachineManager {
         long chunk = ChunkCoordUtils.mergeChunkCoords(chunkX, chunkZ);
         synchronized (lifecycleLock) {
             lifecyclePositions.releaseChunk(dimensionId, chunk, unloadedLifecycleEntities::add);
-            lifecycleInbox.removeIf(command -> command.dimensionId() == dimensionId
-                && MachineLifecyclePositionIndex.chunkOf(command.packedPosition()) == chunk);
-            if (!lifecycleDraining) {
-                lifecycleDrain.removeIf(command -> command.dimensionId() == dimensionId
-                    && MachineLifecyclePositionIndex.chunkOf(command.packedPosition()) == chunk);
-            }
         }
         machineChunkResidency.markUnloaded(dimensionId, chunk);
     }
@@ -1331,8 +1363,6 @@ public final class EnergyMachineManager {
     public void clearDimensionChunkResidency(int dimensionId) {
         synchronized (lifecycleLock) {
             lifecyclePositions.releaseDimension(dimensionId, unloadedLifecycleEntities::add);
-            lifecycleInbox.removeIf(command -> command.dimensionId() == dimensionId);
-            if (!lifecycleDraining) lifecycleDrain.removeIf(command -> command.dimensionId() == dimensionId);
         }
         machineChunkResidency.clearDimensionResidency(dimensionId);
     }
@@ -1394,13 +1424,15 @@ public final class EnergyMachineManager {
     }
 
     private boolean reconcileLoadedMachinePosition(int dimensionId,
+                                                   long chunkCoordinate,
                                                    MachinePositionRecord record) {
         MinecraftServer server = getServer();
         if (server == null) {
             return true;
         }
         var world = resolveDimension(server, dimensionId);
-        if (world == null) {
+        if (world == null || !ChunkCoordUtils.isChunkLoaded(world,
+            (int) (chunkCoordinate >> 32), (int) chunkCoordinate)) {
             return true;
         }
         BlockPos position = blockPosFromLong(record.packedPosition());
@@ -1454,8 +1486,9 @@ public final class EnergyMachineManager {
             if (positionLifecycleInbox.isEmpty()) {
                 return;
             }
-            positionLifecycleDrain.putAll(positionLifecycleInbox);
-            positionLifecycleInbox.clear();
+            var drained = positionLifecycleInbox;
+            positionLifecycleInbox = positionLifecycleDrain;
+            positionLifecycleDrain = drained;
         }
         try {
             for (PositionLifecycleCommand command : positionLifecycleDrain.values()) {
@@ -1465,7 +1498,7 @@ public final class EnergyMachineManager {
                     continue;
                 }
                 var world = resolveDimension(server, command.dimensionId());
-                if (world == null) {
+                if (world == null || !ChunkCoordUtils.isChunkLoaded(world, position)) {
                     retryPositionReady(command);
                     continue;
                 }
@@ -1694,12 +1727,13 @@ public final class EnergyMachineManager {
                 return;
             }
             lifecycleDraining = true;
+            // Unloads release generations in the position index. The current-command check
+            // below discards stale work without scanning both queues for each unloaded chunk.
+            var drained = lifecycleInbox;
+            lifecycleInbox = lifecycleDrain;
+            lifecycleDrain = drained;
         }
         try {
-            synchronized (lifecycleLock) {
-                lifecycleDrain.addAll(lifecycleInbox);
-                lifecycleInbox.clear();
-            }
             for (int index = 0, count = lifecycleDrain.size(); index < count; index++) {
                 LifecycleCommand command = lifecycleDrain.get(index);
                 if (!isCurrentLifecycleCommand(command)) {
@@ -1740,7 +1774,7 @@ public final class EnergyMachineManager {
         }
         if (node instanceof IEnergySupplyNode removedNode) {
             nodeRescanTicks.removeLong(removedNode);
-            int dimId = removedNode.getDimensionId().hashCode();
+            int dimId = dimensionIndexKey(removedNode.getDimensionId());
 
             var nodeScopeMap = nodeScope.get(dimId);
             if (nodeScopeMap == nodeScope.defaultReturnValue()) return;
@@ -2177,25 +2211,15 @@ public final class EnergyMachineManager {
                     receiver.recordMachineInput(value, epoch);
                 }
             }
-            switch (this) {
-                case INTERACTION -> {
-                    if (sender != null) {
-                        sender.recordGridOutput(value, epoch);
-                    }
-                    if (receiver != null) {
-                        receiver.recordGridInput(value, epoch);
-                    }
-                }
-                case EXTRACT -> {
-                    if (sender != null) {
-                        sender.recordGridOutput(value, epoch);
-                    }
-                }
-                case RECEIVE -> {
-                    if (receiver != null) {
-                        receiver.recordGridInput(value, epoch);
-                    }
-                }
+            // Local storage movements count only the storage side. Across grids both
+            // hubs must see the settled flow, including deferred AE2 acceptance.
+            boolean crossesGrids = sender != null && receiver != null
+                && sender.interactionGrid != receiver.interactionGrid;
+            if (sender != null && (this != RECEIVE || crossesGrids)) {
+                sender.recordGridOutput(value, epoch);
+            }
+            if (receiver != null && (this != EXTRACT || crossesGrids)) {
+                receiver.recordGridInput(value, epoch);
             }
         }
 
@@ -2495,7 +2519,6 @@ public final class EnergyMachineManager {
                 throw new IllegalStateException("Machine route cannot be registered in its current state");
             }
             MachineBindingIndex.INSTANCE.registerMachineRoute(dimensionId, packedPosition, this);
-            MachineBindingIndex.INSTANCE.updateMachinePriority(dimensionId, packedPosition, this, priority);
             registered = true;
             if (!machineNode) {
                 ReferenceSet<IEnergySupplyNode> supplyNodes = machineSupplyNodes.get(tileEntity);
@@ -3356,8 +3379,9 @@ public final class EnergyMachineManager {
 
         boolean prepareExtractBudget(long epoch) {
             MachineTransferAccount currentAccount = requireAccount();
-            return currentAccount.sampleBudget(requireRole(), epoch, hubMetadata, blockEntity)
-                && currentAccount.hasRemainingExtract(epoch, hubMetadata);
+            return currentAccount.hasReservedExtract()
+                || currentAccount.sampleBudget(requireRole(), epoch, hubMetadata, blockEntity)
+                    && currentAccount.hasRemainingExtract(epoch, hubMetadata);
         }
 
         boolean prepareReceiveBudget(long epoch) {
@@ -3557,6 +3581,10 @@ public final class EnergyMachineManager {
                     break;
                 }
                 if ((outcome & TRANSFER_SENDER_UNAVAILABLE) != 0) {
+                    // Exact fill of the last receiver needs no further capability probes.
+                    if ((outcome & TRANSFER_RECEIVER_UNAVAILABLE) != 0 && !receiveTraversal.hasRemaining()) {
+                        return;
+                    }
                     sender.hasExtractCandidate(passId, epoch);
                     sender = nextActiveSender(sendTraversal, epoch, passId);
                 }
@@ -3767,6 +3795,10 @@ public final class EnergyMachineManager {
             bucket = null;
             index = 0;
             inUse = false;
+        }
+
+        boolean hasRemaining() {
+            return bucket != null && (index < bucket.participantCount() || bucket.next() != null);
         }
 
         @Nullable
