@@ -245,6 +245,35 @@ public final class PriorityRoleIndex {
         return firstBucket;
     }
 
+    /** Remove a grid from one mirrored priority bucket in a single stable pass.
+     * Repeated identity searches and array shifts are quadratic for a large departing grid. */
+    void removeChannelBucketMembers(GridParticipantIndex grid, Bucket local) {
+        if (membershipScope != ParticipantMembershipScope.CHANNEL) {
+            throw new IllegalStateException("Bulk removal requires a channel index");
+        }
+        Bucket bucket = requireBucket(bucket(local.priority));
+        var participants = bucket.participants;
+        int count = participants.size();
+        int keep = 0;
+        for (int i = 0; i < count; i++) {
+            var participant = participants.get(i);
+            var membership = participant.membership();
+            if (membership.owner() != grid) {
+                if (keep != i) participants.set(keep, participant);
+                keep++;
+                continue;
+            }
+            if (participant.requiresPairMatch()) pairMatchingParticipants--;
+            membership.clearFromRoleIndex(membershipScope, this);
+        }
+        participants.removeElements(keep, count);
+        size -= count - keep;
+        removeBucketIfEmpty(bucket);
+        if (count - keep != local.participantCount()) {
+            throw new IllegalStateException("Channel bucket does not mirror its grid");
+        }
+    }
+
     void clear() {
         ReferenceOpenHashSet<EnergyMachineManager.MachineTransferSlot> participants = new ReferenceOpenHashSet<>(size);
         int participantCount = 0;

@@ -143,6 +143,11 @@ public final class AE2BackendHandler implements IEnergyHandler, DeferredReceiveC
     }
 
     @Override
+    public boolean pollWhenFull() {
+        return demandInitialized;
+    }
+
+    @Override
     public boolean hasUnmetReceiveDemand() {
         requireOpen();
         // One FE is the smallest transferable amount; ignore fractional demand after commit.

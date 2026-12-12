@@ -23,7 +23,6 @@ final class MachineChunkResidencyIndex<R extends MachineChunkResidencyIndex.Posi
 
     private final Int2ObjectMap<LongSet> loadedChunks = new Int2ObjectOpenHashMap<>();
     private final Int2ObjectMap<Long2ObjectMap<Bucket<R>>> machineBuckets = new Int2ObjectOpenHashMap<>();
-    private final ObjectArrayList<Bucket<R>> bucketOrder = new ObjectArrayList<>();
     private final ObjectArrayList<Bucket<R>> residencyCandidates = new ObjectArrayList<>();
     private volatile boolean residencyWorkPending;
 
@@ -46,22 +45,33 @@ final class MachineChunkResidencyIndex<R extends MachineChunkResidencyIndex.Posi
         if (dimensionChunks.isEmpty()) {
             loadedChunks.remove(dimensionId);
         }
-        enqueueResidencyCandidate(dimensionId, chunkCoordinate);
+        Long2ObjectMap<Bucket<R>> buckets = machineBuckets.get(dimensionId);
+        if (buckets != null) markUnloaded(buckets.get(chunkCoordinate));
+    }
+
+    private void markUnloaded(Bucket<R> bucket) {
+        if (bucket != null && bucket.loaded) {
+            // The next load may arrive before tick-pre, even with a different World or TileEntity.
+            bucket.unloadPending = true;
+            enqueueResidencyCandidate(bucket);
+        }
     }
 
     /** Clears primitive residency for a dimension while retaining its cold machine records. */
     public synchronized void clearDimensionResidency(int dimensionId) {
-        if (loadedChunks.remove(dimensionId) == null) {
+        LongSet resident = loadedChunks.remove(dimensionId);
+        if (resident == null) {
             return;
         }
         Long2ObjectMap<Bucket<R>> dimensionBuckets = machineBuckets.get(dimensionId);
         if (dimensionBuckets == null) {
             return;
         }
-        for (Bucket<R> bucket : dimensionBuckets.values()) {
-            if (bucket.loaded) {
-                enqueueResidencyCandidate(bucket);
-            }
+        // A long-running dimension may have far more cold buckets than loaded chunks.
+        if (resident.size() < dimensionBuckets.size()) {
+            for (long chunk : resident) markUnloaded(dimensionBuckets.get(chunk));
+        } else {
+            for (Bucket<R> bucket : dimensionBuckets.values()) markUnloaded(bucket);
         }
     }
 
@@ -81,8 +91,6 @@ final class MachineChunkResidencyIndex<R extends MachineChunkResidencyIndex.Posi
             bucket = new Bucket<>(dimensionId, chunkCoordinate);
             bucket.loaded = isMarkedLoaded(dimensionId, chunkCoordinate);
             dimensionBuckets.put(chunkCoordinate, bucket);
-            bucket.orderIndex = bucketOrder.size();
-            bucketOrder.add(bucket);
         }
         bucket.records.put(record.packedPosition(), record);
     }
@@ -122,21 +130,19 @@ final class MachineChunkResidencyIndex<R extends MachineChunkResidencyIndex.Posi
     /** Removes records that no longer have a retention reason, such as removed node scope. */
     public synchronized void removeIf(Predicate<R> predicate) {
         Objects.requireNonNull(predicate, "predicate");
-        for (int index = bucketOrder.size() - 1; index >= 0; index--) {
-            Bucket<R> bucket = bucketOrder.get(index);
-            bucket.records.values().removeIf(predicate);
-            if (!bucket.records.isEmpty()) {
-                continue;
+        var dimensions = machineBuckets.values().iterator();
+        while (dimensions.hasNext()) {
+            var buckets = dimensions.next();
+            var iterator = buckets.values().iterator();
+            while (iterator.hasNext()) {
+                Bucket<R> bucket = iterator.next();
+                bucket.records.values().removeIf(predicate);
+                if (bucket.records.isEmpty()) {
+                    dropResidencyCandidate(bucket);
+                    iterator.remove();
+                }
             }
-            Long2ObjectMap<Bucket<R>> dimensionBuckets = machineBuckets.get(bucket.dimensionId);
-            if (dimensionBuckets == null || dimensionBuckets.remove(bucket.chunkCoordinate) != bucket) {
-                throw new IllegalStateException("Machine bucket maps diverged during record pruning");
-            }
-            removeBucketOrder(bucket);
-            dropResidencyCandidate(bucket);
-            if (dimensionBuckets.isEmpty()) {
-                machineBuckets.remove(bucket.dimensionId);
-            }
+            if (buckets.isEmpty()) dimensions.remove();
         }
     }
 
@@ -160,15 +166,20 @@ final class MachineChunkResidencyIndex<R extends MachineChunkResidencyIndex.Posi
                 bucket.candidateIndex = -1;
                 LongSet dimensionResidency = loadedChunks.get(bucket.dimensionId);
                 boolean loaded = dimensionResidency != null && dimensionResidency.contains(bucket.chunkCoordinate);
-                if (loaded == bucket.loaded) {
+                if (!bucket.unloadPending && loaded == bucket.loaded) {
                     continue;
                 }
                 if (transitions == null) {
                     transitions = new ObjectArrayList<>();
                 }
-                transitions.add(new Transition<>(
-                    bucket.dimensionId, bucket.chunkCoordinate, loaded, new ObjectArrayList<>(bucket.records.values())
-                ));
+                List<R> records = new ObjectArrayList<>(bucket.records.values());
+                if (bucket.unloadPending) {
+                    transitions.add(new Transition<>(bucket.dimensionId, bucket.chunkCoordinate, false, records));
+                    bucket.unloadPending = false;
+                }
+                if (loaded) {
+                    transitions.add(new Transition<>(bucket.dimensionId, bucket.chunkCoordinate, true, records));
+                }
                 bucket.loaded = loaded;
             }
             residencyCandidates.clear();
@@ -197,12 +208,6 @@ final class MachineChunkResidencyIndex<R extends MachineChunkResidencyIndex.Posi
     public synchronized void clear() {
         loadedChunks.clear();
         machineBuckets.clear();
-        for (int index = 0; index < bucketOrder.size(); index++) {
-            Bucket<R> bucket = bucketOrder.get(index);
-            bucket.orderIndex = -1;
-            bucket.candidateIndex = -1;
-        }
-        bucketOrder.clear();
         residencyCandidates.clear();
         residencyWorkPending = false;
     }
@@ -247,27 +252,11 @@ final class MachineChunkResidencyIndex<R extends MachineChunkResidencyIndex.Posi
         if (!bucket.records.isEmpty()) {
             return;
         }
-        removeBucketOrder(bucket);
         dropResidencyCandidate(bucket);
         dimensionBuckets.remove(chunkCoordinate);
         if (dimensionBuckets.isEmpty()) {
             machineBuckets.remove(dimensionId);
         }
-    }
-
-    private void removeBucketOrder(Bucket<R> bucket) {
-        int orderIndex = bucket.orderIndex;
-        if (orderIndex < 0 || orderIndex >= bucketOrder.size() || bucketOrder.get(orderIndex) != bucket) {
-            throw new IllegalStateException("Machine bucket is missing from stable iteration order");
-        }
-        bucket.orderIndex = -1;
-        int lastIndex = bucketOrder.size() - 1;
-        if (orderIndex != lastIndex) {
-            Bucket<R> moved = bucketOrder.get(lastIndex);
-            bucketOrder.set(orderIndex, moved);
-            moved.orderIndex = orderIndex;
-        }
-        bucketOrder.remove(lastIndex);
     }
 
     /** Lightweight record contract required for position-keyed cold storage. */
@@ -296,7 +285,7 @@ final class MachineChunkResidencyIndex<R extends MachineChunkResidencyIndex.Posi
         private final long chunkCoordinate;
         private final Long2ObjectMap<R> records = new Long2ObjectOpenHashMap<>();
         private boolean loaded;
-        private int orderIndex = -1;
+        private boolean unloadPending;
         private int candidateIndex = -1;
 
         private Bucket(int dimensionId, long chunkCoordinate) {

@@ -14,6 +14,7 @@ import com.circulation.circulation_networks.api.hub.PermissionSnapshotEntry;
 import com.circulation.circulation_networks.api.hub.PermissionSnapshotList;
 import com.circulation.circulation_networks.api.node.IHubNode;
 import com.circulation.circulation_networks.events.BlockEntityLifeCycleEvent;
+import com.circulation.circulation_networks.inventory.CFNInternalInventory;
 import com.circulation.circulation_networks.items.HubChannelPluginData;
 import com.circulation.circulation_networks.network.hub.HubCapabilitys;
 import com.circulation.circulation_networks.network.hub.HubChannel;
@@ -283,13 +284,12 @@ public final class HubChannelManager {
         }
 
         unregister(hub);
-        applyChannelToHub(hub, channel);
+        syncHubFromChannel(hub, channel);
         IGrid grid = hub.getGrid();
         if (grid != null) {
             channel.addGrid(grid);
         }
         updateHubChannelBinding(hub, channelId);
-        persistChannelPluginData(hub);
         return true;
     }
 
@@ -314,7 +314,7 @@ public final class HubChannelManager {
             Object2ObjectMaps.emptyMap()
         );
         channels.put(channel.getChannelId(), channel);
-        applyChannelToHub(hub, channel);
+        syncHubFromChannel(hub, channel);
         IGrid grid = hub.getGrid();
         if (grid != null) {
             channel.addGrid(grid);
@@ -558,13 +558,9 @@ public final class HubChannelManager {
         persistChannelPluginData(hub);
     }
 
-    private void applyChannelToHub(IHubNode hub, HubChannel channel) {
-        syncHubFromChannel(hub, channel);
-    }
-
     private void syncBoundHubs(HubChannel channel) {
         for (IHubNode boundHub : getBoundHubs(channel.getChannelId())) {
-            applyChannelToHub(boundHub, channel);
+            syncHubFromChannel(boundHub, channel);
         }
     }
 
@@ -674,7 +670,9 @@ public final class HubChannelManager {
             if (plugin.getCapability() != HubCapabilitys.CHANNEL_CAPABILITY) {
                 continue;
             }
+            if (channelInfo.equals(HubChannelPluginData.getChannelInfo(stack))) return;
             HubCapabilitys.CHANNEL_CAPABILITY.saveData(channelInfo, stack);
+            if (plugins instanceof CFNInternalInventory inventory) inventory.markStackDataChanged(slot);
             break;
         }
     }
