@@ -75,8 +75,6 @@ public final class MachineBindingIndex {
     private final Reference2ObjectOpenHashMap<CFNBlockEntityEx, Binding> handlerBindings = new Reference2ObjectOpenHashMap<>();
     private final Reference2ObjectOpenHashMap<INode, NodeRecord> nodes = new Reference2ObjectOpenHashMap<>();
     private final Int2ObjectOpenHashMap<Long2ObjectOpenHashMap<ReferenceOpenHashSet<NodeRecord>>> nodesByPosition = new Int2ObjectOpenHashMap<>();
-    private final Int2ObjectOpenHashMap<Long2ObjectOpenHashMap<ReferenceOpenHashSet<NodeRecord>>> nodesByChunk = new Int2ObjectOpenHashMap<>();
-    private final Reference2ObjectOpenHashMap<IGrid, ReferenceOpenHashSet<NodeRecord>> nodesByGrid = new Reference2ObjectOpenHashMap<>();
     private final Reference2ObjectOpenHashMap<Route, RouteEntry> routes = new Reference2ObjectOpenHashMap<>();
     private final Int2ObjectOpenHashMap<Long2ObjectOpenHashMap<MachineRouteEntry>> machineRoutes = new Int2ObjectOpenHashMap<>();
     private final Int2ObjectOpenHashMap<Long2ObjectOpenHashMap<ObjectArrayList<MachineRouteEntry>>> machineRoutesByChunk =
@@ -699,7 +697,7 @@ public final class MachineBindingIndex {
         if (wasTracked && nodeRecord.grid != oldGrid) {
             throw new IllegalStateException("Node grid change does not match the registered old grid");
         }
-        updateGrid(nodeRecord, newGrid);
+        nodeRecord.grid = newGrid;
         if (node instanceof IHubNode hub) {
             if (oldGrid != null) {
                 queueChannelBinding(oldGrid, HubNode.EMPTY);
@@ -710,6 +708,7 @@ public final class MachineBindingIndex {
         }
         enqueueNode(nodeRecord);
         enqueueMachineRoute(nodeRecord.dimensionId, nodeRecord.packedPosition);
+        releaseDetachedNode(nodeRecord);
     }
 
     void updateMachinePriority(int dimensionId, long packedPosition, Route expectedRoute, int priority) {
@@ -737,7 +736,7 @@ public final class MachineBindingIndex {
         if (nodeRecord == null) {
             nodeRecord = nodeRecord(node);
         }
-        updateGrid(nodeRecord, grid);
+        nodeRecord.grid = grid;
         if (wasTracked && nodeRecord.active != oldActive) {
             throw new IllegalStateException("Node activity change does not match the registered old state");
         }
@@ -747,6 +746,7 @@ public final class MachineBindingIndex {
         }
         enqueueNode(nodeRecord);
         enqueueMachineRoute(nodeRecord.dimensionId, nodeRecord.packedPosition);
+        releaseDetachedNode(nodeRecord);
     }
 
     public void onHubChannelBindingChanged(IHubNode hub, UUID oldChannelId, UUID newChannelId) {
@@ -756,12 +756,12 @@ public final class MachineBindingIndex {
         if (oldChannelId.equals(newChannelId)) {
             return;
         }
+        // A channel change only moves the grid's participants. Supply edges still point
+        // at the same grid and do not need to be queued for another refresh.
         IGrid grid = hub.getGrid();
         if (grid != null) {
-            NodeRecord record = nodeRecord(hub);
-            queueChannelBinding(grid, record.active ? newChannelId : HubNode.EMPTY);
+            queueChannelBinding(grid, nodeRecord(hub).active ? newChannelId : HubNode.EMPTY);
         }
-        enqueueNode(nodeRecord(hub));
     }
 
     public void onEnergyTypeOverrideChanged(int dimensionId,
@@ -866,8 +866,6 @@ public final class MachineBindingIndex {
         channelBindings.clear();
         nodes.clear();
         nodesByPosition.clear();
-        nodesByChunk.clear();
-        nodesByGrid.clear();
 
         RuntimeException failure = null;
         Error fatal = null;
@@ -1027,22 +1025,11 @@ public final class MachineBindingIndex {
             return nodeRecord;
         }
         BlockPos position = node.getPos();
-        nodeRecord = new NodeRecord(node, node.getDimensionId().hashCode(), position.asLong(), position.getX() >> 4,
-            position.getZ() >> 4, node.isActive(), node.getGrid());
+        nodeRecord = new NodeRecord(node, EnergyMachineManager.dimensionIndexKey(node.getDimensionId()), position.asLong(),
+            node.isActive(), node.getGrid());
         nodes.put(node, nodeRecord);
         addNodePosition(nodeRecord);
-        addNodeChunk(nodeRecord);
-        addNodeGrid(nodeRecord);
         return nodeRecord;
-    }
-
-    private void updateGrid(NodeRecord nodeRecord, @Nullable IGrid newGrid) {
-        if (nodeRecord.grid == newGrid) {
-            return;
-        }
-        removeNodeGrid(nodeRecord);
-        nodeRecord.grid = newGrid;
-        addNodeGrid(nodeRecord);
     }
 
     private void addNodePosition(NodeRecord nodeRecord) {
@@ -1051,30 +1038,14 @@ public final class MachineBindingIndex {
                        .add(nodeRecord);
     }
 
-    private void addNodeChunk(NodeRecord nodeRecord) {
-        nodesByChunk.computeIfAbsent(nodeRecord.dimensionId, ignored -> new Long2ObjectOpenHashMap<>())
-                    .computeIfAbsent(chunkKey(nodeRecord.chunkX, nodeRecord.chunkZ), ignored -> new ReferenceOpenHashSet<>())
-                    .add(nodeRecord);
-    }
-
-    private void addNodeGrid(NodeRecord nodeRecord) {
-        if (nodeRecord.grid != null) {
-            nodesByGrid.computeIfAbsent(nodeRecord.grid, ignored -> new ReferenceOpenHashSet<>()).add(nodeRecord);
-        }
-    }
-
-    private void removeNodeGrid(NodeRecord nodeRecord) {
-        if (nodeRecord.grid == null) {
-            return;
-        }
-        ReferenceOpenHashSet<NodeRecord> gridNodes = nodesByGrid.get(nodeRecord.grid);
-        if (gridNodes == null) {
-            throw new IllegalStateException("Node grid index is inconsistent");
-        }
-        gridNodes.remove(nodeRecord);
-        if (gridNodes.isEmpty()) {
-            nodesByGrid.remove(nodeRecord.grid);
-        }
+    private void releaseDetachedNode(NodeRecord record) {
+        if (record.active || record.grid != null || !record.routes.isEmpty()) return;
+        nodes.remove(record.node);
+        var positions = nodesByPosition.get(record.dimensionId);
+        var records = positions.get(record.packedPosition);
+        records.remove(record);
+        if (records.isEmpty()) positions.remove(record.packedPosition);
+        if (positions.isEmpty()) nodesByPosition.remove(record.dimensionId);
     }
 
     private void enqueuePosition(int dimensionId, long packedPosition) {
@@ -1266,7 +1237,6 @@ public final class MachineBindingIndex {
     private void commitPendingChannelBindings() {
         for (int index = 0; index < pendingChannelBindings.size(); index++) {
             PendingChannelBinding entry = pendingChannelBindings.get(index);
-            entry.queued = false;
             IGrid grid = entry.grid;
             UUID desiredChannelId = entry.desiredChannelId;
             UUID currentChannelId = grid.getParticipantIndex().channelId();
@@ -1275,6 +1245,7 @@ public final class MachineBindingIndex {
                 currentChannelId == null ? HubNode.EMPTY : currentChannelId,
                 desiredChannelId
             );
+            channelBindings.remove(grid);
         }
         pendingChannelBindings.clear();
     }
@@ -1436,12 +1407,15 @@ public final class MachineBindingIndex {
     private void queueChannelBinding(IGrid grid, UUID channelId) {
         Objects.requireNonNull(grid, "grid");
         Objects.requireNonNull(channelId, "channelId");
-        PendingChannelBinding binding = channelBindings.computeIfAbsent(grid, PendingChannelBinding::new);
-        binding.desiredChannelId = channelId;
-        if (!binding.queued) {
-            binding.queued = true;
+        PendingChannelBinding binding = channelBindings.get(grid);
+        if (binding == null) {
+            UUID current = grid.getParticipantIndex().channelId();
+            if (channelId.equals(current == null ? HubNode.EMPTY : current)) return;
+            binding = new PendingChannelBinding(grid);
+            channelBindings.put(grid, binding);
             pendingChannelBindings.add(binding);
         }
+        binding.desiredChannelId = channelId;
     }
 
     private void classify(Binding binding) {
@@ -2492,7 +2466,6 @@ public final class MachineBindingIndex {
 
         private final IGrid grid;
         private UUID desiredChannelId;
-        private boolean queued;
 
         private PendingChannelBinding(IGrid grid) {
             this.grid = grid;
@@ -2505,8 +2478,6 @@ public final class MachineBindingIndex {
         private final INode node;
         private final int dimensionId;
         private final long packedPosition;
-        private final int chunkX;
-        private final int chunkZ;
         private final ReferenceOpenHashSet<RouteEntry> routes = new ReferenceOpenHashSet<>();
         private boolean active;
         @Nullable
@@ -2515,15 +2486,11 @@ public final class MachineBindingIndex {
         private NodeRecord(INode node,
                            int dimensionId,
                            long packedPosition,
-                           int chunkX,
-                           int chunkZ,
                            boolean active,
                            @Nullable IGrid grid) {
             this.node = node;
             this.dimensionId = dimensionId;
             this.packedPosition = packedPosition;
-            this.chunkX = chunkX;
-            this.chunkZ = chunkZ;
             this.active = active;
             this.grid = grid;
         }
@@ -2560,6 +2527,7 @@ public final class MachineBindingIndex {
             retryDeferred = false;
             refreshQueued = false;
             node.routes.remove(this);
+            owner.releaseDetachedNode(node);
             owner.routes.remove(route);
             owner.removeRoute(this);
             closeRoute();

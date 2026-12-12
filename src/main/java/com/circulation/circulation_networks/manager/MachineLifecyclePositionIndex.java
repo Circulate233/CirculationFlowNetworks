@@ -25,8 +25,10 @@ final class MachineLifecyclePositionIndex<T> {
             && (state == null || state.identity != identity || state.phase == Phase.INVALIDATING)) {
             return -1L;
         }
+        // Cold-position reconciliation runs after chunk callbacks. Its delayed discovery must
+        // not supersede a ready machine or a topology update already queued for this tick.
         if (action == Action.DISCOVERED && state != null && state.identity == identity
-            && state.phase == Phase.APPLIED) {
+            && (state.phase == Phase.APPLIED || state.phase == Phase.PENDING)) {
             return -1L;
         }
         if (state != null && state.identity == identity && state.phase == Phase.PENDING
