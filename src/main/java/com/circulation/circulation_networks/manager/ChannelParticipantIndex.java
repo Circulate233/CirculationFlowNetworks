@@ -245,8 +245,11 @@ public final class ChannelParticipantIndex {
         ChannelEntry entry = requireChannel(channelId);
         entry.validateGridRemoval(grid);
         try {
-            removeMirroredGrid(entry, grid);
-            grid.getParticipantIndex().clearChannelBinding(channelId);
+            GridParticipantIndex local = grid.getParticipantIndex();
+            removeGridRole(local, local.send(), entry.send);
+            removeGridRole(local, local.storage(), entry.storage);
+            removeGridRole(local, local.receive(), entry.receive);
+            local.clearChannelBinding(channelId);
         } catch (RuntimeException exception) {
             restoreMirroredGrid(entry, grid, exception);
             throw exception;
@@ -289,6 +292,13 @@ public final class ChannelParticipantIndex {
         }
     }
 
+    private void removeGridRole(GridParticipantIndex grid, PriorityRoleIndex local, PriorityRoleIndex channel) {
+        for (PriorityRoleIndex.Bucket bucket = local.firstBucket(); bucket != null; bucket = bucket.next()) {
+            channel.removeChannelBucketMembers(grid, bucket);
+        }
+    }
+
+    // An interrupted addition may have mirrored only a prefix of a bucket.
     private void removeMirroredGrid(ChannelEntry entry, IGrid grid) {
         removeMirroredRole(entry, grid.getParticipantIndex().send());
         removeMirroredRole(entry, grid.getParticipantIndex().storage());
@@ -319,9 +329,6 @@ public final class ChannelParticipantIndex {
     private void validateGridMigration(IGrid grid, ChannelEntry source, ChannelEntry destination) {
         if (grid.getParticipantIndex().isRoutingActive()) {
             throw new IllegalStateException("Cannot migrate grid channel membership while local routing is active");
-        }
-        if (source != null) {
-            source.validateGridRemoval(grid);
         }
         if (destination != null) {
             destination.validateGridMigrationTarget(grid, source);
@@ -417,7 +424,7 @@ public final class ChannelParticipantIndex {
             return routingEpoch;
         }
 
-        private void beginRouting(long epoch) {
+        void beginRouting(long epoch) {
             if (routingActive && routingEpoch != epoch) {
                 throw new IllegalStateException("Channel routing is already active for another epoch");
             }
@@ -425,7 +432,7 @@ public final class ChannelParticipantIndex {
             routingEpoch = epoch;
         }
 
-        private void endRouting(long epoch) {
+        void endRouting(long epoch) {
             if (!routingActive || routingEpoch != epoch) {
                 throw new IllegalStateException("Channel routing epoch does not match the active epoch");
             }

@@ -110,9 +110,13 @@ final class MachineTransferAccount {
         return !closed && settledEpoch == epoch;
     }
 
+    boolean hasReservedExtract() {
+        return reservedExtract.compareTo(deferredExtract) > 0;
+    }
+
     public boolean hasRemainingExtract(long epoch, @Nullable HubNode.HubMetadata metadata) {
         requireEpoch(epoch);
-        if (reservedExtract.compareTo(deferredExtract) > 0) {
+        if (hasReservedExtract()) {
             return true;
         }
         initializeExtract(epoch, metadata);
@@ -164,7 +168,7 @@ final class MachineTransferAccount {
         if (exhaustedExtractPassId == passId) {
             return false;
         }
-        if (reservedExtract.compareTo(deferredExtract) > 0) {
+        if (hasReservedExtract()) {
             return true;
         }
         if (!sampleBudget(role, epoch, metadata, blockEntity)) {
@@ -213,7 +217,10 @@ final class MachineTransferAccount {
             warningKnown = true;
             warningMissing = false;
         }
-        if (valid) {
+        // A full, continuously powered network may draw again next tick. Keep the
+        // current budget at zero, but do not suspend its shared endpoints.
+        if (valid || (physicalRole == IEnergyHandler.EnergyType.RECEIVE
+            && handler instanceof DeferredReceiveCommit deferred && deferred.pollWhenFull())) {
             if (blockEntity.cfn_getEnergyLastThrottleTimer() != 0) {
                 lease.reportBudgetSuccess(blockEntity);
             }

@@ -24,6 +24,9 @@ public final class HubPluginStateTracker {
         for (ItemStack stack : plugins) {
             installPlugin(hubNode, stack);
         }
+        if (hubNode.getGrid() != null) {
+            ChargingManager.INSTANCE.refreshWideAreaState(hubNode);
+        }
     }
 
     public static void syncInventoryChange(IHubNode node, ItemStack oldStack, ItemStack newStack) {
@@ -100,7 +103,10 @@ public final class HubPluginStateTracker {
 
         node.removePluginData(capability);
         if (capability == HubCapabilitys.CHANNEL_CAPABILITY) {
-            HubChannelManager.INSTANCE.unregister(node);
+            // Client inventory sync and a newly created hub have no server grid yet.
+            if (node.getGrid() != null) {
+                HubChannelManager.INSTANCE.unregister(node);
+            }
             node.clearChannelBinding();
         }
     }

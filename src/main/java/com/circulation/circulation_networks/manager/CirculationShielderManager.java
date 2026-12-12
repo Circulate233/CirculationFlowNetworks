@@ -202,11 +202,11 @@ public final class CirculationShielderManager {
         LongSet currentPositions = snapshotCoveredNodePositions(dimId, currentSnapshot);
         LongSet added = difference(currentPositions, previousPositions);
         LongSet removed = difference(previousPositions, currentPositions);
-        MachineBindingIndex.INSTANCE.onShielderCoverageChanged(dimId.hashCode(), added, removed);
+        MachineBindingIndex.INSTANCE.onShielderCoverageChanged(EnergyMachineManager.dimensionIndexKey(dimId), added, removed);
         LongSet affectedChunks = new LongOpenHashSet();
         if (previousSnapshot != null) affectedChunks.addAll(previousSnapshot.coveredChunks);
         if (currentSnapshot != null) affectedChunks.addAll(currentSnapshot.coveredChunks);
-        MachineBindingIndex.INSTANCE.onMachineShielderChunksChanged(dimId.hashCode(), affectedChunks);
+        MachineBindingIndex.INSTANCE.onMachineShielderChunksChanged(EnergyMachineManager.dimensionIndexKey(dimId), affectedChunks);
     }
 
     private static LongSet snapshotCoveredNodePositions(String dimId, ActiveShielderSnapshot snapshot) {

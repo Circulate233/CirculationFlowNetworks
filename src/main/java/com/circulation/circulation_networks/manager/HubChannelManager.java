@@ -149,7 +149,9 @@ public final class HubChannelManager {
             if (plugin.getCapability() != HubCapabilitys.CHANNEL_CAPABILITY) {
                 continue;
             }
+            if (channelInfo.equals(HubChannelPluginData.getChannelInfo(stack))) return;
             HubCapabilitys.CHANNEL_CAPABILITY.saveData(channelInfo, stack);
+            plugins.markStackDataChanged(slot);
             break;
         }
     }
@@ -347,13 +349,12 @@ public final class HubChannelManager {
         }
 
         unregister(hub);
-        applyChannelToHub(hub, channel);
+        syncHubFromChannel(hub, channel);
         IGrid grid = hub.getGrid();
         if (grid != null) {
             channel.addGrid(grid);
         }
         updateHubChannelBinding(hub, channelId);
-        persistChannelPluginData(hub);
         return true;
     }
 
@@ -379,7 +380,7 @@ public final class HubChannelManager {
             Object2ObjectMaps.emptyMap()
         );
         channels.put(channel.getChannelId(), channel);
-        applyChannelToHub(hub, channel);
+        syncHubFromChannel(hub, channel);
         IGrid grid = hub.getGrid();
         if (grid != null) {
             channel.addGrid(grid);
@@ -623,13 +624,9 @@ public final class HubChannelManager {
         persistChannelPluginData(hub);
     }
 
-    private void applyChannelToHub(IHubNode hub, HubChannel channel) {
-        syncHubFromChannel(hub, channel);
-    }
-
     private void syncBoundHubs(HubChannel channel) {
         for (IHubNode boundHub : getBoundHubs(channel.getChannelId())) {
-            applyChannelToHub(boundHub, channel);
+            syncHubFromChannel(boundHub, channel);
         }
     }
 
