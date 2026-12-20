@@ -29,6 +29,7 @@ import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.neoforge.network.PacketDistributor;
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
+import net.neoforged.neoforge.network.registration.HandlerThread;
 import net.neoforged.neoforge.network.registration.PayloadRegistrar;
 
 public final class CFNNetwork {
@@ -56,7 +57,8 @@ public final class CFNNetwork {
 
         registerPlayToClient(registrar, SpoceRendering.class);
         registerPlayToClient(registrar, NodeNetworkRendering.class);
-        registerPlayToClient(registrar, EnergyWarningRendering.class);
+        // Let disabled clients discard snapshots without scheduling a main-thread handler.
+        registerPlayToClient(registrar.executesOn(HandlerThread.NETWORK), EnergyWarningRendering.class);
         registerPlayToClient(registrar, ConfigOverrideRendering.class);
         registerPlayToClient(registrar, ConfiguratorInteractionReport.class);
         registerPlayToClient(registrar, ContainerValueConfig.class);

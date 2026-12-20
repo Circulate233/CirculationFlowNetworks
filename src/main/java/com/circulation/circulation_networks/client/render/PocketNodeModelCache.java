@@ -54,6 +54,7 @@ public final class PocketNodeModelCache {
     }
 
     public static void clear() {
+        PocketNodeBatch.clear();
         BAKED_MODELS.clear();
     }
 

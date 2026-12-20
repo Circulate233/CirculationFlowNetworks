@@ -28,6 +28,7 @@ public final class CFNConfig {
     private static final ModConfigSpec.DoubleValue HUB_LINK_SCOPE;
     private static final ModConfigSpec.IntValue SHIELDER_MAX_SCOPE;
     private static final ModConfigSpec.BooleanValue ANIMATED_SPECIAL_MODELS;
+    private static final ModConfigSpec.BooleanValue ENERGY_WARNING_ICONS;
     public static String[] classNames = new String[0];
     public static String[] supplyClassNames = new String[0];
     public static String defaultEnergyUnitDisplay = "FE";
@@ -80,6 +81,10 @@ public final class CFNConfig {
 
         builder.push("Rendering");
         ANIMATED_SPECIAL_MODELS = builder.comment("Enable animated models for relay nodes and node pedestals").define("animatedSpecialModels", true);
+        ENERGY_WARNING_ICONS = builder.comment(
+            "Show low-power icons above machines. Disabling this on the client ignores warning packets.",
+            "Disabling it on the server skips warning checks and stops sending warning packets to all players."
+        ).define("energyWarningIcons", true);
         builder.pop();
 
         builder.pop();
@@ -117,6 +122,7 @@ public final class CFNConfig {
         NODE.hub.linkScope = HUB_LINK_SCOPE.get();
         SHIELDER.maxScope = SHIELDER_MAX_SCOPE.get();
         NODE.rendering.animatedSpecialModels = ANIMATED_SPECIAL_MODELS.get();
+        NODE.rendering.energyWarningIcons = ENERGY_WARNING_ICONS.get();
     }
 
     public static class Node {
@@ -148,6 +154,7 @@ public final class CFNConfig {
 
         public static class RenderingConfig {
             public boolean animatedSpecialModels = true;
+            public volatile boolean energyWarningIcons = true;
         }
     }
 
