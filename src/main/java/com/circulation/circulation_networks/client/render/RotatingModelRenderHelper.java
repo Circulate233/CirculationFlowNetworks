@@ -111,6 +111,8 @@ public final class RotatingModelRenderHelper {
         NO_DIFFUSE_MODELS.clear();
         NO_DIFFUSE_QUAD_LISTS.clear();
         NO_DIFFUSE_QUADS.clear();
+        PocketNodeBatch.clear();
+        OverlayInstances.clear();
         NodeInstanceBatch.clear();
         BRIGHT_VERTICES.clear();
         LIT_VERTICES.clear();

@@ -1,5 +1,6 @@
 package com.circulation.circulation_networks.packets;
 
+import com.circulation.circulation_networks.CFNConfig;
 import com.circulation.circulation_networks.handlers.EnergyWarningRenderingHandler;
 import com.circulation.circulation_networks.utils.Packet;
 import io.netty.buffer.ByteBuf;
@@ -34,6 +35,12 @@ public final class EnergyWarningRendering implements Packet<EnergyWarningRenderi
 
     @Override
     public void fromBytes(ByteBuf buf) {
+        if (!CFNConfig.NODE.rendering.energyWarningIcons) {
+            // This message is client-bound only. Consume its frame without allocating a snapshot.
+            buf.skipBytes(buf.readableBytes());
+            positions = null;
+            return;
+        }
         dimensionKey = readDimensionKey(buf);
         sessionGeneration = buf.readLong();
         revision = buf.readLong();
@@ -92,6 +99,9 @@ public final class EnergyWarningRendering implements Packet<EnergyWarningRenderi
 
     @Override
     public @Nullable IMessage onMessage(EnergyWarningRendering message, MessageContext ctx) {
+        if (!CFNConfig.NODE.rendering.energyWarningIcons || message.positions == null) {
+            return null;
+        }
         Minecraft.getMinecraft().addScheduledTask(() -> EnergyWarningRenderingHandler.INSTANCE.applySnapshot(
             message.dimensionKey,
             message.sessionGeneration,

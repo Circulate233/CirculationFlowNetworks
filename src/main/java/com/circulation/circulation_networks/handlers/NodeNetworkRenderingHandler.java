@@ -1,25 +1,23 @@
 package com.circulation.circulation_networks.handlers;
 
+import com.circulation.circulation_networks.client.render.OverlayBatch;
+import com.circulation.circulation_networks.client.render.OverlayRenderer;
 import com.circulation.circulation_networks.items.CirculationConfiguratorModeModel.InspectionMode;
 import com.circulation.circulation_networks.items.CirculationConfiguratorModeModel.ToolFunction;
 import com.circulation.circulation_networks.items.CirculationConfiguratorState;
 import com.circulation.circulation_networks.math.Vec3d;
 import com.circulation.circulation_networks.registry.CFNItems;
-import com.circulation.circulation_networks.utils.RenderingUtils;
 import com.github.bsideup.jabel.Desugar;
 import com.google.common.collect.HashMultiset;
 import com.google.common.collect.Multiset;
 import it.unimi.dsi.fastutil.objects.ObjectLinkedOpenHashSet;
 import it.unimi.dsi.fastutil.objects.ObjectSet;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.entity.EntityPlayerSP;
-import net.minecraft.client.renderer.GlStateManager;
 import net.minecraft.util.math.MathHelper;
 import net.minecraftforge.client.event.RenderWorldLastEvent;
 import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
 import net.minecraftforge.fml.relauncher.Side;
 import net.minecraftforge.fml.relauncher.SideOnly;
-import org.lwjgl.opengl.GL11;
 
 @SideOnly(Side.CLIENT)
 public final class NodeNetworkRenderingHandler {
@@ -33,47 +31,12 @@ public final class NodeNetworkRenderingHandler {
 
     private static final float SPHERE_CORE_RADIUS = 0.12f;
     private static final float SPHERE_GLOW_RADIUS = 0.28f;
-    private static int sphereDisplayList = -1;
+    private final OverlayBatch beams = new OverlayBatch(OverlayBatch.Shape.CYLINDER);
+    private final OverlayBatch endpoints = new OverlayBatch(OverlayBatch.Shape.SPHERE);
     private final ObjectSet<Line> nodeLinks = new ObjectLinkedOpenHashSet<>();
     private final ObjectSet<Line> machineLinks = new ObjectLinkedOpenHashSet<>();
     private final Multiset<Pos> nodePoss = HashMultiset.create();
     private final Multiset<Pos> machinePoss = HashMultiset.create();
-
-    private static void ensureSphereDisplayList() {
-        if (sphereDisplayList >= 0) return;
-        sphereDisplayList = GL11.glGenLists(1);
-        GL11.glNewList(sphereDisplayList, GL11.GL_COMPILE);
-        final int slices = 16, stacks = 16;
-        for (int i = 0; i < slices; i++) {
-            double phi1 = Math.PI * i / slices;
-            double phi2 = Math.PI * (i + 1) / slices;
-            GL11.glBegin(GL11.GL_QUAD_STRIP);
-            for (int j = 0; j <= stacks; j++) {
-                double theta = 2.0 * Math.PI * j / stacks;
-                GL11.glVertex3f(
-                    (float) (Math.sin(phi1) * Math.cos(theta)),
-                    (float) Math.cos(phi1),
-                    (float) (Math.sin(phi1) * Math.sin(theta))
-                );
-                GL11.glVertex3f(
-                    (float) (Math.sin(phi2) * Math.cos(theta)),
-                    (float) Math.cos(phi2),
-                    (float) (Math.sin(phi2) * Math.sin(theta))
-                );
-            }
-            GL11.glEnd();
-        }
-        GL11.glEndList();
-    }
-
-    private static void drawSphere(float r, float g, float b, float radius, float alpha) {
-        ensureSphereDisplayList();
-        GlStateManager.color(r, g, b, alpha);
-        GlStateManager.pushMatrix();
-        GlStateManager.scale(radius, radius, radius);
-        GL11.glCallList(sphereDisplayList);
-        GlStateManager.popMatrix();
-    }
 
     private static double distanceSqToPoint(double x, double y, double z, Pos pos) {
         double dx = pos.x - x;
@@ -152,87 +115,54 @@ public final class NodeNetworkRenderingHandler {
 
     @SubscribeEvent
     public void renderWorldLastEvent(RenderWorldLastEvent event) {
+        if (nodeLinks.isEmpty() && machineLinks.isEmpty()) return;
         Minecraft mc = Minecraft.getMinecraft();
-        EntityPlayerSP p = mc.player;
+        if (mc.player == null) return;
+        var stack = mc.player.getHeldItemMainhand();
+        if (stack.getItem() != CFNItems.circulationConfigurator
+            || CirculationConfiguratorState.getFunction(stack) != ToolFunction.INSPECTION) return;
+        InspectionMode mode = InspectionMode.fromID(CirculationConfiguratorState.getSubMode(stack));
+        if (!mode.isLinkMode()) return;
+        boolean showNodes = mode.showNodeLinks();
+        boolean showMachines = mode.showMachineLinks();
 
-        var stack = p.getHeldItemMainhand();
-        if (!(stack.getItem() == CFNItems.circulationConfigurator
-            && CirculationConfiguratorState.getFunction(stack) == ToolFunction.INSPECTION
-            && InspectionMode.fromID(CirculationConfiguratorState.getSubMode(stack)).isLinkMode()))
-            return;
-
-        InspectionMode currentMode = InspectionMode.fromID(CirculationConfiguratorState.getSubMode(stack));
-        boolean showNodes = currentMode.showNodeLinks();
-        boolean showMachines = currentMode.showMachineLinks();
-
-        double doubleX = p.lastTickPosX + (p.posX - p.lastTickPosX) * event.getPartialTicks();
-        double doubleY = p.lastTickPosY + (p.posY - p.lastTickPosY) * event.getPartialTicks();
-        double doubleZ = p.lastTickPosZ + (p.posZ - p.lastTickPosZ) * event.getPartialTicks();
-
-        GlStateManager.pushMatrix();
-        GlStateManager.translate(-doubleX, -doubleY, -doubleZ);
-        GlStateManager.enableBlend();
-        GlStateManager.disableDepth();
-        GlStateManager.disableTexture2D();
-        GlStateManager.disableLighting();
-        GlStateManager.disableCull();
-        GlStateManager.depthMask(false);
-        GlStateManager.blendFunc(GlStateManager.SourceFactor.SRC_ALPHA, GlStateManager.DestFactor.ONE);
-
+        float partial = event.getPartialTicks();
+        double cameraX = mc.player.lastTickPosX + (mc.player.posX - mc.player.lastTickPosX) * partial;
+        double cameraY = mc.player.lastTickPosY + (mc.player.posY - mc.player.lastTickPosY) * partial;
+        double cameraZ = mc.player.lastTickPosZ + (mc.player.posZ - mc.player.lastTickPosZ) * partial;
+        beams.reset();
+        endpoints.reset();
         if (showNodes) {
-            for (var link : nodeLinks) {
-                if (!canLineReachRenderDistance(doubleX, doubleY, doubleZ, link)
-                    || distanceSqToSegment(doubleX, doubleY, doubleZ, link) > MAX_RENDER_DISTANCE_SQ) continue;
-                RenderingUtils.drawLaserCylinder(link.from.x, link.from.y, link.from.z, link.to.x, link.to.y, link.to.z, GLOW_RADIUS, 0.3f, 0.3f, 1.0f, 0.25f);
-                RenderingUtils.drawLaserCylinder(link.from.x, link.from.y, link.from.z, link.to.x, link.to.y, link.to.z, CORE_RADIUS, 0.3f, 0.3f, 1.0f, 1.0f);
-            }
-        }
-        if (showMachines) {
-            for (var link : machineLinks) {
-                if (!canLineReachRenderDistance(doubleX, doubleY, doubleZ, link)
-                    || distanceSqToSegment(doubleX, doubleY, doubleZ, link) > MAX_RENDER_DISTANCE_SQ) continue;
-                RenderingUtils.drawLaserCylinder(link.from.x, link.from.y, link.from.z, link.to.x, link.to.y, link.to.z, GLOW_RADIUS, 1.0f, 0.3f, 0.3f, 0.25f);
-                RenderingUtils.drawLaserCylinder(link.from.x, link.from.y, link.from.z, link.to.x, link.to.y, link.to.z, CORE_RADIUS, 1.0f, 0.3f, 0.3f, 1.0f);
-            }
-        }
-
-        if (showNodes) {
+            addLinks(nodeLinks, cameraX, cameraY, cameraZ, 0.3F, 1.0F);
             for (var pos : nodePoss.elementSet()) {
-                if (distanceSqToPoint(doubleX, doubleY, doubleZ, pos) > MAX_RENDER_DISTANCE_SQ) continue;
-                boolean alsoMachine = showMachines && machinePoss.contains(pos);
-                GlStateManager.pushMatrix();
-                GlStateManager.translate(pos.x, pos.y, pos.z);
-                if (alsoMachine) {
-                    drawSphere(1.0f, 0.0f, 1.0f, SPHERE_GLOW_RADIUS, 0.3f);
-                    drawSphere(1.0f, 0.0f, 1.0f, SPHERE_CORE_RADIUS, 0.9f);
-                } else {
-                    drawSphere(0.0f, 0.0f, 1.0f, SPHERE_GLOW_RADIUS, 0.3f);
-                    drawSphere(0.0f, 0.0f, 1.0f, SPHERE_CORE_RADIUS, 0.9f);
-                }
-                GlStateManager.popMatrix();
+                float red = showMachines && machinePoss.contains(pos) ? 1.0F : 0.0F;
+                addEndpoint(pos, cameraX, cameraY, cameraZ, red, 1.0F);
             }
         }
         if (showMachines) {
+            addLinks(machineLinks, cameraX, cameraY, cameraZ, 1.0F, 0.3F);
             for (var pos : machinePoss.elementSet()) {
                 if (showNodes && nodePoss.contains(pos)) continue;
-                if (distanceSqToPoint(doubleX, doubleY, doubleZ, pos) > MAX_RENDER_DISTANCE_SQ) continue;
-                GlStateManager.pushMatrix();
-                GlStateManager.translate(pos.x, pos.y, pos.z);
-                drawSphere(1.0f, 0.0f, 0.0f, SPHERE_GLOW_RADIUS, 0.3f);
-                drawSphere(1.0f, 0.0f, 0.0f, SPHERE_CORE_RADIUS, 0.9f);
-                GlStateManager.popMatrix();
+                addEndpoint(pos, cameraX, cameraY, cameraZ, 1.0F, 0.0F);
             }
         }
+        OverlayRenderer.drawOverlay(beams, endpoints);
+    }
 
-        GlStateManager.depthMask(true);
-        GlStateManager.enableCull();
-        GlStateManager.enableLighting();
-        GlStateManager.enableTexture2D();
-        GlStateManager.enableDepth();
-        GlStateManager.blendFunc(GlStateManager.SourceFactor.SRC_ALPHA, GlStateManager.DestFactor.ONE_MINUS_SRC_ALPHA);
-        GlStateManager.color(1.0F, 1.0F, 1.0F, 1.0F);
-        GlStateManager.disableBlend();
-        GlStateManager.popMatrix();
+    private void addLinks(ObjectSet<Line> links, double x, double y, double z, float red, float blue) {
+        for (Line link : links) {
+            if (!canLineReachRenderDistance(x, y, z, link)
+                || distanceSqToSegment(x, y, z, link) > MAX_RENDER_DISTANCE_SQ) continue;
+            beams.addLink(link.from.x - x, link.from.y - y, link.from.z - z,
+                link.to.x - link.from.x, link.to.y - link.from.y, link.to.z - link.from.z,
+                GLOW_RADIUS, CORE_RADIUS, red, 0.3F, blue);
+        }
+    }
+
+    private void addEndpoint(Pos pos, double x, double y, double z, float red, float blue) {
+        if (distanceSqToPoint(x, y, z, pos) > MAX_RENDER_DISTANCE_SQ) return;
+        endpoints.addScaled(pos.x - x, pos.y - y, pos.z - z, SPHERE_GLOW_RADIUS, red, 0, blue, 0.3F);
+        endpoints.addScaled(pos.x - x, pos.y - y, pos.z - z, SPHERE_CORE_RADIUS, red, 0, blue, 0.9F);
     }
 
     @Desugar

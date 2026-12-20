@@ -200,6 +200,7 @@ All parameters are adjustable in the config file:
 |-----------------------------|---------|---------------------------------------------------------------------------------------|
 | Default energy unit display | FE      | The energy unit shown by default in the UI                                            |
 | Animated model rendering    | Enabled | Animation for Relay Nodes and pedestals; disable for better performance               |
+| `general.node.rendering.energyWarningIcons` | Enabled | Clients can hide low-power icons and ignore their packets. Servers can turn off warning checks and packets for everyone. |
 | Energy entity blacklist     | —       | Exclude incompatible block entities by class name prefix                              |
 | Supply operation blacklist  | —       | Exclude specific devices from generic energy supply; only dedicated nodes can connect |
 

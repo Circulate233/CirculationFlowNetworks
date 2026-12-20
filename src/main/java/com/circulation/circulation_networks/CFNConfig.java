@@ -125,6 +125,14 @@ public final class CFNConfig {
             })
             @Config.Name("animatedSpecialModels")
             public boolean animatedSpecialModels = true;
+
+            @Config.Comment({
+                "是否显示机器缺电图标。客户端关闭后忽略缺电数据包，服务端关闭后停止检测和发送缺电告警。",
+                "Show low-power icons above machines. Disabling this on the client ignores warning packets.",
+                "Disabling it on the server skips warning checks and stops sending warning packets to all players."
+            })
+            @Config.Name("energyWarningIcons")
+            public volatile boolean energyWarningIcons = true;
         }
     }
 

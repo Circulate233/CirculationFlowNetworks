@@ -101,8 +101,7 @@ public final class NodeInstanceBatch {
         if (!checked) {
             checked = true;
             if (stream == null) lwjgl3 = hasLwjgl3Context();
-            available = (lwjgl3 ? Lwjgl3NodeInstanceStream.supportsInstancing() : Lwjgl2NodeInstanceStream.supportsInstancing())
-                && (GL11.glGetInteger(GL32.GL_CONTEXT_PROFILE_MASK) & GL32.GL_CONTEXT_CORE_PROFILE_BIT) == 0
+            available = supportsInstancing(lwjgl3)
                 && GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM) == 0 && initialize();
         }
         if (!available) return false;
@@ -120,21 +119,38 @@ public final class NodeInstanceBatch {
         return true;
     }
 
-    private static boolean initialize() {
-        if (program != 0) return true;
+    static boolean supportsInstancing(boolean lwjgl3) {
+        return (lwjgl3 ? Lwjgl3NodeInstanceStream.supportsInstancing() : Lwjgl2NodeInstanceStream.supportsInstancing())
+            && (GL11.glGetInteger(GL32.GL_CONTEXT_PROFILE_MASK) & GL32.GL_CONTEXT_CORE_PROFILE_BIT) == 0;
+    }
+
+    static int createProgram(String source, String... names) {
         int shader = GL20.glCreateShader(GL20.GL_VERTEX_SHADER);
+        int linked = 0;
         try {
-            GL20.glShaderSource(shader, VERTEX);
+            GL20.glShaderSource(shader, source);
             GL20.glCompileShader(shader);
             if (GL20.glGetShaderi(shader, GL20.GL_COMPILE_STATUS) == GL11.GL_FALSE)
                 throw new IllegalStateException(GL20.glGetShaderInfoLog(shader, 2048));
-            program = GL20.glCreateProgram();
-            GL20.glAttachShader(program, shader);
-            String[] names = {"pos", "colour", "uv", "light", "origin", "pivot", "rotation"};
-            for (int i = 0; i < names.length; i++) GL20.glBindAttribLocation(program, i, names[i]);
-            GL20.glLinkProgram(program);
-            if (GL20.glGetProgrami(program, GL20.GL_LINK_STATUS) == GL11.GL_FALSE)
-                throw new IllegalStateException(GL20.glGetProgramInfoLog(program, 2048));
+            linked = GL20.glCreateProgram();
+            GL20.glAttachShader(linked, shader);
+            for (int i = 0; i < names.length; i++) GL20.glBindAttribLocation(linked, i, names[i]);
+            GL20.glLinkProgram(linked);
+            if (GL20.glGetProgrami(linked, GL20.GL_LINK_STATUS) == GL11.GL_FALSE)
+                throw new IllegalStateException(GL20.glGetProgramInfoLog(linked, 2048));
+            return linked;
+        } catch (RuntimeException error) {
+            if (linked != 0) GL20.glDeleteProgram(linked);
+            throw error;
+        } finally {
+            GL20.glDeleteShader(shader);
+        }
+    }
+
+    private static boolean initialize() {
+        if (program != 0) return true;
+        try {
+            program = createProgram(VERTEX, "pos", "colour", "uv", "light", "origin", "pivot", "rotation");
             stream = lwjgl3 ? new Lwjgl3NodeInstanceStream() : new Lwjgl2NodeInstanceStream();
             return true;
         } catch (RuntimeException error) {
@@ -143,8 +159,6 @@ public final class NodeInstanceBatch {
             failed = true;
             CirculationFlowNetworks.LOGGER.warn("Node instancing unavailable, using Forge's vertex batch", error);
             return false;
-        } finally {
-            GL20.glDeleteShader(shader);
         }
     }
 
