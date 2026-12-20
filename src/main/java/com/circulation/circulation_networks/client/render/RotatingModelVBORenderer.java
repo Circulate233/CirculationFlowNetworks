@@ -51,8 +51,9 @@ public final class RotatingModelVBORenderer {
 
     private static final Direction[] DIRECTIONS = Direction.values();
 
-    // Identity keys are either a single model location or a shared list of parts.
-    private static final Map<Object, VertexBuffer> FULL_BRIGHT_VBOS = new Reference2ReferenceOpenHashMap<>();
+    // Plugins can return a new, equal location each frame. Only the fixed part lists use identity.
+    private static final Map<ResourceLocation, VertexBuffer> FULL_BRIGHT_VBOS = new Object2ObjectOpenHashMap<>();
+    private static final Map<List<ModelPart>, VertexBuffer> FULL_BRIGHT_GROUP_VBOS = new Reference2ReferenceOpenHashMap<>();
     private static final Object2ObjectMap<AmbientVBOKey, CachedVBO> AMBIENT_VBOS = new Object2ObjectOpenHashMap<>();
     private static final Object2ObjectMap<AmbientLightKey, CachedLightSignature> AMBIENT_LIGHT_SIGNATURES = new Object2ObjectOpenHashMap<>();
     private static final Quaternionf ROTATION = new Quaternionf();
@@ -143,10 +144,10 @@ public final class RotatingModelVBORenderer {
     record ModelPart(ResourceLocation location, double yOffset) {}
 
     static void renderFullBrightGroup(PoseStack poseStack, BlockState state, List<ModelPart> parts, float angle, float center) {
-        VertexBuffer vbo = FULL_BRIGHT_VBOS.get(parts);
+        VertexBuffer vbo = FULL_BRIGHT_GROUP_VBOS.get(parts);
         if (vbo == null) {
             vbo = buildFullBrightVBO(state, parts);
-            FULL_BRIGHT_VBOS.put(parts, vbo);
+            FULL_BRIGHT_GROUP_VBOS.put(parts, vbo);
         }
         drawVBO(vbo, poseStack, angle, center, center, center, 0, 1, 0);
     }
@@ -192,10 +193,10 @@ public final class RotatingModelVBORenderer {
     public static void clearAll() {
         OverlayRenderer.clear();
         ModernNodeInstances.clear();
-        for (VertexBuffer vbo : FULL_BRIGHT_VBOS.values()) {
-            ModernNodeInstances.release(vbo);
-        }
+        FULL_BRIGHT_VBOS.values().forEach(ModernNodeInstances::release);
         FULL_BRIGHT_VBOS.clear();
+        FULL_BRIGHT_GROUP_VBOS.values().forEach(ModernNodeInstances::release);
+        FULL_BRIGHT_GROUP_VBOS.clear();
         for (CachedVBO cached : AMBIENT_VBOS.values()) {
             ModernNodeInstances.release(cached.vbo);
         }
