@@ -1,15 +1,16 @@
 package com.circulation.circulation_networks.items;
 
+import com.circulation.circulation_networks.CirculationFlowNetworks;
 import com.circulation.circulation_networks.api.hub.IHubPlugin;
 import com.circulation.circulation_networks.client.render.HubRenderLayout;
 import com.circulation.circulation_networks.network.hub.HubCapabilitys;
 import com.circulation.circulation_networks.network.hub.HubPluginCapability;
-
 import net.minecraft.resources.ResourceLocation;
 
-import org.jetbrains.annotations.Nullable;
-
 public class ItemWideAreaChargingPlugin extends BaseItem implements IHubPlugin {
+
+    private static final ResourceLocation HUB_MODEL = new ResourceLocation(
+        CirculationFlowNetworks.MOD_ID, "block/" + HubRenderLayout.WIDE_AREA_PLUGIN_MODEL);
 
     public ItemWideAreaChargingPlugin(Properties properties) {
         super(properties.stacksTo(1));
@@ -21,9 +22,7 @@ public class ItemWideAreaChargingPlugin extends BaseItem implements IHubPlugin {
     }
 
     @Override
-    public @Nullable ResourceLocation getHubModelLocation() {
-
-        return new ResourceLocation("circulation_networks", "block/" + HubRenderLayout.WIDE_AREA_PLUGIN_MODEL);
-
+    public ResourceLocation getHubModelLocation() {
+        return HUB_MODEL;
     }
 }
