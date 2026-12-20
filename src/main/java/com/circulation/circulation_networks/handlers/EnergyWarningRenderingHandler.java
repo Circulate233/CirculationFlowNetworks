@@ -1,89 +1,66 @@
 package com.circulation.circulation_networks.handlers;
 
+import com.circulation.circulation_networks.CFNConfig;
 import com.circulation.circulation_networks.client.render.ClientAnimationTicker;
-
+import com.circulation.circulation_networks.client.render.OverlayBatch;
+import com.circulation.circulation_networks.client.render.OverlayRenderer;
 import com.circulation.circulation_networks.gui.component.base.AtlasRegion;
 import com.circulation.circulation_networks.gui.component.base.ComponentAtlas;
-import it.unimi.dsi.fastutil.longs.Long2LongMap;
-import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongCollection;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import it.unimi.dsi.fastutil.longs.LongSet;
 import it.unimi.dsi.fastutil.objects.Object2LongOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import net.minecraft.client.Minecraft;
-
 import net.minecraft.core.BlockPos;
-
-import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.api.distmarker.OnlyIn;
-
-import com.mojang.blaze3d.systems.RenderSystem;
-import com.mojang.blaze3d.vertex.BufferBuilder;
-import com.mojang.blaze3d.vertex.DefaultVertexFormat;
-import com.mojang.blaze3d.vertex.PoseStack;
-import com.mojang.blaze3d.vertex.Tesselator;
-import com.mojang.blaze3d.vertex.VertexFormat;
-import net.minecraft.client.renderer.GameRenderer;
-
 import net.minecraftforge.client.event.RenderLevelStageEvent;
-import net.minecraftforge.event.TickEvent;
+import net.minecraftforge.eventbus.api.SubscribeEvent;
+import org.joml.Matrix3f;
 
 import java.util.Objects;
 
 @OnlyIn(Dist.CLIENT)
-
 public final class EnergyWarningRenderingHandler {
 
     public static final EnergyWarningRenderingHandler INSTANCE = new EnergyWarningRenderingHandler();
+    private static final long SNAPSHOT_TTL_TICKS = 200L;
     private static final double MAX_RENDER_DISTANCE_SQ = 48.0D * 48.0D;
     private static final float ICON_SIZE = 0.375F;
     private static final double ICON_HEIGHT = 1.25D;
-    private static final String WARNING_SPRITE = "warning";
-    private static final long SNAPSHOT_TTL_TICKS = 200L;
-    private final Object2ObjectMap<String, Long2LongMap> warnings = new Object2ObjectOpenHashMap<>();
+    private final OverlayBatch icons = new OverlayBatch(OverlayBatch.Shape.ICON);
+    private final Matrix3f billboard = new Matrix3f();
+    private final Object2ObjectMap<String, LongSet> warnings = new Object2ObjectOpenHashMap<>();
     private final Object2LongOpenHashMap<String> revisions = new Object2LongOpenHashMap<>();
     private final Object2LongOpenHashMap<String> snapshotTicks = new Object2LongOpenHashMap<>();
     private long sessionGeneration = Long.MIN_VALUE;
 
     private EnergyWarningRenderingHandler() {
         revisions.defaultReturnValue(Long.MIN_VALUE);
-        snapshotTicks.defaultReturnValue(Long.MIN_VALUE);
     }
 
-    private static AtlasRegion getWarningRegion() {
-        ComponentAtlas atlas = ComponentAtlas.INSTANCE;
-        atlas.awaitReady();
-        return atlas.getRegion(WARNING_SPRITE);
-    }
-
-    /** Atomically applies one complete server snapshot while rejecting stale sessions and revisions. */
+    /** Reject stale snapshots and recheck the option after the network-to-client thread handoff. */
     public void applySnapshot(String dimensionKey, long session, long revision, LongCollection positions) {
+        if (!enabled()) return;
         Objects.requireNonNull(dimensionKey, "dimensionKey");
         Objects.requireNonNull(positions, "positions");
-        if (session < sessionGeneration) {
-            return;
-        }
+        if (session < sessionGeneration) return;
         if (session > sessionGeneration) {
+            clear();
             sessionGeneration = session;
-            warnings.clear();
-            revisions.clear();
-            snapshotTicks.clear();
         } else if (revision <= revisions.getLong(dimensionKey)) {
             return;
         }
-        long clientTick = ClientAnimationTicker.ticks();
         if (positions.isEmpty()) {
             warnings.remove(dimensionKey);
+            snapshotTicks.removeLong(dimensionKey);
         } else {
-            Long2LongMap updatedWarnings = new Long2LongOpenHashMap(positions.size());
-            for (long posLong : positions) {
-                updatedWarnings.put(posLong, clientTick);
-            }
-            warnings.put(dimensionKey, updatedWarnings);
+            warnings.put(dimensionKey, new LongOpenHashSet(positions));
+            snapshotTicks.put(dimensionKey, ClientAnimationTicker.ticks());
         }
         revisions.put(dimensionKey, revision);
-        snapshotTicks.put(dimensionKey, clientTick);
     }
 
     public void clear() {
@@ -91,27 +68,32 @@ public final class EnergyWarningRenderingHandler {
         revisions.clear();
         snapshotTicks.clear();
         sessionGeneration = Long.MIN_VALUE;
+        icons.reset();
     }
 
-    /** Returns whether any dimension currently owns a live warning candidate. */
+    private boolean enabled() {
+        if (CFNConfig.NODE.rendering.energyWarningIcons) return true;
+        if (sessionGeneration != Long.MIN_VALUE) clear();
+        return false;
+    }
+
     public boolean hasWarningCandidates() {
+        if (!enabled() || warnings.isEmpty()) return false;
         expireStaleSnapshots();
         return !warnings.isEmpty();
     }
 
-    /** Returns whether the current client warning state contains a position in a dimension. */
     boolean hasWarning(String dimensionKey, long posLong) {
-        expireStaleSnapshots();
-        Long2LongMap dimWarnings = warnings.get(dimensionKey);
-        return dimWarnings != null && dimWarnings.containsKey(posLong);
+        if (!hasWarningCandidates()) return false;
+        LongSet positions = warnings.get(dimensionKey);
+        return positions != null && positions.contains(posLong);
     }
 
     void expireStaleSnapshots() {
-        long clientTick = ClientAnimationTicker.ticks();
+        long tick = ClientAnimationTicker.ticks();
         for (var iterator = snapshotTicks.object2LongEntrySet().iterator(); iterator.hasNext(); ) {
             var entry = iterator.next();
-            long snapshotTick = entry.getLongValue();
-            if (snapshotTick != Long.MIN_VALUE && clientTick - snapshotTick > SNAPSHOT_TTL_TICKS) {
+            if (tick - entry.getLongValue() > SNAPSHOT_TTL_TICKS) {
                 warnings.remove(entry.getKey());
                 iterator.remove();
             }
@@ -120,95 +102,34 @@ public final class EnergyWarningRenderingHandler {
 
     @SubscribeEvent
     public void onRenderWorldLast(RenderLevelStageEvent event) {
-        if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_TRANSLUCENT_BLOCKS) {
-            return;
-        }
-        expireStaleSnapshots();
+        if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_TRANSLUCENT_BLOCKS) return;
+        if (!hasWarningCandidates()) return;
         Minecraft mc = Minecraft.getInstance();
-        if (mc.level == null || mc.player == null) {
-            return;
+        if (mc.level == null || mc.player == null) return;
+        LongSet positions = warnings.get(mc.level.dimension().location().toString());
+        if (positions == null) return;
+
+        var camera = event.getCamera().getPosition();
+        double cameraX = camera.x;
+        double cameraY = camera.y;
+        double cameraZ = camera.z;
+        billboard.rotation(mc.getEntityRenderDispatcher().cameraOrientation()).scale(-ICON_SIZE, -ICON_SIZE, ICON_SIZE);
+        icons.reset();
+        for (var it = positions.iterator(); it.hasNext(); ) {
+            long pos = it.nextLong();
+            double x = BlockPos.getX(pos) + 0.5D;
+            double y = BlockPos.getY(pos) + ICON_HEIGHT;
+            double z = BlockPos.getZ(pos) + 0.5D;
+            double dx = x - mc.player.getX(), dy = y - mc.player.getY(), dz = z - mc.player.getZ();
+            if (dx * dx + dy * dy + dz * dz > MAX_RENDER_DISTANCE_SQ) continue;
+            icons.add(x - cameraX, y - cameraY, z - cameraZ,
+                billboard.m00(), billboard.m10(), 0, billboard.m01(), billboard.m11(), 0,
+                billboard.m02(), billboard.m12(), 0, 1, 1, 1, 1);
         }
-        Long2LongMap dimWarnings = warnings.get(mc.level.dimension().location().toString());
-        if (dimWarnings == null || dimWarnings.isEmpty()) {
-            return;
-        }
-
-        var cameraPos = event.getCamera().getPosition();
-        double cameraX = cameraPos.x;
-        double cameraY = cameraPos.y;
-        double cameraZ = cameraPos.z;
-        AtlasRegion warningRegion = getWarningRegion();
-        if (warningRegion == null) {
-            return;
-        }
-
-        PoseStack mvStack = RenderSystem.getModelViewStack();
-        mvStack.pushPose();
-        mvStack.last().pose().set(event.getPoseStack().last().pose());
-        mvStack.last().normal().set(event.getPoseStack().last().normal());
-        mvStack.translate(-cameraX, -cameraY, -cameraZ);
-
-        RenderSystem.applyModelViewMatrix();
-
-        for (var entry : dimWarnings.long2LongEntrySet()) {
-            BlockPos pos = BlockPos.of(entry.getLongKey());
-            if (distanceSqToPlayer(mc, pos) > MAX_RENDER_DISTANCE_SQ) {
-                continue;
-            }
-            renderWarning(warningRegion, pos);
-        }
-
-        mvStack.popPose();
-
-        RenderSystem.applyModelViewMatrix();
+        if (icons.isEmpty()) return;
+        ComponentAtlas atlas = ComponentAtlas.INSTANCE;
+        atlas.awaitReady();
+        AtlasRegion region = atlas.getRegion("warning");
+        if (region != null) OverlayRenderer.drawIcons(event.getPoseStack().last().pose(), icons, region);
     }
-
-    private static double distanceSqToPlayer(Minecraft mc, BlockPos pos) {
-        double dx = mc.player.getX() - (pos.getX() + 0.5D);
-        double dy = mc.player.getY() - (pos.getY() + ICON_HEIGHT);
-        double dz = mc.player.getZ() - (pos.getZ() + 0.5D);
-        return dx * dx + dy * dy + dz * dz;
-    }
-
-    private void renderWarning(AtlasRegion warningRegion, BlockPos pos) {
-        Minecraft mc = Minecraft.getInstance();
-
-        PoseStack mvStack = RenderSystem.getModelViewStack();
-        mvStack.pushPose();
-        mvStack.translate(pos.getX() + 0.5D, pos.getY() + ICON_HEIGHT, pos.getZ() + 0.5D);
-        mvStack.mulPose(mc.getEntityRenderDispatcher().cameraOrientation());
-        mvStack.scale(-ICON_SIZE, -ICON_SIZE, ICON_SIZE);
-
-        RenderSystem.applyModelViewMatrix();
-
-        RenderSystem.enableBlend();
-        RenderSystem.defaultBlendFunc();
-        RenderSystem.disableCull();
-        RenderSystem.disableDepthTest();
-        RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
-        RenderSystem.setShader(GameRenderer::getPositionTexShader);
-        ComponentAtlas.INSTANCE.bind();
-
-        Tesselator tess = Tesselator.getInstance();
-
-        BufferBuilder buffer = tess.getBuilder();
-
-        buffer.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_TEX);
-
-        buffer.vertex(-1.0F, 1.0F, 0.0F).uv(warningRegion.u0(), warningRegion.v1()).endVertex();
-        buffer.vertex(1.0F, 1.0F, 0.0F).uv(warningRegion.u1(), warningRegion.v1()).endVertex();
-        buffer.vertex(1.0F, -1.0F, 0.0F).uv(warningRegion.u1(), warningRegion.v0()).endVertex();
-        buffer.vertex(-1.0F, -1.0F, 0.0F).uv(warningRegion.u0(), warningRegion.v0()).endVertex();
-
-        tess.end();
-
-        RenderSystem.enableDepthTest();
-        RenderSystem.enableCull();
-        RenderSystem.disableBlend();
-
-        mvStack.popPose();
-
-        RenderSystem.applyModelViewMatrix();
-    }
-
 }

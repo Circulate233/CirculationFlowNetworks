@@ -1,5 +1,6 @@
 package com.circulation.circulation_networks.network;
 
+import com.circulation.circulation_networks.packets.EnergyWarningRendering;
 import com.circulation.circulation_networks.CirculationFlowNetworks;
 import com.circulation.circulation_networks.packets.BindHubChannel;
 import com.circulation.circulation_networks.packets.CirculationShielderSyncPacket;
@@ -91,11 +92,16 @@ public final class CFNNetwork {
     @SuppressWarnings("unchecked")
     public static <T extends Packet<T>> void registerMessage(T packet, NetworkDirection direction) {
         Class<T> packetClass = (Class<T>) packet.getClass();
-        CHANNEL.messageBuilder(packetClass, nextMessageId++, direction)
-               .encoder(Packet::encode)
-               .decoder(packet::decode)
-               .consumerMainThread(packet::handle)
-               .add();
+        var builder = CHANNEL.messageBuilder(packetClass, nextMessageId++, direction)
+            .encoder(Packet::encode)
+            .decoder(packet::decode);
+        // The warning handler drops disabled snapshots before it schedules client work.
+        if (packet instanceof EnergyWarningRendering) {
+            builder.consumerNetworkThread(packet::handle);
+        } else {
+            builder.consumerMainThread(packet::handle);
+        }
+        builder.add();
     }
 
     private static <T extends Packet<T>> T createPacket(Class<T> packetClass) {

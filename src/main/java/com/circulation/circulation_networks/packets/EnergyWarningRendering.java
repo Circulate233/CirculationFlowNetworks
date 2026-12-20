@@ -1,5 +1,6 @@
 package com.circulation.circulation_networks.packets;
 
+import com.circulation.circulation_networks.CFNConfig;
 import com.circulation.circulation_networks.handlers.EnergyWarningRenderingHandler;
 import com.circulation.circulation_networks.utils.Packet;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
@@ -16,6 +17,7 @@ import java.nio.charset.StandardCharsets;
 
 public final class EnergyWarningRendering implements Packet<EnergyWarningRendering> {
 
+    private static final EnergyWarningRendering IGNORED = new EnergyWarningRendering();
     private static final int MAX_DIMENSION_KEY_BYTES = 32_767;
     private String dimensionKey;
     private long sessionGeneration;
@@ -34,6 +36,11 @@ public final class EnergyWarningRendering implements Packet<EnergyWarningRenderi
 
     @Override
     public EnergyWarningRendering decode(FriendlyByteBuf buf) {
+        if (!CFNConfig.NODE.rendering.energyWarningIcons) {
+            // Skip the entire client-bound frame without decoding or allocating a snapshot.
+            buf.skipBytes(buf.readableBytes());
+            return IGNORED;
+        }
         EnergyWarningRendering message = new EnergyWarningRendering();
         message.dimensionKey = readDimensionKey(buf);
         message.sessionGeneration = buf.readLong();
@@ -95,6 +102,10 @@ public final class EnergyWarningRendering implements Packet<EnergyWarningRenderi
     @Override
     public void handle(EnergyWarningRendering message, Supplier<NetworkEvent.Context> contextSupplier) {
         NetworkEvent.Context context = contextSupplier.get();
+        if (message == IGNORED || !CFNConfig.NODE.rendering.energyWarningIcons) {
+            context.setPacketHandled(true);
+            return;
+        }
         context.enqueueWork(() -> {
             if (!FMLEnvironment.dist.isClient() || Minecraft.getInstance().player == null) {
                 return;

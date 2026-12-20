@@ -1,5 +1,6 @@
 package com.circulation.circulation_networks.manager;
 
+import com.circulation.circulation_networks.CFNConfig;
 import com.circulation.circulation_networks.CirculationFlowNetworks;
 import com.circulation.circulation_networks.api.EnergyAmount;
 import com.circulation.circulation_networks.api.EnergyAmounts;
@@ -157,6 +158,7 @@ public final class EnergyMachineManager {
     private final PriorityRoleCursor itemSendCursor = new PriorityRoleCursor();
     private final PriorityRoleCursor rejectedSendCursor = new PriorityRoleCursor();
     private final PriorityRoleCursor warningCursor = new PriorityRoleCursor();
+    private boolean warningSyncActive;
     private long warningTickCounter;
     private long warningPlayersVersion = Long.MIN_VALUE;
     private int warningPlayerCount;
@@ -260,8 +262,7 @@ public final class EnergyMachineManager {
             if (interactionEpoch == Long.MAX_VALUE) {
                 throw new IllegalStateException("Machine transfer epoch exhausted");
             }
-            warningTickCounter++;
-            evaluateWarnings = warningTickCounter % WARNING_EVALUATION_INTERVAL_TICKS == 0L;
+            evaluateWarnings = advanceWarningTick();
             interactionEpoch++;
             if (!EnergyHandlerRuntime.beginBindings(interactionEpoch)) {
                 return;
@@ -1831,18 +1832,9 @@ public final class EnergyMachineManager {
         deferredInteractionQueryDrain.clear();
         machineInteractionDemandEpoch = Long.MIN_VALUE;
         nodeRescanTicks.clear();
-        warningPositionsScratch.clear();
         bindingWarningSlots.clear();
-        warningObservers.clear();
-        warningSnapshots.clear();
-        onlineWarningPlayerIdsScratch.clear();
-        warningPlayersVersion = Long.MIN_VALUE;
-        warningPlayerCount = 0;
         warningTickCounter = 0L;
-        if (warningSessionGeneration == Long.MAX_VALUE) {
-            throw new IllegalStateException("Energy warning session generation exhausted");
-        }
-        warningSessionGeneration++;
+        resetWarningSync();
         synchronized (lifecycleLock) {
             lifecyclePositions.clear();
             unloadedLifecycleEntities.clear();
@@ -2019,6 +2011,32 @@ public final class EnergyMachineManager {
         return dimOverrides == null ? null : dimOverrides.get(posLong);
     }
 
+    boolean advanceWarningTick() {
+        warningTickCounter++; // Also drives the manual node rescan cooldown.
+        if (!CFNConfig.NODE.rendering.energyWarningIcons) {
+            if (warningSyncActive) resetWarningSync();
+            return false;
+        }
+        if (warningTickCounter % WARNING_EVALUATION_INTERVAL_TICKS != 0L) return false;
+        warningSyncActive = true;
+        return true;
+    }
+
+    // A fresh session lets clients accept revision 1 after a server-side toggle.
+    private void resetWarningSync() {
+        warningSyncActive = false;
+        warningPositionsScratch.clear();
+        warningObservers.clear();
+        warningSnapshots.clear();
+        onlineWarningPlayerIdsScratch.clear();
+        warningPlayersVersion = Long.MIN_VALUE;
+        warningPlayerCount = 0;
+        if (warningSessionGeneration == Long.MAX_VALUE) {
+            throw new IllegalStateException("Energy warning session generation exhausted");
+        }
+        warningSessionGeneration++;
+    }
+
     private void clearWarningPositionsScratch() {
         for (var positions : warningPositionsScratch.values()) {
             positions.clear();
@@ -2139,16 +2157,13 @@ public final class EnergyMachineManager {
         }
     }
 
-    private void sendWarningSnapshot(Object player,
-                                     String dimensionKey,
-                                     long revision,
-                                     LongCollection positions) {
-
+    private void sendWarningSnapshot(ServerPlayer player, String dimensionKey, long revision, LongCollection positions) {
+        // Config reload may happen between sampling and dispatch.
+        if (!CFNConfig.NODE.rendering.energyWarningIcons) return;
         CirculationFlowNetworks.sendToPlayer(
-            new EnergyWarningRendering(dimensionKey, warningSessionGeneration, revision, positions),
-            (ServerPlayer) player);
-
+            new EnergyWarningRendering(dimensionKey, warningSessionGeneration, revision, positions), player);
     }
+
     enum Status {
         EXTRACT,
         INTERACTION,

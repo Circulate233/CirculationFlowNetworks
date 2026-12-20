@@ -1,8 +1,7 @@
 package com.circulation.circulation_networks.handlers;
 
 import com.circulation.circulation_networks.api.node.INode;
-import com.circulation.circulation_networks.client.render.PocketNodeModelCache;
-import com.circulation.circulation_networks.client.render.PocketNodeItemStackRenderer;
+import com.circulation.circulation_networks.client.render.PocketNodeBatch;
 import com.circulation.circulation_networks.pocket.PocketNodeClientHost;
 import com.circulation.circulation_networks.pocket.PocketNodeRecord;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
@@ -11,29 +10,13 @@ import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectList;
 import net.minecraft.client.Minecraft;
-
+import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.Level;
-
-import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.api.distmarker.OnlyIn;
-
-import com.mojang.blaze3d.vertex.PoseStack;
-import com.mojang.blaze3d.vertex.VertexConsumer;
-import net.minecraft.client.player.LocalPlayer;
-import net.minecraft.client.renderer.LightTexture;
-import net.minecraft.client.renderer.LevelRenderer;
-import net.minecraft.client.renderer.MultiBufferSource;
-import net.minecraft.client.renderer.RenderType;
-import net.minecraft.client.renderer.texture.OverlayTexture;
-import net.minecraft.client.resources.model.BakedModel;
-import net.minecraft.core.Direction;
-import net.minecraft.world.inventory.InventoryMenu;
-import net.minecraft.world.item.ItemDisplayContext;
-
 import net.minecraftforge.client.event.RenderLevelStageEvent;
-
+import net.minecraftforge.eventbus.api.SubscribeEvent;
 import org.jetbrains.annotations.Nullable;
 
 @OnlyIn(Dist.CLIENT)
@@ -41,9 +24,6 @@ import org.jetbrains.annotations.Nullable;
 public final class PocketNodeRenderingHandler {
 
     public static final PocketNodeRenderingHandler INSTANCE = new PocketNodeRenderingHandler();
-    // Keep a visible but tiny bias away from the host face to avoid Z-fighting.
-    private static final double FACE_OFFSET = 0.503D;
-    private static final float FACE_SCALE = 0.03125F;
     private static final double MAX_RENDER_DISTANCE_SQ = 96.0D * 96.0D;
     private final Int2ObjectMap<Long2ObjectMap<PocketNodeClientHost>> hosts = new Int2ObjectOpenHashMap<>();
 
@@ -139,42 +119,17 @@ public final class PocketNodeRenderingHandler {
         double cameraY = cameraPos.y;
         double cameraZ = cameraPos.z;
 
-        MultiBufferSource.BufferSource bufferSource = mc.renderBuffers().bufferSource();
-        RenderType layer = RenderType.entityTranslucent(InventoryMenu.BLOCK_ATLAS);
-        VertexConsumer consumer = null;
-        for (var host : dimHosts.values()) {
-            if (host.getRenderStack().isEmpty()) {
-                continue;
+        try (var batch = new PocketNodeBatch(event.getPoseStack(), mc.renderBuffers().bufferSource())) {
+            for (var host : dimHosts.values()) {
+                if (host.getRenderStack().isEmpty()) continue;
+                BlockPos pos = host.getRecord().getPos();
+                double dx = pos.getX() + 0.5D - cameraX;
+                double dy = pos.getY() + 0.5D - cameraY;
+                double dz = pos.getZ() + 0.5D - cameraZ;
+                if (dx * dx + dy * dy + dz * dz <= MAX_RENDER_DISTANCE_SQ) {
+                    batch.add(host, dx, dy, dz);
+                }
             }
-
-            BlockPos pos = host.getRecord().getPos();
-            double dx = pos.getX() + 0.5D - cameraX;
-            double dy = pos.getY() + 0.5D - cameraY;
-            double dz = pos.getZ() + 0.5D - cameraZ;
-            if (dx * dx + dy * dy + dz * dz > MAX_RENDER_DISTANCE_SQ) {
-                continue;
-            }
-            PoseStack poseStack = event.getPoseStack();
-            poseStack.pushPose();
-            poseStack.translate(pos.getX() + 0.5D - cameraX, pos.getY() + 0.5D - cameraY, pos.getZ() + 0.5D - cameraZ);
-            applyFaceTransform(poseStack, host.getRecord().getAttachmentFace());
-            poseStack.scale(16.0F, 16.0F, 16.0F);
-            if (host.isGui3d()) {
-                poseStack.scale(1.0F, 1.0F, 0.002F);
-            }
-
-            BakedModel itemModel = PocketNodeItemStackRenderer.toBrightItemModel(PocketNodeModelCache.get(host.getRenderStack()));
-            itemModel.getTransforms().getTransform(ItemDisplayContext.GUI).apply(false, poseStack);
-            poseStack.translate(-0.5F, -0.5F, -0.5F);
-            if (consumer == null) consumer = bufferSource.getBuffer(layer);
-            mc.getBlockRenderer().getModelRenderer().renderModel(
-                poseStack.last(), consumer, null, itemModel, 1.0F, 1.0F, 1.0F,
-                LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY
-            );
-            poseStack.popPose();
-        }
-        if (consumer != null) {
-            bufferSource.endBatch(layer);
         }
     }
 
@@ -188,34 +143,4 @@ public final class PocketNodeRenderingHandler {
         PocketNodeClientHost host = getHost(world, pos);
         return host == null ? null : host.getNode(world);
     }
-
-    private static void applyFaceTransform(PoseStack poseStack, Direction face) {
-        Direction resolved = face == null ? Direction.UP : face;
-        switch (resolved) {
-            case DOWN -> {
-                poseStack.translate(0.0D, -FACE_OFFSET, 0.0D);
-                poseStack.mulPose(com.mojang.math.Axis.XP.rotationDegrees(90.0F));
-                poseStack.mulPose(com.mojang.math.Axis.ZP.rotationDegrees(180.0F));
-            }
-            case NORTH -> {
-                poseStack.translate(0.0D, 0.0D, -FACE_OFFSET);
-                poseStack.mulPose(com.mojang.math.Axis.YP.rotationDegrees(180.0F));
-            }
-            case SOUTH -> poseStack.translate(0.0D, 0.0D, FACE_OFFSET);
-            case WEST -> {
-                poseStack.translate(-FACE_OFFSET, 0.0D, 0.0D);
-                poseStack.mulPose(com.mojang.math.Axis.YN.rotationDegrees(90.0F));
-            }
-            case EAST -> {
-                poseStack.translate(FACE_OFFSET, 0.0D, 0.0D);
-                poseStack.mulPose(com.mojang.math.Axis.YP.rotationDegrees(90.0F));
-            }
-            default -> {
-                poseStack.translate(0.0D, FACE_OFFSET, 0.0D);
-                poseStack.mulPose(com.mojang.math.Axis.XP.rotationDegrees(-90.0F));
-            }
-        }
-        poseStack.scale(FACE_SCALE, FACE_SCALE, FACE_SCALE);
-    }
-
 }

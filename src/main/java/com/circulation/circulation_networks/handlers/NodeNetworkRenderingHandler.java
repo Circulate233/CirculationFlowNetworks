@@ -1,25 +1,22 @@
 package com.circulation.circulation_networks.handlers;
 
+import com.circulation.circulation_networks.client.render.OverlayBatch;
+import com.circulation.circulation_networks.client.render.OverlayRenderer;
 import com.circulation.circulation_networks.items.CirculationConfiguratorModeModel.InspectionMode;
 import com.circulation.circulation_networks.items.CirculationConfiguratorModeModel.ToolFunction;
 import com.circulation.circulation_networks.items.CirculationConfiguratorState;
 import com.circulation.circulation_networks.math.Vec3d;
 import com.circulation.circulation_networks.registry.CFNItems;
-import com.circulation.circulation_networks.utils.RenderingUtils;
 import com.google.common.collect.HashMultiset;
 import com.google.common.collect.Multiset;
-import com.mojang.blaze3d.systems.RenderSystem;
-import com.mojang.blaze3d.vertex.PoseStack;
 import it.unimi.dsi.fastutil.objects.ObjectLinkedOpenHashSet;
 import it.unimi.dsi.fastutil.objects.ObjectSet;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.api.distmarker.OnlyIn;
 import net.minecraftforge.client.event.RenderLevelStageEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
-import org.lwjgl.opengl.GL11;
 
 @OnlyIn(Dist.CLIENT)
 public final class NodeNetworkRenderingHandler {
@@ -33,22 +30,12 @@ public final class NodeNetworkRenderingHandler {
 
     private static final float SPHERE_CORE_RADIUS = 0.12f;
     private static final float SPHERE_GLOW_RADIUS = 0.28f;
+    private final OverlayBatch beams = new OverlayBatch(OverlayBatch.Shape.CYLINDER);
+    private final OverlayBatch endpoints = new OverlayBatch(OverlayBatch.Shape.SPHERE);
     private final ObjectSet<Line> nodeLinks = new ObjectLinkedOpenHashSet<>();
     private final ObjectSet<Line> machineLinks = new ObjectLinkedOpenHashSet<>();
     private final Multiset<Pos> nodePoss = HashMultiset.create();
     private final Multiset<Pos> machinePoss = HashMultiset.create();
-
-    private static void copyEventPoseToModelView(PoseStack eventPoseStack, PoseStack modelViewStack) {
-        if (eventPoseStack == null) {
-            return;
-        }
-        modelViewStack.last().pose().set(eventPoseStack.last().pose());
-        modelViewStack.last().normal().set(eventPoseStack.last().normal());
-    }
-
-    private static void drawSphere(float r, float g, float b, float radius, float alpha) {
-        RenderingUtils.drawSphere(r, g, b, radius, alpha, 16, 16);
-    }
 
     private static double distanceSqToPoint(double x, double y, double z, Pos pos) {
         double dx = pos.x - x;
@@ -128,93 +115,54 @@ public final class NodeNetworkRenderingHandler {
     @SubscribeEvent
     public void renderWorldLastEvent(RenderLevelStageEvent event) {
         if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_TRANSLUCENT_BLOCKS) return;
+        if (nodeLinks.isEmpty() && machineLinks.isEmpty()) return;
         Minecraft mc = Minecraft.getInstance();
-        LocalPlayer p = mc.player;
-        if (p == null) return;
+        if (mc.player == null) return;
+        var stack = mc.player.getMainHandItem();
+        if (stack.getItem() != CFNItems.circulationConfigurator
+            || CirculationConfiguratorState.getFunction(stack) != ToolFunction.INSPECTION) return;
+        InspectionMode mode = InspectionMode.fromID(CirculationConfiguratorState.getSubMode(stack));
+        if (!mode.isLinkMode()) return;
+        boolean showNodes = mode.showNodeLinks();
+        boolean showMachines = mode.showMachineLinks();
 
-        var stack = p.getMainHandItem();
-        if (!(stack.getItem() == CFNItems.circulationConfigurator
-            && CirculationConfiguratorState.getFunction(stack) == ToolFunction.INSPECTION
-            && InspectionMode.fromID(CirculationConfiguratorState.getSubMode(stack)).isLinkMode()))
-            return;
-
-        InspectionMode currentMode = InspectionMode.fromID(CirculationConfiguratorState.getSubMode(stack));
-        boolean showNodes = currentMode.showNodeLinks();
-        boolean showMachines = currentMode.showMachineLinks();
-
-        var cameraPos = event.getCamera().getPosition();
-        double doubleX = cameraPos.x;
-        double doubleY = cameraPos.y;
-        double doubleZ = cameraPos.z;
-
-        PoseStack mvStack = RenderSystem.getModelViewStack();
-        mvStack.pushPose();
-        copyEventPoseToModelView(event.getPoseStack(), mvStack);
-        mvStack.translate(-doubleX, -doubleY, -doubleZ);
-        RenderSystem.applyModelViewMatrix();
-        RenderSystem.enableBlend();
-        RenderSystem.disableDepthTest();
-        RenderSystem.disableCull();
-        RenderSystem.depthMask(false);
-        RenderSystem.blendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE);
-
+        var camera = event.getCamera().getPosition();
+        double cameraX = camera.x;
+        double cameraY = camera.y;
+        double cameraZ = camera.z;
+        beams.reset();
+        endpoints.reset();
         if (showNodes) {
-            for (var link : nodeLinks) {
-                if (!canLineReachRenderDistance(doubleX, doubleY, doubleZ, link)
-                    || distanceSqToSegment(doubleX, doubleY, doubleZ, link) > MAX_RENDER_DISTANCE_SQ) continue;
-                RenderingUtils.drawLaserCylinder(link.from.x, link.from.y, link.from.z, link.to.x, link.to.y, link.to.z, GLOW_RADIUS, 0.3f, 0.3f, 1.0f, 0.25f);
-                RenderingUtils.drawLaserCylinder(link.from.x, link.from.y, link.from.z, link.to.x, link.to.y, link.to.z, CORE_RADIUS, 0.3f, 0.3f, 1.0f, 1.0f);
-            }
-        }
-        if (showMachines) {
-            for (var link : machineLinks) {
-                if (!canLineReachRenderDistance(doubleX, doubleY, doubleZ, link)
-                    || distanceSqToSegment(doubleX, doubleY, doubleZ, link) > MAX_RENDER_DISTANCE_SQ) continue;
-                RenderingUtils.drawLaserCylinder(link.from.x, link.from.y, link.from.z, link.to.x, link.to.y, link.to.z, GLOW_RADIUS, 1.0f, 0.3f, 0.3f, 0.25f);
-                RenderingUtils.drawLaserCylinder(link.from.x, link.from.y, link.from.z, link.to.x, link.to.y, link.to.z, CORE_RADIUS, 1.0f, 0.3f, 0.3f, 1.0f);
-            }
-        }
-
-        if (showNodes) {
+            addLinks(nodeLinks, cameraX, cameraY, cameraZ, 0.3F, 1.0F);
             for (var pos : nodePoss.elementSet()) {
-                if (distanceSqToPoint(doubleX, doubleY, doubleZ, pos) > MAX_RENDER_DISTANCE_SQ) continue;
-                boolean alsoMachine = showMachines && machinePoss.contains(pos);
-                RenderSystem.getModelViewStack().pushPose();
-                RenderSystem.getModelViewStack().translate(pos.x, pos.y, pos.z);
-                RenderSystem.applyModelViewMatrix();
-                if (alsoMachine) {
-                    drawSphere(1.0f, 0.0f, 1.0f, SPHERE_GLOW_RADIUS, 0.3f);
-                    drawSphere(1.0f, 0.0f, 1.0f, SPHERE_CORE_RADIUS, 0.9f);
-                } else {
-                    drawSphere(0.0f, 0.0f, 1.0f, SPHERE_GLOW_RADIUS, 0.3f);
-                    drawSphere(0.0f, 0.0f, 1.0f, SPHERE_CORE_RADIUS, 0.9f);
-                }
-                RenderSystem.getModelViewStack().popPose();
-                RenderSystem.applyModelViewMatrix();
+                float red = showMachines && machinePoss.contains(pos) ? 1.0F : 0.0F;
+                addEndpoint(pos, cameraX, cameraY, cameraZ, red, 1.0F);
             }
         }
         if (showMachines) {
+            addLinks(machineLinks, cameraX, cameraY, cameraZ, 1.0F, 0.3F);
             for (var pos : machinePoss.elementSet()) {
                 if (showNodes && nodePoss.contains(pos)) continue;
-                if (distanceSqToPoint(doubleX, doubleY, doubleZ, pos) > MAX_RENDER_DISTANCE_SQ) continue;
-                RenderSystem.getModelViewStack().pushPose();
-                RenderSystem.getModelViewStack().translate(pos.x, pos.y, pos.z);
-                RenderSystem.applyModelViewMatrix();
-                drawSphere(1.0f, 0.0f, 0.0f, SPHERE_GLOW_RADIUS, 0.3f);
-                drawSphere(1.0f, 0.0f, 0.0f, SPHERE_CORE_RADIUS, 0.9f);
-                RenderSystem.getModelViewStack().popPose();
-                RenderSystem.applyModelViewMatrix();
+                addEndpoint(pos, cameraX, cameraY, cameraZ, 1.0F, 0.0F);
             }
         }
+        OverlayRenderer.drawOverlay(event.getPoseStack().last().pose(), beams, endpoints);
+    }
 
-        RenderSystem.setShaderColor(1f, 1f, 1f, 1f);
-        RenderSystem.depthMask(true);
-        RenderSystem.enableCull();
-        RenderSystem.enableDepthTest();
-        RenderSystem.defaultBlendFunc();
-        RenderSystem.disableBlend();
-        RenderSystem.getModelViewStack().popPose();
-        RenderSystem.applyModelViewMatrix();
+    private void addLinks(ObjectSet<Line> links, double x, double y, double z, float red, float blue) {
+        for (Line link : links) {
+            if (!canLineReachRenderDistance(x, y, z, link)
+                || distanceSqToSegment(x, y, z, link) > MAX_RENDER_DISTANCE_SQ) continue;
+            beams.addLink(link.from.x - x, link.from.y - y, link.from.z - z,
+                link.to.x - link.from.x, link.to.y - link.from.y, link.to.z - link.from.z,
+                GLOW_RADIUS, CORE_RADIUS, red, 0.3F, blue);
+        }
+    }
+
+    private void addEndpoint(Pos pos, double x, double y, double z, float red, float blue) {
+        if (distanceSqToPoint(x, y, z, pos) > MAX_RENDER_DISTANCE_SQ) return;
+        endpoints.addScaled(pos.x - x, pos.y - y, pos.z - z, SPHERE_GLOW_RADIUS, red, 0, blue, 0.3F);
+        endpoints.addScaled(pos.x - x, pos.y - y, pos.z - z, SPHERE_CORE_RADIUS, red, 0, blue, 0.9F);
     }
 
     private record Line(Pos from, Pos to, int hash, double centerX, double centerY, double centerZ, double maxReachSq) {

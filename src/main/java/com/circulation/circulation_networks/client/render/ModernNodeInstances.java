@@ -26,7 +26,7 @@ final class ModernNodeInstances {
     private static final ArrayList<Mesh> pending = new ArrayList<>();
     private static final Matrix4f worldView = new Matrix4f();
     private static ShaderInstance shader;
-    private static final int MATRIX_ATTRIBUTE = 8;
+    static final int MATRIX_ATTRIBUTE = 8;
     private static int instances;
     private static Lwjgl3NodeInstanceStream stream;
     private static boolean collecting;
@@ -133,27 +133,47 @@ final class ModernNodeInstances {
         FloatBuffer staging = stream.begin(instances * 16);
         for (Mesh mesh : pending) staging.put(mesh.poses, 0, mesh.used);
         GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, stream.publish());
-        int indexType = RenderSystem.getSequentialBuffer(VertexFormat.Mode.QUADS).type().asGLType;
         long offset = stream.offset;
         try {
             for (Mesh mesh : pending) {
-                mesh.vbo.bind();
-                for (int column = 0; column < 4; column++) {
-                    int attr = MATRIX_ATTRIBUTE + column;
-                    GL20.glEnableVertexAttribArray(attr);
-                    GL20.glVertexAttribPointer(attr, 4, GL11.GL_FLOAT, false, 64, offset + column * 16L);
-                    stream.divisor(attr, 1);
-                }
-                GL31.glDrawElementsInstanced(GL11.GL_TRIANGLES, mesh.indexCount, indexType, 0L, mesh.used / 16);
-                // The same VAO can next be drawn with the vanilla single-instance shader.
-                for (int column = 0; column < 4; column++) {
-                    stream.divisor(MATRIX_ATTRIBUTE + column, 0);
-                    GL20.glDisableVertexAttribArray(MATRIX_ATTRIBUTE + column);
-                }
+                drawInstances(mesh.vbo, VertexFormat.Mode.QUADS, mesh.indexCount, mesh.used / 16, offset);
                 offset += (long) mesh.used * Float.BYTES;
             }
         } finally {
             stream.submitted();
+        }
+    }
+
+    static void drawOverlay(VertexBuffer vbo, VertexFormat.Mode mode, OverlayBatch batch) {
+        if (stream == null) stream = new Lwjgl3NodeInstanceStream();
+        int floats = batch.count * OverlayBatch.STRIDE;
+        stream.begin(floats).put(batch.poses, 0, floats);
+        GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, stream.publish());
+        try {
+            int indices = mode.indexCount(batch.shape.vertices.length / 3);
+            drawInstances(vbo, mode, indices, batch.count, stream.offset);
+        } finally {
+            stream.submitted();
+        }
+    }
+
+    private static void drawInstances(VertexBuffer vbo, VertexFormat.Mode mode, int indexCount, int count, long offset) {
+        vbo.bind();
+        try {
+            for (int column = 0; column < 4; column++) {
+                int attr = MATRIX_ATTRIBUTE + column;
+                GL20.glEnableVertexAttribArray(attr);
+                GL20.glVertexAttribPointer(attr, 4, GL11.GL_FLOAT, false, 64, offset + column * 16L);
+                stream.divisor(attr, 1);
+            }
+            int indexType = RenderSystem.getSequentialBuffer(mode).type().asGLType;
+            GL31.glDrawElementsInstanced(mode.asGLMode, indexCount, indexType, 0L, count);
+        } finally {
+            // The same VAO can next be drawn with the vanilla single-instance shader.
+            for (int column = 0; column < 4; column++) {
+                stream.divisor(MATRIX_ATTRIBUTE + column, 0);
+                GL20.glDisableVertexAttribArray(MATRIX_ATTRIBUTE + column);
+            }
         }
     }
 

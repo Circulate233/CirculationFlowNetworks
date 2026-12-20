@@ -64,6 +64,7 @@ public final class RotatingModelVBORenderer {
     }
 
     public static void registerInstanceShader(RegisterShadersEvent event) {
+        OverlayRenderer.registerShaders(event);
         ModernNodeInstances.setShader(null);
         if (!Lwjgl3NodeInstanceStream.supportsInstancing()
             || !(GL.getCapabilities().OpenGL33 || GL.getCapabilities().GL_ARB_explicit_attrib_location)) return;
@@ -189,6 +190,7 @@ public final class RotatingModelVBORenderer {
     }
 
     public static void clearAll() {
+        OverlayRenderer.clear();
         ModernNodeInstances.clear();
         for (VertexBuffer vbo : FULL_BRIGHT_VBOS.values()) {
             ModernNodeInstances.release(vbo);
@@ -328,7 +330,7 @@ public final class RotatingModelVBORenderer {
             () -> uploadNew(mesh), mesh::release);
     }
 
-    private static VertexBuffer uploadNew(BufferBuilder.RenderedBuffer mesh) {
+    static VertexBuffer uploadNew(BufferBuilder.RenderedBuffer mesh) {
         VertexBuffer vbo = new VertexBuffer(VertexBuffer.Usage.STATIC);
         try {
             vbo.bind();
