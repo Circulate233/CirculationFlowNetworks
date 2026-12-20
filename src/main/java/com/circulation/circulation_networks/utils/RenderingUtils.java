@@ -35,7 +35,7 @@ public final class RenderingUtils {
     private static final RenderPipeline INTERSECTION_LINES_PIPELINE = RenderPipelines.LINES_DEPTH_BIAS.toBuilder()
                                                                                                       .withLocation("pipeline/cfn_intersection_lines")
                                                                                                       .build();
-    private static final RenderType OVERLAY_DEBUG_QUADS = RenderType.create(
+    public static final RenderType OVERLAY_DEBUG_QUADS = RenderType.create(
         "cfn_overlay_debug_quads",
         RenderSetup.builder(OVERLAY_DEBUG_QUADS_PIPELINE)
                    .sortOnUpload()
@@ -46,7 +46,7 @@ public final class RenderingUtils {
         "cfn_intersection_lines",
         RenderSetup.builder(INTERSECTION_LINES_PIPELINE).createRenderSetup()
     );
-    private static final RenderType OVERLAY_LINES = RenderType.create(
+    public static final RenderType OVERLAY_LINES = RenderType.create(
         "cfn_overlay_lines",
         RenderSetup.builder(OVERLAY_LINES_PIPELINE).createRenderSetup()
     );

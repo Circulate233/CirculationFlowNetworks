@@ -1,5 +1,6 @@
 package com.circulation.circulation_networks.packets;
 
+import com.circulation.circulation_networks.CFNConfig;
 import com.circulation.circulation_networks.CirculationFlowNetworks;
 import com.circulation.circulation_networks.handlers.EnergyWarningRenderingHandler;
 import com.circulation.circulation_networks.utils.Packet;
@@ -22,6 +23,7 @@ public final class EnergyWarningRendering implements Packet<EnergyWarningRenderi
         Identifier.parse(CirculationFlowNetworks.MOD_ID + ":energy_warning_rendering")
     );
 
+    private static final EnergyWarningRendering IGNORED = new EnergyWarningRendering();
     private static final int MAX_DIMENSION_KEY_BYTES = 32_767;
     private String dimensionKey;
     private long sessionGeneration;
@@ -41,6 +43,11 @@ public final class EnergyWarningRendering implements Packet<EnergyWarningRenderi
 
     @Override
     public @NonNull EnergyWarningRendering decode(@NonNull RegistryFriendlyByteBuf buf) {
+        if (!CFNConfig.NODE.rendering.energyWarningIcons) {
+            // Skip the entire client-bound frame without decoding or allocating a snapshot.
+            buf.skipBytes(buf.readableBytes());
+            return IGNORED;
+        }
         EnergyWarningRendering message = new EnergyWarningRendering();
         message.dimensionKey = readDimensionKey(buf);
         message.sessionGeneration = buf.readLong();
@@ -101,6 +108,9 @@ public final class EnergyWarningRendering implements Packet<EnergyWarningRenderi
 
     @Override
     public void handle(@NonNull EnergyWarningRendering message, @NonNull IPayloadContext context) {
+        if (message == IGNORED || !CFNConfig.NODE.rendering.energyWarningIcons) {
+            return;
+        }
         context.enqueueWork(() -> EnergyWarningRenderingHandler.INSTANCE.applySnapshot(
             message.dimensionKey, message.sessionGeneration, message.revision, message.positions
         ));

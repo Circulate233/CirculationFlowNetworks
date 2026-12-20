@@ -130,6 +130,7 @@ public final class RotatingModelVBORenderer {
     }
 
     public static void clearAll() {
+        PocketNodeBatch.clear();
         NodeInstanceBatch.clear();
         GEOMETRY.values().forEach(NodeGeometry::close);
         GEOMETRY.clear();
@@ -159,7 +160,10 @@ public final class RotatingModelVBORenderer {
         NodeGeometry model = GEOMETRY.computeIfAbsent(location, id -> new NodeGeometry(RotatingBlockModelCache.get(id)));
         stack.pushPose();
         try {
-            stack.rotateAround(ROTATION.rotationAxis((float) Math.toRadians(angle), axisX, axisY, axisZ), pivotX, pivotY, pivotZ);
+            if (angle != 0.0F) {
+                stack.rotateAround(ROTATION.rotationAxis((float) Math.toRadians(angle), axisX, axisY, axisZ), pivotX, pivotY, pivotZ);
+            }
+            if (!world && PocketNodeBatch.collect(collector, stack, model, cutout, translucent, light)) return;
             boolean batch = world && currentSession.state != null && currentSession.state.breakProgress == null;
             if (!model.cutout.isEmpty() && !(batch && NodeInstanceBatch.add(collector, cutout, model, stack.last(), light))) {
                 collector.submitCustomGeometry(stack, cutout, (pose, buffer) -> NodeGeometry.emit(model.cutout, pose, buffer, light));
