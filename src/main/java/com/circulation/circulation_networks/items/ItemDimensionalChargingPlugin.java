@@ -1,14 +1,16 @@
 package com.circulation.circulation_networks.items;
 
+import com.circulation.circulation_networks.CirculationFlowNetworks;
 import com.circulation.circulation_networks.api.hub.IHubPlugin;
 import com.circulation.circulation_networks.client.render.HubRenderLayout;
 import com.circulation.circulation_networks.network.hub.HubCapabilitys;
 import com.circulation.circulation_networks.network.hub.HubPluginCapability;
 import net.minecraft.resources.Identifier;
 
-import org.jetbrains.annotations.Nullable;
-
 public class ItemDimensionalChargingPlugin extends BaseItem implements IHubPlugin {
+
+    private static final Identifier HUB_MODEL = Identifier.fromNamespaceAndPath(
+        CirculationFlowNetworks.MOD_ID, "block/" + HubRenderLayout.DIMENSIONAL_PLUGIN_MODEL);
 
     public ItemDimensionalChargingPlugin(Properties properties) {
         super(properties.stacksTo(1));
@@ -20,8 +22,8 @@ public class ItemDimensionalChargingPlugin extends BaseItem implements IHubPlugi
     }
 
     @Override
-    public @Nullable Identifier getHubModelLocation() {
-        return Identifier.parse("circulation_networks:block/" + HubRenderLayout.DIMENSIONAL_PLUGIN_MODEL);
+    public Identifier getHubModelLocation() {
+        return HUB_MODEL;
     }
 
     @Override
