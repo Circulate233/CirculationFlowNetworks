@@ -53,7 +53,8 @@ public final class RotatingModelRenderHelper {
     private static final Map<IBakedModel, IBakedModel> FULL_BRIGHT_MODELS = new Reference2ObjectOpenHashMap<>();
     private static final Map<List<BakedQuad>, List<BakedQuad>> FULL_BRIGHT_QUAD_LISTS = new Reference2ObjectOpenHashMap<>();
     private static final Map<BakedQuad, BakedQuad> FULL_BRIGHT_QUADS = new Reference2ObjectOpenHashMap<>();
-    private static final Map<ResourceLocation, Integer> FULL_BRIGHT_DISPLAY_LISTS = new Reference2ObjectOpenHashMap<>();
+    // Plugins can return a new, equal location each frame. Share one display list per model.
+    private static final Map<ResourceLocation, Integer> FULL_BRIGHT_DISPLAY_LISTS = new Object2ObjectOpenHashMap<>();
     private static final Map<IBakedModel, IBakedModel> NO_DIFFUSE_MODELS = new Reference2ObjectOpenHashMap<>();
     private static final Map<List<BakedQuad>, List<BakedQuad>> NO_DIFFUSE_QUAD_LISTS = new Reference2ObjectOpenHashMap<>();
     private static final Map<BakedQuad, BakedQuad> NO_DIFFUSE_QUADS = new Reference2ObjectOpenHashMap<>();
