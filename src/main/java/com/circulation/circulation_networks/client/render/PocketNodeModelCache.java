@@ -2,7 +2,6 @@ package com.circulation.circulation_networks.client.render;
 
 import com.circulation.circulation_networks.registry.CFNItems;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.renderer.item.ItemModelResolver;
 import net.minecraft.client.renderer.item.ItemStackRenderState;
 import net.minecraft.world.item.ItemDisplayContext;
 import net.minecraft.world.item.ItemStack;
@@ -25,8 +24,7 @@ public final class PocketNodeModelCache {
         }
 
         Minecraft minecraft = Minecraft.getInstance();
-        ItemModelResolver resolver = new ItemModelResolver(minecraft.getModelManager());
-        resolver.updateForTopItem(renderState, resolved, ItemDisplayContext.GUI, minecraft.level, null, 0);
+        minecraft.getItemModelResolver().updateForTopItem(renderState, resolved, ItemDisplayContext.GUI, minecraft.level, null, 0);
         return renderState;
     }
 

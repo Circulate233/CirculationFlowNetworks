@@ -1,15 +1,14 @@
 package com.circulation.circulation_networks.handlers;
 
 import com.circulation.circulation_networks.api.IEnergyHandler;
+import com.circulation.circulation_networks.client.render.OverlayBatch;
+import com.circulation.circulation_networks.client.render.OverlayRenderer;
 import com.circulation.circulation_networks.items.CirculationConfiguratorModeModel.ToolFunction;
 import com.circulation.circulation_networks.items.CirculationConfiguratorState;
 import com.circulation.circulation_networks.registry.CFNItems;
-import com.circulation.circulation_networks.utils.RenderingUtils;
-import com.mojang.blaze3d.systems.RenderSystem;
 import it.unimi.dsi.fastutil.longs.Long2ObjectLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
@@ -18,7 +17,9 @@ public final class ConfigOverrideRenderingHandler {
 
     public static final ConfigOverrideRenderingHandler INSTANCE = new ConfigOverrideRenderingHandler();
 
-    private static final float INSET = 0.01f;
+    private static final float BOX_SIZE = 1.0F - 2 * 0.01F;
+    private final OverlayBatch fills = new OverlayBatch(OverlayBatch.Shape.BOX);
+    private final OverlayBatch edges = new OverlayBatch(OverlayBatch.Shape.OUTLINE);
     private static final double MAX_RENDER_DIST_SQ = 256 * 256;
 
     private final Long2ObjectMap<IEnergyHandler.EnergyType> overrides = new Long2ObjectLinkedOpenHashMap<>();
@@ -38,92 +39,41 @@ public final class ConfigOverrideRenderingHandler {
     @SubscribeEvent
     public void renderWorldLastEvent(RenderLevelStageEvent.AfterTranslucentParticles event) {
         if (overrides.isEmpty()) return;
-
         Minecraft mc = Minecraft.getInstance();
-        LocalPlayer p = mc.player;
-        if (p == null) return;
+        if (mc.player == null) return;
+        var stack = mc.player.getMainHandItem();
+        if (stack.getItem() != CFNItems.circulationConfigurator
+            || CirculationConfiguratorState.getFunction(stack) != ToolFunction.CONFIGURATION) return;
 
-        var stack = p.getMainHandItem();
-        if (!(stack.getItem() == CFNItems.circulationConfigurator
-            && CirculationConfiguratorState.getFunction(stack) == ToolFunction.CONFIGURATION))
-            return;
+        var camera = mc.gameRenderer.getMainCamera().position();
+        double cameraX = camera.x;
+        double cameraY = camera.y;
+        double cameraZ = camera.z;
+        fills.reset();
+        edges.reset();
+        for (var entry : overrides.long2ObjectEntrySet()) {
+            BlockPos pos = BlockPos.of(entry.getLongKey());
+            double x = pos.getX() + 0.5D - cameraX;
+            double y = pos.getY() + 0.5D - cameraY;
+            double z = pos.getZ() + 0.5D - cameraZ;
+            if (x * x + y * y + z * z > MAX_RENDER_DIST_SQ) continue;
 
-        var cameraPos = mc.gameRenderer.getMainCamera().position();
-        double doubleX = cameraPos.x;
-        double doubleY = cameraPos.y;
-        double doubleZ = cameraPos.z;
-
-        var mvStack = RenderSystem.getModelViewStack();
-        mvStack.pushMatrix();
-        mvStack.set(event.getModelViewMatrix());
-        mvStack.translate((float) -doubleX, (float) -doubleY, (float) -doubleZ);
-        try {
-            for (var entry : overrides.long2ObjectEntrySet()) {
-                BlockPos pos = BlockPos.of(entry.getLongKey());
-                IEnergyHandler.EnergyType type = entry.getValue();
-
-                if (!RenderingUtils.isWithinRenderDistance(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5,
-                    doubleX, doubleY, doubleZ, MAX_RENDER_DIST_SQ)) {
-                    continue;
+            switch (entry.getValue()) {
+                case SEND -> addBox(x, y, z, 1.0F, 0.2F, 0.2F);
+                case RECEIVE -> addBox(x, y, z, 0.2F, 1.0F, 0.2F);
+                case STORAGE -> addBox(x, y, z, 0.2F, 0.4F, 1.0F);
+                case INVALID -> {
+                    fills.addScaled(x, y, z, BOX_SIZE, 0.08F, 0.08F, 0.08F, 0.15F);
+                    edges.addScaled(x, y, z, BOX_SIZE, 1.0F, 0.15F, 0.15F, 0.6F);
                 }
-
-                float fillR, fillG, fillB;
-                float edgeR, edgeG, edgeB;
-                switch (type) {
-                    case SEND -> {
-                        fillR = 1.0f;
-                        fillG = 0.2f;
-                        fillB = 0.2f;
-                        edgeR = fillR;
-                        edgeG = fillG;
-                        edgeB = fillB;
-                    }
-                    case RECEIVE -> {
-                        fillR = 0.2f;
-                        fillG = 1.0f;
-                        fillB = 0.2f;
-                        edgeR = fillR;
-                        edgeG = fillG;
-                        edgeB = fillB;
-                    }
-                    case STORAGE -> {
-                        fillR = 0.2f;
-                        fillG = 0.4f;
-                        fillB = 1.0f;
-                        edgeR = fillR;
-                        edgeG = fillG;
-                        edgeB = fillB;
-                    }
-                    case INVALID -> {
-                        fillR = 0.08f;
-                        fillG = 0.08f;
-                        fillB = 0.08f;
-                        edgeR = 1.0f;
-                        edgeG = 0.15f;
-                        edgeB = 0.15f;
-                    }
-                    default -> {
-                        fillR = 1.0f;
-                        fillG = 1.0f;
-                        fillB = 1.0f;
-                        edgeR = fillR;
-                        edgeG = fillG;
-                        edgeB = fillB;
-                    }
-                }
-
-                double x0 = pos.getX() + INSET;
-                double y0 = pos.getY() + INSET;
-                double z0 = pos.getZ() + INSET;
-                double x1 = pos.getX() + 1.0 - INSET;
-                double y1 = pos.getY() + 1.0 - INSET;
-                double z1 = pos.getZ() + 1.0 - INSET;
-
-                RenderingUtils.drawOverlayFilledBox(x0, y0, z0, x1, y1, z1, fillR, fillG, fillB, 0.15f);
-                RenderingUtils.drawOverlayBoxEdges(x0, y0, z0, x1, y1, z1, edgeR, edgeG, edgeB, 0.6f, 2.0f);
+                default -> addBox(x, y, z, 1.0F, 1.0F, 1.0F);
             }
-        } finally {
-            RenderSystem.getModelViewStack().popMatrix();
         }
+        OverlayRenderer.drawOverlay(event.getModelViewMatrix(), fills, edges);
+    }
+
+    private void addBox(double x, double y, double z, float r, float g, float b) {
+        fills.addScaled(x, y, z, BOX_SIZE, r, g, b, 0.15F);
+        edges.addScaled(x, y, z, BOX_SIZE, r, g, b, 0.6F);
     }
 }
