@@ -1,6 +1,7 @@
 package com.circulation.circulation_networks.handlers;
 
 import com.circulation.circulation_networks.api.node.INode;
+import com.circulation.circulation_networks.client.render.PocketNodeBatch;
 import com.circulation.circulation_networks.client.render.PocketNodeModelCache;
 import com.circulation.circulation_networks.pocket.PocketNodeClientHost;
 import com.circulation.circulation_networks.pocket.PocketNodeRecord;
@@ -14,20 +15,23 @@ import it.unimi.dsi.fastutil.objects.ObjectList;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.client.renderer.item.ItemStackRenderState;
-import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
-import net.minecraft.util.LightCoordsUtil;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.level.Level;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.neoforge.client.event.SubmitCustomGeometryEvent;
 import org.jetbrains.annotations.Nullable;
+import org.joml.Quaternionf;
+import org.joml.Quaternionfc;
+
+import java.util.IdentityHashMap;
 
 public final class PocketNodeRenderingHandler {
 
     public static final PocketNodeRenderingHandler INSTANCE = new PocketNodeRenderingHandler();
     private static final double FACE_OFFSET = 0.501D;
-    private static final float FACE_SCALE = 0.03125F;
+    private static final Quaternionfc[] FACE_ROTATIONS = createFaceRotations();
     private static final double MAX_RENDER_DISTANCE_SQ = 96.0D * 96.0D;
     private final Object2ObjectMap<String, Long2ObjectMap<PocketNodeClientHost>> hosts = new Object2ObjectOpenHashMap<>();
 
@@ -44,33 +48,22 @@ public final class PocketNodeRenderingHandler {
         return pos.asLong();
     }
 
-    private static void applyFaceTransform(PoseStack poseStack, Direction face) {
-        Direction resolved = face == null ? Direction.UP : face;
-        switch (resolved) {
-            case DOWN -> {
-                poseStack.translate(0.0D, -FACE_OFFSET, 0.0D);
-                poseStack.mulPose(Axis.XP.rotationDegrees(90.0F));
-                poseStack.mulPose(Axis.ZP.rotationDegrees(180.0F));
-            }
-            case NORTH -> {
-                poseStack.translate(0.0D, 0.0D, -FACE_OFFSET);
-                poseStack.mulPose(Axis.YP.rotationDegrees(180.0F));
-            }
-            case SOUTH -> poseStack.translate(0.0D, 0.0D, FACE_OFFSET);
-            case WEST -> {
-                poseStack.translate(-FACE_OFFSET, 0.0D, 0.0D);
-                poseStack.mulPose(Axis.YN.rotationDegrees(90.0F));
-            }
-            case EAST -> {
-                poseStack.translate(FACE_OFFSET, 0.0D, 0.0D);
-                poseStack.mulPose(Axis.YP.rotationDegrees(90.0F));
-            }
-            default -> {
-                poseStack.translate(0.0D, FACE_OFFSET, 0.0D);
-                poseStack.mulPose(Axis.XP.rotationDegrees(-90.0F));
-            }
-        }
-        poseStack.scale(FACE_SCALE, FACE_SCALE, FACE_SCALE);
+    private static Quaternionfc[] createFaceRotations() {
+        Quaternionfc[] rotations = new Quaternionfc[Direction.values().length];
+        rotations[Direction.DOWN.ordinal()] = Axis.XP.rotationDegrees(90).mul(Axis.ZP.rotationDegrees(180));
+        rotations[Direction.UP.ordinal()] = Axis.XP.rotationDegrees(-90);
+        rotations[Direction.NORTH.ordinal()] = Axis.YP.rotationDegrees(180);
+        rotations[Direction.SOUTH.ordinal()] = new Quaternionf();
+        rotations[Direction.WEST.ordinal()] = Axis.YP.rotationDegrees(-90);
+        rotations[Direction.EAST.ordinal()] = Axis.YP.rotationDegrees(90);
+        return rotations;
+    }
+
+    private static void place(PoseStack stack, Direction face, double x, double y, double z, boolean gui3d) {
+        if (face == null) face = Direction.UP;
+        stack.translate(x + face.getStepX() * FACE_OFFSET, y + face.getStepY() * FACE_OFFSET, z + face.getStepZ() * FACE_OFFSET);
+        stack.mulPose(FACE_ROTATIONS[face.ordinal()]);
+        stack.scale(0.5F, 0.5F, gui3d ? 0.001F : 0.5F);
     }
 
     private Long2ObjectMap<PocketNodeClientHost> getDimHosts(String dimId) {
@@ -151,7 +144,10 @@ public final class PocketNodeRenderingHandler {
         double cameraY = cameraPos.y;
         double cameraZ = cameraPos.z;
 
-        var collector = event.getSubmitNodeCollector();
+        var batch = new PocketNodeBatch(event.getSubmitNodeCollector());
+        var poseStack = event.getPoseStack();
+        // Hosts use plain, single-item stacks. Resolve each kind once per frame so dynamic models still update.
+        var frameModels = new IdentityHashMap<Item, ItemStackRenderState>();
         for (var host : dimHosts.values()) {
             if (host.getRenderStack().isEmpty()) {
                 continue;
@@ -163,25 +159,21 @@ public final class PocketNodeRenderingHandler {
             if (dx * dx + dy * dy + dz * dz > MAX_RENDER_DISTANCE_SQ) {
                 continue;
             }
-            PoseStack poseStack = event.getPoseStack();
+            var stack = host.getRenderStack();
+            var itemState = frameModels.get(stack.getItem());
+            if (itemState == null) {
+                itemState = PocketNodeModelCache.get(stack);
+                frameModels.put(stack.getItem(), itemState);
+            }
+            if (itemState.isEmpty()) continue;
             poseStack.pushPose();
-            poseStack.translate(pos.getX() + 0.5D - cameraX, pos.getY() + 0.5D - cameraY, pos.getZ() + 0.5D - cameraZ);
-            applyFaceTransform(poseStack, host.getRecord().getAttachmentFace());
-            poseStack.scale(16.0F, 16.0F, 16.0F);
-            if (host.isGui3d()) {
-                poseStack.scale(1.0F, 1.0F, 0.002F);
-            }
-
-            ItemStackRenderState itemState = PocketNodeModelCache.get(host.getRenderStack());
-            if (itemState.isEmpty()) {
+            try {
+                place(poseStack, host.getRecord().getAttachmentFace(), dx, dy, dz, host.isGui3d());
+                batch.submit(itemState, poseStack, host.getRecord().getAttachmentFace());
+            } finally {
                 poseStack.popPose();
-                continue;
             }
-
-            itemState.submit(poseStack, collector, LightCoordsUtil.FULL_BRIGHT, OverlayTexture.NO_OVERLAY, 0);
-            poseStack.popPose();
         }
-
     }
 
     @Nullable

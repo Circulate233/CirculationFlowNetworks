@@ -32,19 +32,20 @@ public final class NodeInstanceBatch {
     // std140: mat4, three padded columns of mat3, then vec4 light coordinates.
     static final int STRIDE = 32;
     static final int PAGE_SIZE = 64;
-    private static final Identifier ENTITY_SHADER = Identifier.withDefaultNamespace("shaders/core/entity.vsh");
+    private static final Layer POCKET = new Layer(Sheets.cutoutBlockItemSheet(), "pocket_instances", true);
     private static final Layer CULLED = new Layer(RenderTypes.entityCutoutCull(Sheets.BLOCKS_MAPPER.sheet()), "node_instances_cull");
     private static final Layer TWO_SIDED = new Layer(RenderTypes.entityCutout(Sheets.BLOCKS_MAPPER.sheet()), "node_instances_no_cull");
     private static DynamicUniformStorage<Page> uniforms;
     private static SubmitNodeCollector worldCollector;
-    private static Boolean compatibleShaders;
 
     private NodeInstanceBatch() {
     }
 
     public static void begin(SubmitNodeCollector collector) {
+        OverlayInstances.endFrame();
         CULLED.resetFrame();
         TWO_SIDED.resetFrame();
+        POCKET.resetFrame();
         worldCollector = collector;
     }
 
@@ -53,38 +54,33 @@ public final class NodeInstanceBatch {
                 || RenderSystem.outputDepthTextureOverride != null || RenderSystem.getScissorStateForRenderTypeDraws().enabled()) {
             return false;
         }
-        if (compatibleShaders == null) {
-            var manager = Minecraft.getInstance().getResourceManager();
-            compatibleShaders = !ModList.get().isLoaded("iris") && manager.getResource(ENTITY_SHADER)
-                .map(resource -> resource.sourcePackId().equals("vanilla")).orElse(false);
-        }
-        if (!compatibleShaders) {
-            return false;
-        }
-        Layer layer = type == CULLED.type ? CULLED : TWO_SIDED;
+        Layer layer = type == POCKET.type ? POCKET : type == CULLED.type ? CULLED : TWO_SIDED;
         return layer.type == type && layer.add(mesh, pose, light);
     }
 
     public static void flush(RenderLevelStageEvent.AfterOpaqueFeatures event) {
         worldCollector = null;
-        if (CULLED.active.isEmpty() && TWO_SIDED.active.isEmpty()) {
+        if (CULLED.active.isEmpty() && TWO_SIDED.active.isEmpty() && POCKET.active.isEmpty()) {
             return;
         }
         try {
             CULLED.draw();
             TWO_SIDED.draw();
+            POCKET.draw();
         } finally {
             uniforms.endFrame();
             CULLED.resetFrame();
             TWO_SIDED.resetFrame();
+            POCKET.resetFrame();
         }
     }
 
     static void clear() {
+        OverlayInstances.clear();
         worldCollector = null;
-        compatibleShaders = null;
         CULLED.clear();
         TWO_SIDED.clear();
+        POCKET.clear();
         if (uniforms != null) {
             uniforms.close();
             uniforms = null;
@@ -94,15 +90,21 @@ public final class NodeInstanceBatch {
     private static final class Layer {
         final RenderType type;
         final RenderPipeline pipeline;
+        final Identifier vanillaShader;
         final IdentityHashMap<NodeGeometry, Group> groups = new IdentityHashMap<>();
         final ArrayList<Group> active = new ArrayList<>();
         Boolean supported;
 
         Layer(RenderType type, String name) {
+            this(type, name, false);
+        }
+
+        Layer(RenderType type, String name, boolean pocket) {
             this.type = type;
+            vanillaShader = Identifier.withDefaultNamespace(pocket ? "shaders/core/item.vsh" : "shaders/core/entity.vsh");
             pipeline = type.pipeline().toBuilder()
                 .withLocation(Identifier.fromNamespaceAndPath(CirculationFlowNetworks.MOD_ID, name))
-                .withVertexShader(Identifier.fromNamespaceAndPath(CirculationFlowNetworks.MOD_ID, "core/node_instances"))
+                .withVertexShader(Identifier.fromNamespaceAndPath(CirculationFlowNetworks.MOD_ID, pocket ? "core/pocket_instances" : "core/node_instances"))
                 .withBindGroupLayout(BindGroupLayout.builder().withUniform("NodeInstances", UniformType.UNIFORM_BUFFER).build()).build();
         }
 
@@ -115,7 +117,10 @@ public final class NodeInstanceBatch {
             if (group == null) {
                 try {
                     if (supported == null) {
-                        supported = RenderSystem.getDevice().precompilePipeline(pipeline).isValid();
+                        var resources = Minecraft.getInstance().getResourceManager();
+                        supported = !ModList.get().isLoaded("iris") && resources.getResource(vanillaShader)
+                            .map(resource -> resource.sourcePackId().equals("vanilla")).orElse(false)
+                            && RenderSystem.getDevice().precompilePipeline(pipeline).isValid();
                         if (!supported) {
                             return false;
                         }

@@ -1,16 +1,15 @@
 package com.circulation.circulation_networks.handlers;
 
 import com.circulation.circulation_networks.api.ICirculationShielderBlockEntity;
+import com.circulation.circulation_networks.client.render.OverlayBatch;
+import com.circulation.circulation_networks.client.render.OverlayRenderer;
 import com.circulation.circulation_networks.utils.AnimationUtils;
-import com.circulation.circulation_networks.utils.RenderingUtils;
-import com.mojang.blaze3d.systems.RenderSystem;
 import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
 import it.unimi.dsi.fastutil.objects.ReferenceSet;
 import net.minecraft.client.Minecraft;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
-import org.joml.Matrix4f;
 
 import java.util.Map;
 import java.util.WeakHashMap;
@@ -26,10 +25,10 @@ public final class CirculationShielderRenderingHandler {
     private static final float RANGE_EXPANSION = 0.01f;
     private static final float ANIMATION_DURATION = 2.0f;
 
+    private final OverlayBatch ranges = new OverlayBatch(OverlayBatch.Shape.BOX);
     private final ReferenceSet<ICirculationShielderBlockEntity> clientShielders = new ReferenceOpenHashSet<>();
     private final Map<ICirculationShielderBlockEntity, Float> animProgress = new WeakHashMap<>();
     private final Map<ICirculationShielderBlockEntity, Float> lastAnimProgress = new WeakHashMap<>();
-    private Matrix4f cachedEventViewMatrix;
 
     public void clear() {
         clientShielders.clear();
@@ -45,13 +44,6 @@ public final class CirculationShielderRenderingHandler {
         clientShielders.remove(shielder);
     }
 
-    private boolean hasShowingRanges() {
-        for (ICirculationShielderBlockEntity shielder : clientShielders) {
-            if (shielder.isShowingRange()) return true;
-        }
-        return false;
-    }
-
     @SubscribeEvent
     public void onClientTick(ClientTickEvent.Pre event) {
 
@@ -65,63 +57,28 @@ public final class CirculationShielderRenderingHandler {
         });
     }
 
-    private void renderShielderRange(ICirculationShielderBlockEntity shielder, double playerX, double playerY, double playerZ, float partialTicks) {
-        var modelViewStack = RenderSystem.getModelViewStack();
-        modelViewStack.pushMatrix();
-        modelViewStack.set(cachedEventViewMatrix);
-
-        modelViewStack.translate((float) -playerX, (float) -playerY, (float) -playerZ);
-
-        try {
-            int scope = shielder.getScope();
-            double x = shielder.getBEPos().getX();
-            double y = shielder.getBEPos().getY();
-            double z = shielder.getBEPos().getZ();
-
-            float progress = animProgress.getOrDefault(shielder, 0.0f);
-            float lastProgress = lastAnimProgress.getOrDefault(shielder, progress);
-            float interpolatedProgress = lastProgress + (progress - lastProgress) * partialTicks;
-            float easedProgress = AnimationUtils.easeOutCubic(interpolatedProgress);
-            float expandedScope = scope * easedProgress + RANGE_EXPANSION;
-
-            RenderingUtils.drawFilledBoxDoubleSided(
-                x - expandedScope, y - expandedScope, z - expandedScope,
-                x + expandedScope + 1, y + expandedScope + 1, z + expandedScope + 1,
-                ORANGE_R, ORANGE_G, ORANGE_B, ALPHA
-            );
-        } finally {
-            modelViewStack.popMatrix();
-        }
-    }
-
     @SubscribeEvent
     public void onRenderWorldLast(RenderLevelStageEvent.AfterTranslucentParticles event) {
+        if (clientShielders.isEmpty()) return;
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null || mc.player == null) return;
+        var camera = mc.gameRenderer.mainCamera().position();
+        double cameraX = camera.x;
+        double cameraY = camera.y;
+        double cameraZ = camera.z;
+        float partial = mc.getDeltaTracker().getGameTimeDeltaPartialTick(false);
 
-        var cameraPos = mc.gameRenderer.mainCamera().position();
-        double playerX = cameraPos.x;
-        double playerY = cameraPos.y;
-        double playerZ = cameraPos.z;
-        float partialTicks = mc.getDeltaTracker().getGameTimeDeltaPartialTick(false);
-
-        if (!hasShowingRanges()) return;
-
-        cachedEventViewMatrix = new Matrix4f(event.getModelViewMatrix());
-        try {
-            renderRanges(playerX, playerY, playerZ, partialTicks);
-        } finally {
-            cachedEventViewMatrix = null;
-        }
-    }
-
-    private void renderRanges(double playerX, double playerY, double playerZ, float partialTicks) {
+        ranges.reset();
         for (ICirculationShielderBlockEntity shielder : clientShielders) {
-            if (shielder.isShowingRange()) {
-                animProgress.putIfAbsent(shielder, 0.0f);
-                lastAnimProgress.putIfAbsent(shielder, animProgress.getOrDefault(shielder, 0.0f));
-                renderShielderRange(shielder, playerX, playerY, playerZ, partialTicks);
-            }
+            if (!shielder.isShowingRange()) continue;
+            float progress = animProgress.computeIfAbsent(shielder, ignored -> 0.0F);
+            float last = lastAnimProgress.getOrDefault(shielder, progress);
+            float eased = AnimationUtils.easeOutCubic(last + (progress - last) * partial);
+            float size = 1 + 2 * (shielder.getScope() * eased + RANGE_EXPANSION);
+            var pos = shielder.getBEPos();
+            ranges.addScaled(pos.getX() + 0.5D - cameraX, pos.getY() + 0.5D - cameraY, pos.getZ() + 0.5D - cameraZ,
+                size, ORANGE_R, ORANGE_G, ORANGE_B, ALPHA);
         }
+        OverlayRenderer.drawRanges(event.getModelViewMatrix(), ranges);
     }
 }
