@@ -1,4 +1,4 @@
-package com.circulation.circulation_networks.network.hub;
+package com.circulation.circulation_networks.api.hub;
 
 import net.minecraft.item.ItemStack;
 import org.jetbrains.annotations.NotNull;

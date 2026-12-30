@@ -15,7 +15,6 @@ import com.circulation.circulation_networks.registry.PocketNodeItems;
 import com.circulation.circulation_networks.utils.ChunkCoordUtils;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
-import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
@@ -31,6 +30,7 @@ import net.minecraft.util.EnumFacing;
 
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.World;
+import net.minecraft.world.WorldServer;
 import net.minecraft.util.ResourceLocation;
 
 import net.minecraft.entity.item.EntityItem;
@@ -45,12 +45,10 @@ import java.util.Objects;
 public final class PocketNodeManager {
 
     public static final PocketNodeManager INSTANCE = new PocketNodeManager();
-    private final Int2ObjectMap<Long2ObjectMap<PocketNodeHost>> activeHosts = new Int2ObjectOpenHashMap<>();
+    private final Int2ObjectOpenHashMap<Long2ObjectOpenHashMap<PocketNodeHost>> activeHosts = new Int2ObjectOpenHashMap<>();
     private final PocketNodePendingIndex pendingHosts = new PocketNodePendingIndex();
     private final Int2ObjectMap<Long2ObjectMap<LongSet>> activeChunkIndex = new Int2ObjectOpenHashMap<>();
-    private final LongArrayList chunkLoadIterationScratch = new LongArrayList();
     private boolean loaded;
-    private boolean dirty;
     private PocketNodeManager() {
     }
 
@@ -193,7 +191,7 @@ public final class PocketNodeManager {
             return;
         }
 
-        NBTTagCompound nbt = NetworkManager.tryReadCompressedNbt(saveFile, "pocket node save");
+        NBTTagCompound nbt = DatFileStore.read(saveFile, "pocket node save");
 
         if (nbt == null) {
             return;
@@ -214,16 +212,22 @@ public final class PocketNodeManager {
     }
 
     public boolean save() {
-        if (!loaded || (!dirty && activeHosts.isEmpty() && pendingHosts.isEmpty())) {
+        DatPersistenceScheduler saves = DatPersistenceScheduler.INSTANCE;
+        DatPersistenceScheduler.Target target = DatPersistenceScheduler.Target.POCKET_NODE;
+        if (!loaded || (!saves.dirty(target) && activeHosts.isEmpty() && pendingHosts.isEmpty())) {
             return true;
         }
 
+        long revision = saves.revision(target);
         File saveFile = getSaveFile();
         NBTTagCompound nbt = new NBTTagCompound();
         NBTTagList list = new NBTTagList();
 
-        for (var dimEntry : activeHosts.int2ObjectEntrySet()) {
-            for (var host : dimEntry.getValue().values()) {
+        var dimensions = activeHosts.int2ObjectEntrySet().fastIterator();
+        while (dimensions.hasNext()) {
+            var hosts = dimensions.next().getValue().long2ObjectEntrySet().fastIterator();
+            while (hosts.hasNext()) {
+                PocketNodeHost host = hosts.next().getValue();
                 list.appendTag(host.toRecord().serialize());
             }
         }
@@ -231,22 +235,17 @@ public final class PocketNodeManager {
 
         nbt.setTag("nodes", list);
 
-        if (NetworkManager.tryWriteCompressedNbt(nbt, saveFile, "pocket node save")) {
-            dirty = false;
-            return true;
-        }
-        return false;
+        saves.save(target, revision, saveFile, nbt);
+        return true;
     }
 
     public void onServerStop() {
         clearState();
         loaded = false;
-        dirty = false;
     }
 
     public void markDirty() {
         if (loaded) {
-            dirty = true;
             DatPersistenceScheduler.INSTANCE.markDirty(DatPersistenceScheduler.Target.POCKET_NODE);
         }
     }
@@ -261,18 +260,17 @@ public final class PocketNodeManager {
         LongSet activePositions = getChunkPositions(activeChunkIndex.get(dimId), chunkCoord);
         if (activePositions != null && !activePositions.isEmpty()) {
             Long2ObjectMap<PocketNodeHost> activeDimMap = activeHosts.get(dimId);
-            chunkLoadIterationScratch.clear();
-            chunkLoadIterationScratch.addAll(activePositions);
-            for (int i = 0; i < chunkLoadIterationScratch.size(); i++) {
-                long posLong = chunkLoadIterationScratch.getLong(i);
+            // Validating one host may load another chunk. Only populated chunks need a snapshot.
+            for (long posLong : activePositions.toLongArray()) {
                 PocketNodeHost host = activeDimMap == null ? null : activeDimMap.get(posLong);
                 if (host == null) {
                     continue;
                 }
                 PocketNodeRecord resolvedRecord = resolveValidatedRecord(world, host.record());
+                if (activeHosts.get(dimId) != activeDimMap || activeDimMap.get(posLong) != host) continue;
                 if (resolvedRecord == null) {
                     removeActiveHost(dimId, posLong);
-                    NetworkManager.INSTANCE.removeNode(dimId, host.record().pos());
+                    NetworkManager.INSTANCE.removeNode(host.node());
                     syncRemove(dimId, host.record().pos());
                     markDirty();
                     continue;
@@ -331,7 +329,7 @@ public final class PocketNodeManager {
         long posLong = pos.toLong();
         PocketNodeHost activeHost = removeActiveHost(dimId, posLong);
         if (activeHost != null) {
-            NetworkManager.INSTANCE.removeNode(dimId, activeHost.record().pos());
+            NetworkManager.INSTANCE.removeNode(activeHost.node());
             if (dropItem) {
                 dropItem(world, activeHost.record());
             }
@@ -362,8 +360,23 @@ public final class PocketNodeManager {
         if (!loaded || world.isRemote) {
             return;
         }
+        if (world instanceof WorldServer server && !server.isCallingFromMinecraftThread()) {
+            BlockPos immutable = pos.toImmutable();
+            server.addScheduledTask(() -> {
+                if (net.minecraftforge.common.DimensionManager.getWorld(server.provider.getDimension()) == server
+                    && server.isBlockLoaded(immutable)) onHostBlockStateChanged(server, immutable);
+            });
+            return;
+        }
         // Every server-side block-state change reaches here, even without pocket nodes.
         if (activeHosts.isEmpty() && pendingHosts.isEmpty()) {
+            return;
+        }
+        if (NetworkManager.INSTANCE.deferringMutations()) {
+            BlockPos immutable = pos.toImmutable();
+            NetworkManager.INSTANCE.deferMutation(() -> {
+                if (world.isBlockLoaded(immutable)) onHostBlockStateChanged(world, immutable);
+            });
             return;
         }
         int dimId = (world.provider.getDimension());

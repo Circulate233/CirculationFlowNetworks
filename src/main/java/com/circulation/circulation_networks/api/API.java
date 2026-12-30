@@ -212,7 +212,7 @@ public final class API {
      * @return the machine-owned runtime tracker, or {@code null} when the machine has no active registration
      */
     @Nullable
-    public static EnergyMachineManager.Interaction getMachineInteraction(@NotNull CFNBlockEntityEx blockEntity) {
+    public static IInteraction getMachineInteraction(@NotNull CFNBlockEntityEx blockEntity) {
         return EnergyMachineManager.INSTANCE.getMachineInteraction(blockEntity);
     }
 
@@ -245,8 +245,8 @@ public final class API {
      * <p><b>仅服务端可用 / Server-side only.</b> 在客户端调用会导致 NPE。
      *
      * @param channelId 频道 UUID / the channel UUID
-     * @return 属于该频道的所有网格，若频道不存在则为 {@code null}
-     * / all grids in this channel, or {@code null} if the channel does not exist
+     * @return 该频道活动网格的只读实时视图，频道不存在时返回空集合
+     * / a read-only live view of active grids in this channel, or an empty set for an unknown channel
      */
     @NotNull
     public static ReferenceSet<IGrid> getChannelGrids(@NotNull UUID channelId) {
@@ -362,6 +362,47 @@ public final class API {
      */
     public static void registerEnergyHandler(@NotNull IEnergyHandlerManager manager) {
         RegistryEnergyHandler.registerEnergyHandler(manager);
+    }
+
+    /**
+     * 允许指定的能源方块实体类并行处理，精确匹配运行时类型。
+     * 必须在注册表锁定（postInit）前调用。黑名单优先。
+     * <p>
+     * Allows energy processing in parallel for the exact runtime block entity class.
+     * Must be called before the registry locks (postInit). The parallel blacklist takes precedence.
+     */
+    public static void registerParallelWhitelist(@NotNull Class<?> type) {
+        RegistryEnergyHandler.registerParallelWhitelist(type);
+    }
+
+    /**
+     * 允许指定类及其子类或接口实现类并行处理。必须在注册表锁定（postInit）前调用。黑名单优先。
+     * <p>
+     * Allows energy processing in parallel for the specified class, its subclasses or interface implementations.
+     * Must be called before the registry locks (postInit). The parallel blacklist takes precedence.
+     */
+    public static void registerParallelWhitelistBase(@NotNull Class<?> type) {
+        RegistryEnergyHandler.registerParallelWhitelistBase(type);
+    }
+
+    /**
+     * 禁止指定的能源方块实体类并行处理，精确匹配运行时类型。必须在注册表锁定（postInit）前调用。
+     * <p>
+     * Excludes the exact runtime block entity class from parallel energy processing.
+     * Must be called before the registry locks (postInit).
+     */
+    public static void registerParallelBlacklist(@NotNull Class<?> type) {
+        RegistryEnergyHandler.registerParallelBlacklist(type);
+    }
+
+    /**
+     * 禁止指定类及其子类或接口实现类并行处理。必须在注册表锁定（postInit）前调用。
+     * <p>
+     * Excludes the class, its subclasses or interface implementations from parallel energy processing.
+     * Must be called before the registry locks (postInit).
+     */
+    public static void registerParallelBlacklistBase(@NotNull Class<?> type) {
+        RegistryEnergyHandler.registerParallelBlacklistBase(type);
     }
 
     /**

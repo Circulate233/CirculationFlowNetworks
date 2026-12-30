@@ -2,8 +2,6 @@ package com.circulation.circulation_networks.api;
 
 import com.circulation.circulation_networks.api.node.IHubNode;
 import com.circulation.circulation_networks.api.node.INode;
-import com.circulation.circulation_networks.manager.EnergyMachineManager;
-import com.circulation.circulation_networks.manager.GridParticipantIndex;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.objects.ReferenceSet;
 
@@ -48,7 +46,7 @@ public interface IGrid {
     /**
      * 返回此网络的传输统计运行时对象。该对象随 grid 生命周期常驻，不参与序列化。
      */
-    EnergyMachineManager.Interaction getInteraction();
+    IInteraction getInteraction();
 
     /**
      * Returns the live, read-only machine interaction index for this grid. Keys are packed block positions;
@@ -57,13 +55,5 @@ public interface IGrid {
      *
      * @return a pre-created unmodifiable view that is not serialized with the grid
      */
-    Long2ObjectMap<EnergyMachineManager.Interaction> getMachineInteractions();
-
-    /**
-     * 返回此网络常驻的能量参与者索引。该接口只接受持有直接 membership 的
-     * participant，机器 tick 迁移完成后由机器传输 slot 使用。
-     *
-     * @return 不参与序列化且随 grid 生命周期常驻的参与者索引
-     */
-    GridParticipantIndex getParticipantIndex();
+    Long2ObjectMap<IInteraction> getMachineInteractions();
 }

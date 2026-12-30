@@ -1,6 +1,7 @@
 // ...existing code...
 package com.circulation.circulation_networks.network.nodes;
 
+import com.circulation.circulation_networks.api.hub.HubMetadata;
 import com.circulation.circulation_networks.api.hub.ChargingDefinition;
 import com.circulation.circulation_networks.api.hub.ChargingPreference;
 import com.circulation.circulation_networks.api.hub.HubPermissionLevel;
@@ -9,7 +10,7 @@ import com.circulation.circulation_networks.api.node.IHubNode;
 import com.circulation.circulation_networks.api.node.NodeContext;
 import com.circulation.circulation_networks.manager.HubChannelManager;
 import com.circulation.circulation_networks.network.hub.HubChannel;
-import com.circulation.circulation_networks.network.hub.HubPluginCapability;
+import com.circulation.circulation_networks.api.hub.HubPluginCapability;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
 import com.circulation.circulation_networks.registry.NodeTypes;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
@@ -45,7 +46,7 @@ public final class HubNode extends Node implements IHubNode {
 
     private final Object2ObjectMap<UUID, ChargingPreference> playerPreferences = new Object2ObjectOpenHashMap<>();
     private final Object2ObjectMap<UUID, HubPermissionLevel> explicitPermissions = new Object2ObjectOpenHashMap<>();
-    private final HubMetadata hubData = new HubMetadata();
+    private final PluginData hubData = new PluginData();
     private PermissionMode permissionMode = PermissionMode.PUBLIC;
     @Nullable
     private UUID owner;
@@ -55,12 +56,6 @@ public final class HubNode extends Node implements IHubNode {
     private String channelName = "";
     private IItemHandler plugins = EmptyItemHandler.INSTANCE;
     private boolean syncingChannelState;
-
-    private void markGridSnapshotDirty() {
-        if (getGrid() != null) {
-            getGrid().markSnapshotDirty();
-        }
-    }
 
     public HubNode(NBTTagCompound tag) {
 
@@ -112,7 +107,7 @@ public final class HubNode extends Node implements IHubNode {
     @Override
     public void setPermissionMode(PermissionMode mode) {
         this.permissionMode = mode;
-        markGridSnapshotDirty();
+        markNodeDataDirty();
         if (!syncingChannelState && shouldSyncChannelManager()) {
             HubChannelManager.INSTANCE.updateChannelFromHub(this);
         }
@@ -133,12 +128,12 @@ public final class HubNode extends Node implements IHubNode {
             return;
         }
         hubData.put(capability, stack);
-        markGridSnapshotDirty();
+        markNodeDataDirty();
     }
 
     public void removePluginData(HubPluginCapability<?> capability) {
         hubData.remove(capability);
-        markGridSnapshotDirty();
+        markNodeDataDirty();
     }
 
     @Override
@@ -149,7 +144,7 @@ public final class HubNode extends Node implements IHubNode {
     @Override
     public void setChannelId(@NotNull UUID channelId) {
         this.channelId = channelId != null ? channelId : EMPTY;
-        markGridSnapshotDirty();
+        markNodeDataDirty();
         if (!syncingChannelState && shouldSyncChannelManager()) {
             HubChannelManager.INSTANCE.bindHub(this);
         }
@@ -163,7 +158,7 @@ public final class HubNode extends Node implements IHubNode {
     @Override
     public void setChannelName(@NotNull String channelName) {
         this.channelName = channelName != null ? channelName : "";
-        markGridSnapshotDirty();
+        markNodeDataDirty();
         if (!syncingChannelState && shouldSyncChannelManager()) {
             HubChannelManager.INSTANCE.updateChannelFromHub(this);
         }
@@ -186,10 +181,11 @@ public final class HubNode extends Node implements IHubNode {
             HubChannel channel = HubChannelManager.INSTANCE.getChannel(channelId);
             if (channel != null) {
                 channel.setChargingPreference(playerId, preference);
+                HubChannelManager.INSTANCE.markChargingDirty();
             }
         }
         playerPreferences.put(playerId, preference);
-        markGridSnapshotDirty();
+        markNodeDataDirty();
     }
 
     @Override
@@ -199,7 +195,11 @@ public final class HubNode extends Node implements IHubNode {
 
     @Override
     public void setChargingState(UUID playerId, ChargingDefinition chargingDefinition, boolean value) {
-        getChargingPreference(playerId).setPreference(chargingDefinition, value);
+        ChargingPreference preferences = getChargingPreference(playerId);
+        if (preferences.getPreference(chargingDefinition) == value) return;
+        preferences.setPreference(chargingDefinition, value);
+        markNodeDataDirty();
+        if (!channelId.equals(EMPTY) && shouldSyncChannelManager()) HubChannelManager.INSTANCE.markChargingDirty();
     }
 
     @Override
@@ -210,7 +210,7 @@ public final class HubNode extends Node implements IHubNode {
     @Override
     public void setOwner(@Nullable UUID owner) {
         this.owner = owner;
-        markGridSnapshotDirty();
+        markNodeDataDirty();
         if (!syncingChannelState && shouldSyncChannelManager()) {
             HubChannelManager.INSTANCE.updateChannelFromHub(this);
         }
@@ -239,7 +239,7 @@ public final class HubNode extends Node implements IHubNode {
     @Override
     public void setExplicitPermission(UUID playerId, HubPermissionLevel permissionLevel) {
         explicitPermissions.put(playerId, permissionLevel);
-        markGridSnapshotDirty();
+        markNodeDataDirty();
         if (!syncingChannelState && shouldSyncChannelManager()) {
             HubChannelManager.INSTANCE.updateChannelFromHub(this);
         }
@@ -248,7 +248,7 @@ public final class HubNode extends Node implements IHubNode {
     @Override
     public void removeExplicitPermission(UUID playerId) {
         explicitPermissions.remove(playerId);
-        markGridSnapshotDirty();
+        markNodeDataDirty();
         if (!syncingChannelState && shouldSyncChannelManager()) {
             HubChannelManager.INSTANCE.updateChannelFromHub(this);
         }
@@ -282,7 +282,7 @@ public final class HubNode extends Node implements IHubNode {
             channelName = channel.getName();
             explicitPermissions.clear();
             explicitPermissions.putAll(channel.getExplicitPermissions());
-            markGridSnapshotDirty();
+            markNodeDataDirty();
         } finally {
             syncingChannelState = false;
         }
@@ -295,7 +295,7 @@ public final class HubNode extends Node implements IHubNode {
             channelName = "";
             permissionMode = PermissionMode.PUBLIC;
             explicitPermissions.clear();
-            markGridSnapshotDirty();
+            markNodeDataDirty();
         } finally {
             syncingChannelState = false;
         }
@@ -390,7 +390,7 @@ public final class HubNode extends Node implements IHubNode {
         channelName = "";
     }
 
-    public final static class HubMetadata {
+    private static final class PluginData implements HubMetadata {
 
         private final Reference2ReferenceMap<HubPluginCapability<?>, Object> capacityMap = new Reference2ReferenceOpenHashMap<>();
 

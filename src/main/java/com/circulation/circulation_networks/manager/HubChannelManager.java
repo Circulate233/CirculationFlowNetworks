@@ -26,12 +26,10 @@ import com.circulation.circulation_networks.network.hub.HubCapabilitys;
 import com.circulation.circulation_networks.network.hub.HubChannel;
 import com.circulation.circulation_networks.network.nodes.HubNode;
 
-import com.github.bsideup.jabel.Desugar;
 import it.unimi.dsi.fastutil.objects.Object2ReferenceMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2ReferenceOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
-import it.unimi.dsi.fastutil.objects.Reference2ObjectMap;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ReferenceSet;
 
@@ -39,13 +37,11 @@ import it.unimi.dsi.fastutil.objects.ReferenceSets;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.nbt.NBTTagList;
 
-import net.minecraft.nbt.CompressedStreamTools;
 import net.minecraftforge.common.util.Constants;
 
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import java.io.File;
-import java.io.IOException;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
@@ -61,11 +57,10 @@ public final class HubChannelManager {
     public static final HubChannelManager INSTANCE = new HubChannelManager();
 
     private final Object2ReferenceMap<UUID, HubChannel> channels = new Object2ReferenceOpenHashMap<>();
-    private final Reference2ObjectMap<IHubNode, UUID> hubChannels = new Reference2ObjectOpenHashMap<>();
+    private final Reference2ObjectOpenHashMap<IHubNode, UUID> hubChannels = new Reference2ObjectOpenHashMap<>();
     private long snapshotVersion = 1L;
     private long onlinePlayersVersion = 1L;
     private boolean loaded;
-    private boolean dirty;
 
     private HubChannelManager() {
         hubChannels.defaultReturnValue(EMPTY);
@@ -131,7 +126,6 @@ public final class HubChannelManager {
             syncHubFromChannel(hub, channel);
         }
 
-        channel.addGrid(grid);
         updateHubChannelBinding(hub, channelId);
     }
 
@@ -140,20 +134,18 @@ public final class HubChannelManager {
             return;
         }
         ensureLoaded();
-        UUID oldChannelId = removeHubChannelBinding(hub);
-        if (oldChannelId.equals(EMPTY)) {
-            return;
-        }
+        removeHubChannelBinding(hub);
+    }
 
-        HubChannel channel = channels.get(oldChannelId);
-        if (channel == null) {
-            return;
-        }
-
-        IGrid grid = hub.getGrid();
-        if (grid != null) {
-            channel.removeGrid(grid);
-        }
+    /** Keep existing channel views live when a merge, split or activation moves a hub. */
+    void onHubGridChanged(IHubNode hub, @Nullable IGrid previous, @Nullable IGrid current) {
+        if (previous == current) return;
+        UUID channelId = hubChannels.get(hub);
+        if (EMPTY.equals(channelId)) return;
+        HubChannel channel = channels.get(channelId);
+        if (channel == null) return;
+        if (previous != null) channel.removeGrid(previous);
+        if (current != null) channel.addGrid(current);
     }
 
     public void updateChannelFromHub(IHubNode hub) {
@@ -289,10 +281,6 @@ public final class HubChannelManager {
 
         unregister(hub);
         syncHubFromChannel(hub, channel);
-        IGrid grid = hub.getGrid();
-        if (grid != null) {
-            channel.addGrid(grid);
-        }
         updateHubChannelBinding(hub, channelId);
         return true;
     }
@@ -319,10 +307,6 @@ public final class HubChannelManager {
         );
         channels.put(channel.getChannelId(), channel);
         syncHubFromChannel(hub, channel);
-        IGrid grid = hub.getGrid();
-        if (grid != null) {
-            channel.addGrid(grid);
-        }
         updateHubChannelBinding(hub, channel.getChannelId());
         markSnapshotsDirty();
         markDirty();
@@ -432,7 +416,6 @@ public final class HubChannelManager {
         if (channel == null) {
             return ReferenceSets.emptySet();
         }
-        refreshChannelGrids(channel);
         return channel.getGrids();
     }
 
@@ -479,11 +462,11 @@ public final class HubChannelManager {
     }
 
     public void onServerStop() {
+        for (HubChannel channel : channels.values()) channel.clearGrids();
         channels.clear();
         hubChannels.clear();
         snapshotVersion++;
         loaded = false;
-        dirty = false;
     }
 
     private void ensureLoaded() {
@@ -497,16 +480,19 @@ public final class HubChannelManager {
 
     private void updateHubChannelBinding(IHubNode hub, UUID channelId) {
         UUID oldChannelId = hubChannels.get(hub);
+        IGrid grid = hub.getGrid();
+        if (!EMPTY.equals(oldChannelId)) onHubGridChanged(hub, grid, null);
         hubChannels.put(hub, channelId);
+        if (hub.isActive()) onHubGridChanged(hub, null, grid);
         MachineBindingIndex.INSTANCE.onHubChannelBindingChanged(hub, oldChannelId, channelId);
     }
 
-    private UUID removeHubChannelBinding(IHubNode hub) {
+    private void removeHubChannelBinding(IHubNode hub) {
+        onHubGridChanged(hub, hub.getGrid(), null);
         UUID oldChannelId = hubChannels.remove(hub);
-        if (!oldChannelId.equals(EMPTY)) {
+        if (!EMPTY.equals(oldChannelId)) {
             MachineBindingIndex.INSTANCE.onHubChannelBindingChanged(hub, oldChannelId, EMPTY);
         }
-        return oldChannelId;
     }
 
     private void markSnapshotsDirty() {
@@ -521,7 +507,6 @@ public final class HubChannelManager {
         if (!loaded) {
             return;
         }
-        dirty = true;
         DatPersistenceScheduler.INSTANCE.markDirty(DatPersistenceScheduler.Target.HUB_CHANNEL);
     }
 
@@ -568,36 +553,14 @@ public final class HubChannelManager {
         }
     }
 
-    private List<IHubNode> getBoundHubs(UUID channelId) {
-        List<IHubNode> boundHubs = new ObjectArrayList<>();
-        for (var entry : hubChannels.reference2ObjectEntrySet()) {
-            if (channelId.equals(entry.getValue())) {
-                boundHubs.add(entry.getKey());
-            }
-        }
-        return boundHubs;
-    }
-
-    private void refreshChannelGrids(HubChannel channel) {
-        var grids = channel.getGrids();
-        grids.clear();
-        UUID channelId = channel.getChannelId();
-        var iterator = hubChannels.reference2ObjectEntrySet().iterator();
+    private ObjectArrayList<IHubNode> getBoundHubs(UUID channelId) {
+        var boundHubs = new ObjectArrayList<IHubNode>();
+        var iterator = hubChannels.reference2ObjectEntrySet().fastIterator();
         while (iterator.hasNext()) {
             var entry = iterator.next();
-            IHubNode hub = entry.getKey();
-            if (hub == null || !hub.isActive()) {
-                iterator.remove();
-                continue;
-            }
-            if (!channelId.equals(entry.getValue())) {
-                continue;
-            }
-            IGrid grid = hub.getGrid();
-            if (grid != null) {
-                grids.add(grid);
-            }
+            if (channelId.equals(entry.getValue())) boundHubs.add(entry.getKey());
         }
+        return boundHubs;
     }
 
     @Nullable
@@ -685,25 +648,6 @@ public final class HubChannelManager {
         return new File(NetworkManager.getSaveFile(), "HubChannels.dat");
     }
 
-    private List<ChannelDataSnapshot> snapshotChannels() {
-        List<ChannelDataSnapshot> snapshot = new ObjectArrayList<>(channels.size());
-        for (HubChannel channel : channels.values()) {
-            Map<UUID, ChargingPreference> chargingCopy = new Object2ObjectOpenHashMap<>();
-            for (var entry : channel.getChargingPreferences().entrySet()) {
-                chargingCopy.put(entry.getKey(), new ChargingPreference(entry.getValue().toByte()));
-            }
-            snapshot.add(new ChannelDataSnapshot(
-                channel.getChannelId(),
-                channel.getName(),
-                channel.getPermissionMode(),
-                channel.getOwner(),
-                new Object2ReferenceOpenHashMap<>(channel.getExplicitPermissions()),
-                chargingCopy
-            ));
-        }
-        return snapshot;
-    }
-
     private void loadFromFile() {
         File saveFile = new File(NetworkManager.getSaveFile(), "HubChannels.dat");
         if (!saveFile.exists()) {
@@ -711,7 +655,7 @@ public final class HubChannelManager {
         }
 
         try {
-            NBTTagCompound nbt = CompressedStreamTools.read(saveFile);
+            NBTTagCompound nbt = DatFileStore.read(saveFile, "hub channels");
             if (nbt == null) {
                 return;
             }
@@ -760,46 +704,35 @@ public final class HubChannelManager {
                 } catch (IllegalArgumentException ignored) {
                 }
             }
-        } catch (IOException ignored) {
+        } catch (RuntimeException exception) {
+            CirculationFlowNetworks.LOGGER.error("Cannot load hub channels from {}", saveFile, exception);
         }
     }
 
     private boolean saveToFile() {
-        if (!dirty) {
-            return true;
-        }
-
+        DatPersistenceScheduler saves = DatPersistenceScheduler.INSTANCE;
+        DatPersistenceScheduler.Target target = DatPersistenceScheduler.Target.HUB_CHANNEL;
+        if (!saves.dirty(target)) return true;
+        long revision = saves.revision(target);
         File saveFile = getSaveFile();
-        List<ChannelDataSnapshot> snapshot = snapshotChannels();
-        if (snapshot.isEmpty()) {
-            if (NetworkManager.deleteFile(saveFile)) {
-                dirty = false;
-                return true;
-            }
-            return false;
-        }
-
-        if (writeSnapshot(saveFile, snapshot)) {
-            dirty = false;
+        if (channels.isEmpty()) {
+            saves.save(target, revision, saveFile, null);
             return true;
         }
-        return false;
-    }
 
-    private boolean writeSnapshot(File saveFile, List<ChannelDataSnapshot> snapshot) {
         NBTTagCompound nbt = new NBTTagCompound();
         NBTTagList channelList = new NBTTagList();
-        for (ChannelDataSnapshot channel : snapshot) {
+        for (HubChannel channel : channels.values()) {
             NBTTagCompound channelNbt = new NBTTagCompound();
-            channelNbt.setString("channelId", channel.channelId.toString());
-            channelNbt.setString("name", channel.name);
-            channelNbt.setInteger("permissionMode", channel.permissionMode.getId());
-            if (channel.owner != null) {
-                channelNbt.setString("ownerUUID", channel.owner.toString());
+            channelNbt.setString("channelId", channel.getChannelId().toString());
+            channelNbt.setString("name", channel.getName());
+            channelNbt.setInteger("permissionMode", channel.getPermissionMode().getId());
+            if (channel.getOwner() != null) {
+                channelNbt.setString("ownerUUID", channel.getOwner().toString());
             }
 
             NBTTagList permissionList = new NBTTagList();
-            for (var entry : channel.explicitPermissions.entrySet()) {
+            for (var entry : channel.getExplicitPermissions().entrySet()) {
                 NBTTagCompound permissionNbt = new NBTTagCompound();
                 permissionNbt.setString("playerUUID", entry.getKey().toString());
                 permissionNbt.setInteger("permission", entry.getValue().getId());
@@ -808,7 +741,7 @@ public final class HubChannelManager {
             channelNbt.setTag("permissions", permissionList);
 
             NBTTagList chargingList = new NBTTagList();
-            for (var entry : channel.chargingPreferences.entrySet()) {
+            for (var entry : channel.getChargingPreferences().entrySet()) {
                 NBTTagCompound chargingNbt = new NBTTagCompound();
                 chargingNbt.setString("playerUUID", entry.getKey().toString());
                 chargingNbt.setByte("prefs", entry.getValue().toByte());
@@ -820,13 +753,7 @@ public final class HubChannelManager {
         }
         nbt.setTag("channels", channelList);
 
-        return NetworkManager.tryWriteCompressedNbt(nbt, saveFile, "hub channel save");
+        saves.save(target, revision, saveFile, nbt);
+        return true;
     }
-
-    @Desugar
-    private record ChannelDataSnapshot(UUID channelId, String name, PermissionMode permissionMode, @Nullable UUID owner,
-                                       Map<UUID, HubPermissionLevel> explicitPermissions,
-                                       Map<UUID, ChargingPreference> chargingPreferences) {
-    }
-
 }

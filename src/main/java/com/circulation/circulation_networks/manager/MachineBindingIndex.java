@@ -1,5 +1,7 @@
 package com.circulation.circulation_networks.manager;
 
+import com.circulation.circulation_networks.api.HandlerInvalidationSink;
+import com.circulation.circulation_networks.api.HandlerBindingPolicy;
 import com.circulation.circulation_networks.CirculationFlowNetworks;
 import com.circulation.circulation_networks.api.EnergyAmount;
 import com.circulation.circulation_networks.api.CFNBlockEntityEx;
@@ -8,29 +10,29 @@ import com.circulation.circulation_networks.api.IEnergyHandler;
 import com.circulation.circulation_networks.api.IGrid;
 import com.circulation.circulation_networks.api.node.IHubNode;
 import com.circulation.circulation_networks.api.node.INode;
+import com.circulation.circulation_networks.manager.EnergyMachineManager.MachineMembership;
+import com.circulation.circulation_networks.manager.EnergyMachineManager.MachineState;
 import com.circulation.circulation_networks.network.nodes.HubNode;
-import com.circulation.circulation_networks.registry.RegistryEnergyHandler;
 
 import com.github.bsideup.jabel.Desugar;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
-import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
-import it.unimi.dsi.fastutil.longs.LongSet;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.Reference2IntOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
 
-import net.minecraft.item.ItemStack;
 
 import net.minecraft.util.math.BlockPos;
+import com.circulation.circulation_networks.utils.ChunkCoordUtils;
 
-import net.minecraft.world.World;
 
 import org.jetbrains.annotations.Nullable;
 
+import java.util.Arrays;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentLinkedQueue;
 
 /**
  * Server-thread owner of durable handler bindings, shared transfer accounts,
@@ -48,20 +50,6 @@ public final class MachineBindingIndex {
     private MachineBindingIndex() {
     }
 
-    /**
-     * Lifecycle callbacks for topology adapters and machine routes. Two route
-     * implementations exist, so this remains a real behavior contract.
-     */
-    interface Route {
-        void close();
-
-        void revoke();
-
-        void refresh();
-
-        void updateMachinePriority(int priority);
-    }
-
     static final class PriorityRollbackException extends IllegalStateException {
 
         PriorityRollbackException(RuntimeException cause) {
@@ -69,49 +57,46 @@ public final class MachineBindingIndex {
         }
     }
 
-    /**
-     * Handle used by a topology adapter to remove its own route.
-     */
-    interface RouteHandle {
-        INode node();
-
-        void unregister();
-    }
-
-    private final Reference2ObjectOpenHashMap<CFNBlockEntityEx, Binding> handlerBindings = new Reference2ObjectOpenHashMap<>();
     private final Reference2ObjectOpenHashMap<INode, NodeRecord> nodes = new Reference2ObjectOpenHashMap<>();
     private final Int2ObjectOpenHashMap<Long2ObjectOpenHashMap<ReferenceOpenHashSet<NodeRecord>>> nodesByPosition = new Int2ObjectOpenHashMap<>();
-    private final Reference2ObjectOpenHashMap<Route, RouteEntry> routes = new Reference2ObjectOpenHashMap<>();
-    private final Int2ObjectOpenHashMap<Long2ObjectOpenHashMap<MachineRouteEntry>> machineRoutes = new Int2ObjectOpenHashMap<>();
-    private final Int2ObjectOpenHashMap<Long2ObjectOpenHashMap<ObjectArrayList<MachineRouteEntry>>> machineRoutesByChunk =
+    private final Int2ObjectOpenHashMap<Long2ObjectOpenHashMap<Binding>> machineRoutes = new Int2ObjectOpenHashMap<>();
+    private final Int2ObjectOpenHashMap<Long2ObjectOpenHashMap<ObjectArrayList<Binding>>> machineRoutesByChunk =
         new Int2ObjectOpenHashMap<>();
-    private final Reference2ObjectOpenHashMap<IGrid, PendingChannelBinding> channelBindings = new Reference2ObjectOpenHashMap<>();
-    private final Reference2ObjectOpenHashMap<IEnergyHandler, BackendLease> sharedBackendLeases = new Reference2ObjectOpenHashMap<>();
+    private final Reference2ObjectOpenHashMap<IEnergyHandler, EnergyAccount> sharedAccounts = new Reference2ObjectOpenHashMap<>();
     private final ObjectArrayList<Binding> allBindings = new ObjectArrayList<>();
-    private final ObjectArrayList<RouteEntry> allRoutes = new ObjectArrayList<>();
-    private final ObjectArrayList<MachineRouteEntry> allMachineRoutes = new ObjectArrayList<>();
-    private final ObjectArrayList<RouteEntry> pendingRoutes = new ObjectArrayList<>();
-    private final ObjectArrayList<RouteEntry> deferredRouteRetries = new ObjectArrayList<>();
-    private final ObjectArrayList<MachineRouteEntry> pendingMachineRoutes = new ObjectArrayList<>();
-    private final ObjectArrayList<MachineRouteEntry> deferredMachineRouteRetries = new ObjectArrayList<>();
-    private final ObjectArrayList<PendingChannelBinding> pendingChannelBindings = new ObjectArrayList<>();
+    private final ObjectArrayList<SupplyLink> pendingRoutes = new ObjectArrayList<>();
+    private final ObjectArrayList<SupplyLink> deferredRouteRetries = new ObjectArrayList<>();
+    private final ObjectArrayList<Binding> pendingMachineRoutes = new ObjectArrayList<>();
+    private final ObjectArrayList<Binding> deferredMachineRouteRetries = new ObjectArrayList<>();
+    private final ObjectArrayList<GridParticipantIndex> pendingChannelBindings = new ObjectArrayList<>();
     private final ObjectArrayList<Binding> pendingRebinds = new ObjectArrayList<>();
     private final ObjectArrayList<Binding> pendingMappings = new ObjectArrayList<>();
     private final ObjectArrayList<Binding> beginBindings = new ObjectArrayList<>();
-    private final ObjectArrayList<Binding> endBindings = new ObjectArrayList<>();
     private final ObjectArrayList<Binding> activeEndBindings = new ObjectArrayList<>();
-    private final ObjectArrayList<BackendLease> transferAccounts = new ObjectArrayList<>();
-    private final ObjectArrayList<MachineTransferAccount> activeAccounts = new ObjectArrayList<>();
-    private final ObjectArrayList<BackendLease> beginBackends = new ObjectArrayList<>();
-    private final ObjectArrayList<BackendLease> endBackends = new ObjectArrayList<>();
-    private final ObjectArrayList<BackendLease> activeEndBackends = new ObjectArrayList<>();
-    private final ObjectArrayList<BackendLease> pendingQuarantines = new ObjectArrayList<>();
-    private final ObjectArrayList<BackendLease> pendingBackendClosures = new ObjectArrayList<>();
+    private final ObjectArrayList<EnergyAccount> transferAccounts = new ObjectArrayList<>();
+    // Only real deferred credits require per-account checks after the commit callbacks.
+    private final ObjectArrayList<EnergyAccount> deferredAccounts = new ObjectArrayList<>();
+    private final ObjectArrayList<EnergyAccount> beginBackends = new ObjectArrayList<>();
+    final ObjectArrayList<EnergyAccount> activeEndBackends = new ObjectArrayList<>();
+    private final ObjectArrayList<EnergyAccount> pendingQuarantines = new ObjectArrayList<>();
+    private final ObjectArrayList<EnergyAccount> pendingBackendClosures = new ObjectArrayList<>();
     private final ObjectArrayList<CFNBlockEntityEx> throttledBlockEntities = new ObjectArrayList<>();
     private final Reference2IntOpenHashMap<CFNBlockEntityEx> throttleIndices =
         new Reference2IntOpenHashMap<>();
     private final ObjectArrayList<ProviderCleanupDebt> terminalProviderCleanupDebts = new ObjectArrayList<>();
-    private final LongOpenHashSet shielderChunkScratch = new LongOpenHashSet();
+    private final ConcurrentLinkedQueue<BindingSink> invalidations = new ConcurrentLinkedQueue<>();
+    private final ObjectArrayList<BindingSink> afterSettlement = new ObjectArrayList<>();
+    private final Reference2IntOpenHashMap<IEnergyHandler> physicalOwners = new Reference2IntOpenHashMap<>();
+    private final LifecyclePlan bindingPlan = new LifecyclePlan();
+    private final LifecyclePlan backendPlan = new LifecyclePlan();
+    private long ownershipRevision = 1;
+    private final ObjectArrayList<MachineMembership> roleInputs = new ObjectArrayList<>();
+    private final ObjectArrayList<MachineState> parallelRoles = new ObjectArrayList<>();
+    private final ObjectArrayList<MachineState> serverRoles = new ObjectArrayList<>();
+    private final EnergyWorkers.Batch prepareRole = (from, to) -> prepareRoles(parallelRoles, from, to);
+    private final Runnable prepareServerRoles = () -> prepareRoles(serverRoles, 0, serverRoles.size());
+    private int eligibleBindings;
+    @Nullable private EnergyWorkers workers;
     private int topologyTransactionDepth;
     private boolean commitRequested;
     private boolean committing;
@@ -121,6 +106,7 @@ public final class MachineBindingIndex {
     private boolean providerCallbackActive;
     private boolean hasBegunTick;
     private long activeTickEpoch;
+    private boolean accountsOpen;
     private long lastBeginEpoch;
     private long structuralMutationCount;
     private long quarantineEnqueueCount;
@@ -129,23 +115,196 @@ public final class MachineBindingIndex {
     private int saturatedThrottleCursor;
     private boolean throttleCountdownPending;
 
-    Binding bindBlockEntity(CFNBlockEntityEx blockEntity,
-                            IEnergyHandler handler,
+    public void onServerStart() {
+        useWorkers(EnergyWorkers.configured());
+    }
+
+    void useWorkers(EnergyWorkers next) {
+        if (tickActive) throw new IllegalStateException("Cannot change workers during a tick");
+        if (workers != null) workers.close();
+        workers = next;
+    }
+
+    @Nullable
+    EnergyWorkers workersFor(int count) {
+        return workers != null && workers.eligible(Math.min(count, eligibleBindings)) ? workers : null;
+    }
+
+    void ownershipChanged() {
+        ++ownershipRevision;
+        bindingPlan.invalidate();
+        backendPlan.invalidate();
+    }
+
+    boolean uniqueOwner(EnergyAccount account) {
+        if (account.ownershipRevision != ownershipRevision) {
+            account.uniqueOwner = physicalOwners.isEmpty() || physicalOwners.getInt(account.backend) == 1;
+            account.ownershipRevision = ownershipRevision;
+        }
+        return account.uniqueOwner;
+    }
+
+    interface TickPreparation {
+        boolean shouldBegin();
+        boolean parallelSafe();
+        boolean prepareBegin(long epoch);
+        void applyBegin(long epoch);
+
+        default void beginServerTick(long epoch) {
+            if (shouldBegin() && prepareBegin(epoch)) applyBegin(epoch);
+        }
+    }
+
+    /**
+     * Rebuild the two index ranges only after membership/ownership changes. Thread assignment is
+     * frozen before dispatch. One compact result flag per entry preserves the original apply order
+     * while allowing unchanged begin-only handlers to skip the second object traversal.
+     */
+    private static final class LifecyclePlan implements EnergyWorkers.Batch, Runnable {
+        private TickPreparation[] entries = new TickPreparation[0];
+        private int[] lanes = new int[0];
+        private int[] ready = new int[0];
+        private boolean filtered;
+        private boolean[] apply = new boolean[0];
+        private volatile boolean anyChange;
+        private int size, eligible;
+        private boolean dirty = true;
+        private boolean inUse;
+        private long epoch;
+
+        void invalidate() {
+            dirty = true;
+            if (!inUse && size != 0) {
+                Arrays.fill(entries, 0, size, null);
+                size = 0;
+            }
+        }
+
+        private void rebuild(ObjectArrayList<? extends TickPreparation> source) {
+            int n = source.size();
+            if (entries.length < n) {
+                int capacity = Math.max(n, entries.length + (entries.length >> 1));
+                entries = new TickPreparation[capacity];
+                lanes = new int[capacity];
+                apply = new boolean[capacity];
+            }
+            final Object[] data = source.elements();
+            int server = n;
+            eligible = 0;
+            for (int i = 0; i < n; ++i) {
+                TickPreparation entry = (TickPreparation) data[i];
+                entries[i] = entry;
+                if (entry.parallelSafe()) lanes[eligible++] = i;
+                else lanes[--server] = i;
+            }
+            size = n;
+            dirty = false;
+        }
+
+        private void prepare(int index) {
+            TickPreparation entry = entries[index];
+            if (entry.shouldBegin() && entry.prepareBegin(epoch)) {
+                apply[index] = true;
+                if (!anyChange) anyChange = true;
+            }
+        }
+
+        @Override public void acceptRange(int from, int to) {
+            if (!filtered && eligible == size) {
+                // The eligible indices are 0..size-1 in an unrestricted plan.
+                for (int i = from; i < to; ++i) prepare(i);
+                return;
+            }
+            final int[] indices = filtered ? ready : lanes;
+            for (int i = from; i < to; ++i) prepare(indices[i]);
+        }
+
+        @Override public void run() {
+            for (int i = size - 1; i >= eligible; --i) prepare(lanes[i]);
+        }
+
+        void execute(ObjectArrayList<? extends TickPreparation> source, EnergyWorkers pool, long epoch,
+                     int throttleCount, @Nullable EnergyWorkers.Timing[] costs) {
+            if (dirty) rebuild(source);
+            this.epoch = epoch;
+            inUse = true;
+            try {
+                int jobs = eligible;
+                // There is at most one task per binding (or physical backend) in this plan.
+                // Skip the serial prescan if even the lowest possible ready count would activate
+                // exactly the same number of workers. prepare() still checks each task at use.
+                filtered = throttleCount > 0 && pool.activeCount(eligible) != pool.activeCount(eligible - throttleCount);
+                if (filtered) {
+                    // Suspended machines must not wake an entire server's worth of workers.
+                    if (ready.length < eligible) ready = new int[eligible];
+                    jobs = 0;
+                    for (int i = 0; i < eligible; ++i) {
+                        int index = lanes[i];
+                        if (entries[index].shouldBegin()) ready[jobs++] = index;
+                    }
+                }
+                if (pool.eligible(jobs)) {
+                    pool.run(jobs, this, eligible == size ? null : this, costs);
+                } else {
+                    for (int i = 0; i < size; i++) prepare(i);
+                }
+                if (anyChange) {
+                    for (int i = 0; i < size; ++i) {
+                        if (apply[i]) entries[i].applyBegin(epoch);
+                    }
+                }
+            } finally {
+                // BEGIN-only machines normally stay unchanged. In that case no thread
+                // writes this array and the owner has no second pass to perform.
+                if (anyChange) {
+                    Arrays.fill(apply, 0, size, false);
+                    anyChange = false;
+                }
+                inUse = false;
+                if (dirty) invalidate();
+            }
+        }
+    }
+
+    private void drainInvalidations() {
+        for (BindingSink sink; (sink = invalidations.poll()) != null;) {
+            // A successful BEGIN_END_TICK owns its binding and any deferred feedback through end.
+            // Leaving the signal pending makes the account unavailable to routing immediately.
+            if (tickActive && sink.binding.activeEndEpoch == activeTickEpoch) afterSettlement.add(sink);
+            else sink.apply();
+        }
+    }
+
+    private void releaseDeferredInvalidations() {
+        final Object[] signals = afterSettlement.elements();
+        for (int i = 0, n = afterSettlement.size(); i < n; ++i) {
+            invalidations.add((BindingSink) signals[i]);
+        }
+        afterSettlement.clear();
+    }
+
+    Binding bindBlockEntity(CFNBlockEntityEx blockEntity, IEnergyHandler handler,
                             @Nullable MappedEnergyHandlerProvider mappedProvider) {
-        Objects.requireNonNull(blockEntity, "blockEntity");
-        Objects.requireNonNull(handler, "handler");
+        BlockPos pos = blockEntity.cfn_getBlockPos();
+        MachineState binding = new EnergyMachineManager.MachineState(blockEntity, handler, mappedProvider, null,
+            blockEntity.cfn_getWorld() == null ? 0 : blockEntity.cfn_getDimensionId(), pos == null ? 0 : pos.toLong());
+        return bind(binding);
+    }
+
+    Binding bind(MachineState state) {
+        Binding binding = state;
+        CFNBlockEntityEx blockEntity = binding.blockEntity;
         requireNoProviderCallback("bind a block entity");
         requireRunning();
         unbindBlockEntity(blockEntity);
-        Binding binding = new Binding(this, blockEntity, handler, mappedProvider);
-        handlerBindings.put(blockEntity, binding);
         binding.allIndex = allBindings.size();
         allBindings.add(binding);
         try {
             binding.bindInitial();
+            if (blockEntity instanceof MachineRuntimeAccess access) access.cfn_installMachineState(state);
             return binding;
         } catch (RuntimeException | Error exception) {
-            handlerBindings.remove(blockEntity);
+            clearAttachment(binding);
             removeBinding(binding);
             try {
                 binding.unbind();
@@ -157,21 +316,37 @@ public final class MachineBindingIndex {
     }
 
     @Nullable Binding binding(CFNBlockEntityEx blockEntity) {
-        return handlerBindings.get(Objects.requireNonNull(blockEntity, "blockEntity"));
+        Objects.requireNonNull(blockEntity, "blockEntity");
+        if (blockEntity instanceof MachineRuntimeAccess access) return access.cfn_getMachineState();
+        // Only standalone extension implementations lack the TileEntity mixin.
+        final Object[] entries = allBindings.elements();
+        for (int i = 0, n = allBindings.size(); i < n; ++i) {
+            Binding binding = (Binding) entries[i];
+            if (binding.blockEntity == blockEntity) return binding;
+        }
+        return null;
+    }
+
+    private static void clearAttachment(Binding binding) {
+        if (binding.blockEntity instanceof MachineRuntimeAccess access && access.cfn_getMachineState() == binding) {
+            access.cfn_removeMachineState();
+        }
     }
 
     public boolean unbindBlockEntity(CFNBlockEntityEx blockEntity) {
-        Objects.requireNonNull(blockEntity, "blockEntity");
+        Binding current = binding(blockEntity);
+        return current != null && unbind(current);
+    }
+
+    boolean unbind(Binding binding) {
         requireNoProviderCallback("unbind a block entity");
-        Binding binding = handlerBindings.remove(blockEntity);
-        if (binding == null) {
-            return false;
-        }
+        if (binding.allIndex < 0) return false;
+        clearAttachment(binding);
         removeBinding(binding);
         try {
             binding.unbind();
         } finally {
-            clearEnergyThrottle(blockEntity);
+            clearEnergyThrottle(binding.blockEntity);
         }
         return true;
     }
@@ -188,30 +363,40 @@ public final class MachineBindingIndex {
         if (topologyTransactionDepth != 0) {
             throw new IllegalStateException("Cannot begin a server tick while a topology transaction is open");
         }
+        drainInvalidations();
         tickActive = true;
         backendsBegun = false;
         activeTickEpoch = epoch;
+        accountsOpen = true;
         hasBegunTick = true;
         lastBeginEpoch = epoch;
         try {
             rebindPendingBindings();
             throttleEntriesAtTickStart = throttledBlockEntities.size();
             throttleCountdownPending = true;
-            for (int index = 0; index < beginBindings.size(); ) {
-                Binding binding = beginBindings.get(index);
-                binding.beginServerTick(epoch);
-                if (binding.beginIndex == index) {
-                    index++;
+            EnergyWorkers pool = workersFor(beginBindings.size());
+            if (pool == null) {
+                for (int index = 0; index < beginBindings.size(); ) {
+                    Binding binding = beginBindings.get(index);
+                    binding.beginServerTick(epoch);
+                    if (binding.beginIndex == index) index++;
                 }
+            } else {
+                bindingPlan.execute(beginBindings, pool, epoch, throttledBlockEntities.size(), pool.bindingCosts);
             }
+            drainInvalidations();
             drainPendingMappings(epoch);
-            for (int index = 0; index < beginBackends.size(); ) {
-                BackendLease lease = beginBackends.get(index);
-                lease.beginServerTick(epoch);
-                if (lease.beginIndex == index) {
-                    index++;
+            pool = workersFor(beginBackends.size());
+            if (pool == null) {
+                for (int index = 0; index < beginBackends.size(); ) {
+                    EnergyAccount account = beginBackends.get(index);
+                    account.beginServerTick(epoch);
+                    if (account.beginIndex == index) index++;
                 }
+            } else {
+                backendPlan.execute(beginBackends, pool, epoch, throttledBlockEntities.size(), pool.backendCosts);
             }
+            drainInvalidations();
             backendsBegun = true;
             retryPendingBackendClosures();
             commitPendingUpdates();
@@ -231,18 +416,27 @@ public final class MachineBindingIndex {
         try {
             for (int index = 0; index < activeEndBindings.size(); index++) {
                 Binding binding = activeEndBindings.get(index);
-                if (binding.endIndex < 0) {
+                if (!binding.bound || binding.activeEndEpoch != epoch) {
                     continue;
                 }
+                EnergyAccount direct = binding.energyAccount;
                 try {
                     binding.endServerTick(epoch);
                 } catch (RuntimeException exception) {
                     failure = aggregate(failure, exception);
+                } finally {
+                    if (direct != null && !direct.manageLifecycle && direct.backend instanceof DeferredReceiveCommit) {
+                        try {
+                            applyReceiveCommitFeedback(direct, epoch);
+                        } catch (RuntimeException exception) {
+                            failure = aggregate(failure, exception);
+                        }
+                    }
                 }
             }
             for (int index = 0; index < activeEndBackends.size(); index++) {
-                BackendLease lease = activeEndBackends.get(index);
-                if (lease.endIndex < 0 || lease.activeEndEpoch != epoch) {
+                EnergyAccount lease = activeEndBackends.get(index);
+                if (lease.activeEndEpoch != epoch) {
                     continue;
                 }
                 try {
@@ -257,22 +451,16 @@ public final class MachineBindingIndex {
                     }
                 }
             }
-            for (int index = 0; index < activeAccounts.size(); index++) {
-                MachineTransferAccount account = activeAccounts.get(index);
-                try {
-                    if (account.isActive(epoch)) {
-                        account.endEpoch(epoch);
-                    }
-                } catch (RuntimeException exception) {
-                    failure = aggregate(failure, exception);
-                }
-            }
+            failure = finishAccounts(failure);
             failure = quarantineRequestedBackends(failure);
+            releaseDeferredInvalidations();
+            drainInvalidations();
             retryPendingBackendClosures();
         } finally {
             advanceEnergyThrottleTimers();
             backendsBegun = false;
-            activeAccounts.clear();
+            accountsOpen = false;
+            deferredAccounts.clear();
             activeEndBindings.clear();
             activeEndBackends.clear();
             tickActive = false;
@@ -283,39 +471,33 @@ public final class MachineBindingIndex {
         }
     }
 
-    private static void applyReceiveCommitFeedback(BackendLease lease, long epoch) {
+    private static void applyReceiveCommitFeedback(EnergyAccount lease, long epoch) {
         if (!(lease.backend instanceof DeferredReceiveCommit feedback)) {
             return;
         }
-        EnergyAmount rejected = feedback.drainRejectedReceive();
-        if (rejected == null) {
-            throw new IllegalStateException("Deferred receive backend returned null commit feedback");
-        }
+        EnergyAmount rejected = null;
         try {
-            if (lease.account.isActive(epoch)) {
-                lease.account.settleDeferredReceive(rejected, epoch);
-            } else if (rejected.isPositive()) {
+            rejected = feedback.drainRejectedReceive();
+            if (rejected == null || !rejected.isInitialized()) {
+                throw new IllegalStateException("Deferred receive backend returned invalid commit feedback");
+            }
+            if (lease.isActive(epoch)) {
+                lease.settleDeferredReceive(rejected, epoch);
+            } else if (!rejected.isZero()) {
                 throw new IllegalStateException("Deferred receive backend rejected energy without an active account");
             }
+        } catch (RuntimeException failure) {
+            lease.rejectUnconfirmed(epoch, failure);
         } finally {
-            rejected.recycle();
+            if (rejected != null) rejected.recycle();
         }
     }
 
     private RuntimeException rollbackBegunTick(long epoch, RuntimeException failure) {
-        for (int index = activeAccounts.size() - 1; index >= 0; index--) {
-            MachineTransferAccount account = activeAccounts.get(index);
-            if (account.isActive(epoch)) {
-                try {
-                    account.endEpoch(epoch);
-                } catch (RuntimeException exception) {
-                    failure = aggregate(failure, exception);
-                }
-            }
-        }
+        failure = finishAccounts(failure);
         for (int index = activeEndBackends.size() - 1; index >= 0; index--) {
-            BackendLease lease = activeEndBackends.get(index);
-            if (lease.endIndex >= 0 && lease.activeEndEpoch == epoch) {
+            EnergyAccount lease = activeEndBackends.get(index);
+            if (lease.activeEndEpoch == epoch) {
                 try {
                     lease.endServerTick(epoch);
                 } catch (RuntimeException exception) {
@@ -325,7 +507,7 @@ public final class MachineBindingIndex {
         }
         for (int index = activeEndBindings.size() - 1; index >= 0; index--) {
             Binding binding = activeEndBindings.get(index);
-            if (binding.endIndex >= 0 && binding.activeEndEpoch == epoch) {
+            if (binding.bound && binding.activeEndEpoch == epoch) {
                 try {
                     binding.endServerTick(epoch);
                 } catch (RuntimeException exception) {
@@ -334,10 +516,11 @@ public final class MachineBindingIndex {
             }
         }
         backendsBegun = false;
-        activeAccounts.clear();
+        deferredAccounts.clear();
         activeEndBindings.clear();
         activeEndBackends.clear();
         tickActive = false;
+        releaseDeferredInvalidations();
         releaseDeferredRetries();
         advanceEnergyThrottleTimers();
         return failure;
@@ -352,14 +535,14 @@ public final class MachineBindingIndex {
     }
 
     void beginEnergyRoleEvaluation(CFNBlockEntityEx blockEntity) {
-        Binding binding = handlerBindings.get(blockEntity);
+        Binding binding = binding(blockEntity);
         if (binding != null) {
             binding.routeRetryPending = false;
         }
     }
 
     void markEnergyRoleFailure(CFNBlockEntityEx blockEntity) {
-        Binding binding = handlerBindings.get(blockEntity);
+        Binding binding = binding(blockEntity);
         if (binding == null) {
             throw new IllegalStateException("Cannot throttle an invalid role without an indexed handler binding");
         }
@@ -368,7 +551,7 @@ public final class MachineBindingIndex {
     }
 
     void markEnergyRouteRetry(CFNBlockEntityEx blockEntity) {
-        Binding binding = handlerBindings.get(blockEntity);
+        Binding binding = binding(blockEntity);
         if (binding != null) {
             binding.routeRetryPending = true;
         }
@@ -381,19 +564,19 @@ public final class MachineBindingIndex {
         blockEntity.cfn_setEnergyLastThrottleTimer(0);
     }
 
-    private void markSharedEnergyBudgetFailure(BackendLease lease) {
+    void markSharedEnergyBudgetFailure(EnergyAccount lease) {
         int previousStage = 0;
-        for (int index = 0; index < lease.bindings.size(); index++) {
+        for (int index = 0; index < lease.references; index++) {
             previousStage = Math.max(
-                previousStage, lease.bindings.get(index).blockEntity.cfn_getEnergyLastThrottleTimer()
+                previousStage, lease.bindingAt(index).blockEntity.cfn_getEnergyLastThrottleTimer()
             );
         }
         int nextStage = nextThrottleStage(previousStage);
         int nextTimer = previousStage == CFNBlockEntityEx.SATURATED_ENERGY_THROTTLE_STAGE
             ? nextSaturatedThrottleTimer()
             : nextStage;
-        for (int index = 0; index < lease.bindings.size(); index++) {
-            markEnergyThrottleFailure(lease.bindings.get(index).blockEntity, nextTimer, nextStage);
+        for (int index = 0; index < lease.references; index++) {
+            markEnergyThrottleFailure(lease.bindingAt(index).blockEntity, nextTimer, nextStage);
         }
     }
 
@@ -447,7 +630,7 @@ public final class MachineBindingIndex {
             blockEntity.cfn_setEnergyThrottleTimer(timer);
             if (timer == 0) {
                 removeThrottleAt(index);
-                Binding binding = handlerBindings.get(blockEntity);
+                Binding binding = binding(blockEntity);
                 if (binding != null && binding.routeRetryPending) {
                     binding.enqueueBlockEntityRouteRefresh();
                 }
@@ -477,27 +660,36 @@ public final class MachineBindingIndex {
         return timer;
     }
 
-    /**
-     * Registers a physical account on first use in the active tick. The
-     * durable transfer-account index remains available for ownership and
-     * shutdown only; stable ticks no longer open every account eagerly.
-     */
-    void activateAccount(MachineTransferAccount account, long epoch) {
-        if (!tickActive || activeTickEpoch != epoch) {
-            throw new IllegalStateException("Cannot activate a machine transfer account outside epoch " + epoch);
+    // Published with each worker phase and closed only after the last barrier.
+    boolean accountsOpen(long epoch) {
+        return accountsOpen && activeTickEpoch == epoch;
+    }
+
+    void trackDeferredAccount(EnergyAccount account) {
+        deferredAccounts.add(account);
+    }
+
+    @Nullable
+    private RuntimeException finishAccounts(@Nullable RuntimeException failure) {
+        // Immediate transfers have already settled in place. A single transition
+        // makes their budgets read-only for warning collection, including on abort.
+        accountsOpen = false;
+        final Object[] accounts = deferredAccounts.elements();
+        for (int i = 0, size = deferredAccounts.size(); i < size; ++i) {
+            EnergyAccount account = (EnergyAccount) accounts[i];
+            if (account.hasPendingCredits()) {
+                failure = aggregate(failure, new IllegalStateException(
+                    "Machine transfer account cannot settle with deferred credits outstanding"));
+            }
         }
-        if (account.isActive(epoch)) {
-            return;
-        }
-        account.beginEpoch(epoch);
-        activeAccounts.add(account);
+        return failure;
     }
 
     private RuntimeException quarantineRequestedBackends(@Nullable RuntimeException failure) {
         while (!pendingQuarantines.isEmpty()) {
-            BackendLease lease = pendingQuarantines.remove(pendingQuarantines.size() - 1);
+            EnergyAccount lease = pendingQuarantines.remove(pendingQuarantines.size() - 1);
             lease.quarantineIndex = -1;
-            if (!lease.quarantineRequested) {
+            if (!lease.quarantineRequested()) {
                 continue;
             }
             quarantineProcessedCount++;
@@ -510,7 +702,7 @@ public final class MachineBindingIndex {
         return failure;
     }
 
-    private void enqueueQuarantine(BackendLease lease) {
+    void enqueueQuarantine(EnergyAccount lease) {
         if (lease.quarantineIndex >= 0) {
             return;
         }
@@ -519,25 +711,25 @@ public final class MachineBindingIndex {
         quarantineEnqueueCount++;
     }
 
-    private void removeQuarantine(BackendLease lease) {
+    private void removeQuarantine(EnergyAccount lease) {
         if (lease.quarantineIndex < 0) {
-            lease.quarantineRequested = false;
+            lease.clearQuarantine();
             return;
         }
         if (lease.quarantineIndex >= pendingQuarantines.size()
             || pendingQuarantines.get(lease.quarantineIndex) != lease) {
             throw new IllegalStateException("Backend quarantine queue is inconsistent");
         }
-        BackendLease moved = swapRemove(pendingQuarantines, lease.quarantineIndex);
+        EnergyAccount moved = swapRemove(pendingQuarantines, lease.quarantineIndex);
         if (moved != null) {
             moved.quarantineIndex = lease.quarantineIndex;
         }
         lease.quarantineIndex = -1;
-        lease.quarantineRequested = false;
+        lease.clearQuarantine();
     }
 
-    private void enqueueBackendClosure(BackendLease lease) {
-        lease.closePending = true;
+    private void enqueueBackendClosure(EnergyAccount lease) {
+        lease.markClosePending();
         if (lease.closeIndex >= 0) {
             return;
         }
@@ -545,26 +737,26 @@ public final class MachineBindingIndex {
         pendingBackendClosures.add(lease);
     }
 
-    private void removeBackendClosure(BackendLease lease) {
+    private void removeBackendClosure(EnergyAccount lease) {
         if (lease.closeIndex < 0) {
-            lease.closePending = false;
+            lease.clearClosePending();
             return;
         }
         if (lease.closeIndex >= pendingBackendClosures.size()
             || pendingBackendClosures.get(lease.closeIndex) != lease) {
             throw new IllegalStateException("Backend close queue is inconsistent");
         }
-        BackendLease moved = swapRemove(pendingBackendClosures, lease.closeIndex);
+        EnergyAccount moved = swapRemove(pendingBackendClosures, lease.closeIndex);
         if (moved != null) {
             moved.closeIndex = lease.closeIndex;
         }
         lease.closeIndex = -1;
-        lease.closePending = false;
+        lease.clearClosePending();
     }
 
     private void retryPendingBackendClosures() {
         for (int index = pendingBackendClosures.size() - 1; index >= 0; index--) {
-            BackendLease lease = pendingBackendClosures.get(index);
+            EnergyAccount lease = pendingBackendClosures.get(index);
             if (!lease.isReadyForClosure()) {
                 continue;
             }
@@ -593,57 +785,36 @@ public final class MachineBindingIndex {
         );
     }
 
-    public @Nullable IEnergyHandler bindItem(ItemStack stack, @Nullable HubNode.HubMetadata hubMetadata) {
-        if (stack == null || stack.isEmpty()) {
-            return null;
-        }
-        var manager = RegistryEnergyHandler.getEnergyManager(stack);
-        if (manager == null) {
-            return null;
-        }
-        IEnergyHandler handler = manager.newItemInstance();
-        handler.bindItem(stack, hubMetadata);
-        return handler;
+    SupplyLink registerSupply(INode node, MachineState machine) {
+        requireRunning();
+        NodeRecord record = nodeRecord(node);
+        SupplyLink link = new SupplyLink(record, machine);
+        record.routes.add(link);
+        if (record.active) enqueue(link);
+        return link;
     }
 
-    RouteHandle registerRoute(INode node, Route route) {
-        Objects.requireNonNull(node, "node");
+    void registerMachineRoute(int dimensionId, long machinePosition, Binding route) {
         Objects.requireNonNull(route, "route");
         requireRunning();
-        if (routes.containsKey(route)) {
-            throw new IllegalStateException("Route is already registered");
-        }
-        NodeRecord nodeRecord = nodeRecord(node);
-        RouteEntry routeEntry = new RouteEntry(this, nodeRecord, route);
-        nodeRecord.routes.add(routeEntry);
-        routes.put(route, routeEntry);
-        routeEntry.allIndex = allRoutes.size();
-        allRoutes.add(routeEntry);
-        if (nodeRecord.active) {
-            enqueue(routeEntry);
-        }
-        return routeEntry;
-    }
-
-    void registerMachineRoute(int dimensionId, long machinePosition, Route route) {
-        Objects.requireNonNull(route, "route");
-        requireRunning();
-        Long2ObjectOpenHashMap<MachineRouteEntry> dimensionRoutes = machineRoutes.computeIfAbsent(
+        Long2ObjectOpenHashMap<Binding> dimensionRoutes = machineRoutes.computeIfAbsent(
             dimensionId,
             ignored -> new Long2ObjectOpenHashMap<>()
         );
         if (dimensionRoutes.containsKey(machinePosition)) {
             throw new IllegalStateException("A machine route is already registered at this position");
         }
-        MachineRouteEntry entry = new MachineRouteEntry(this, dimensionId, machinePosition, route);
+        Binding entry = route;
+        if (entry.dimensionId != dimensionId || entry.packedPosition != machinePosition || entry.registered) {
+            throw new IllegalStateException("Invalid machine route registration");
+        }
+        entry.registered = true;
         dimensionRoutes.put(machinePosition, entry);
-        entry.allIndex = allMachineRoutes.size();
-        allMachineRoutes.add(entry);
         try {
             indexMachineRouteChunk(entry);
             structuralMutationCount++;
         } catch (RuntimeException | Error exception) {
-            removeMachineRoute(entry);
+            entry.registered = false;
             dimensionRoutes.remove(machinePosition);
             if (dimensionRoutes.isEmpty()) {
                 machineRoutes.remove(dimensionId);
@@ -653,25 +824,24 @@ public final class MachineBindingIndex {
         enqueue(entry);
     }
 
-    void unregisterMachineRoute(int dimensionId, long machinePosition, Route route) {
+    void unregisterMachineRoute(int dimensionId, long machinePosition, Binding route) {
         Objects.requireNonNull(route, "route");
-        Long2ObjectOpenHashMap<MachineRouteEntry> dimensionRoutes = machineRoutes.get(dimensionId);
+        Long2ObjectOpenHashMap<Binding> dimensionRoutes = machineRoutes.get(dimensionId);
         if (dimensionRoutes == null) {
             return;
         }
-        MachineRouteEntry entry = dimensionRoutes.get(machinePosition);
+        Binding entry = dimensionRoutes.get(machinePosition);
         if (entry == null) {
             return;
         }
-        if (entry.route != route) {
+        if (entry != route) {
             throw new IllegalStateException("A different machine route is registered at this position");
         }
-        entry.unregister();
+        entry.unregisterIndex();
         dimensionRoutes.remove(machinePosition);
         if (dimensionRoutes.isEmpty()) {
             machineRoutes.remove(dimensionId);
         }
-        removeMachineRoute(entry);
         unindexMachineRouteChunk(entry);
         structuralMutationCount++;
     }
@@ -695,6 +865,7 @@ public final class MachineBindingIndex {
 
     public void onNodeGridChanged(INode node, @Nullable IGrid oldGrid, @Nullable IGrid newGrid) {
         Objects.requireNonNull(node, "node");
+        if (isStopping()) return;
         NodeRecord nodeRecord = nodes.get(node);
         boolean wasTracked = nodeRecord != null;
         if (nodeRecord == null) {
@@ -705,6 +876,7 @@ public final class MachineBindingIndex {
         }
         nodeRecord.grid = newGrid;
         if (node instanceof IHubNode hub) {
+            HubChannelManager.INSTANCE.onHubGridChanged(hub, oldGrid, nodeRecord.active ? newGrid : null);
             if (oldGrid != null) {
                 queueChannelBinding(oldGrid, HubNode.EMPTY);
             }
@@ -717,16 +889,16 @@ public final class MachineBindingIndex {
         releaseDetachedNode(nodeRecord);
     }
 
-    void updateMachinePriority(int dimensionId, long packedPosition, Route expectedRoute, int priority) {
+    void updateMachinePriority(int dimensionId, long packedPosition, Binding expectedRoute, int priority) {
         Objects.requireNonNull(expectedRoute, "expectedRoute");
-        MachineRouteEntry machineRoute = machineRoute(dimensionId, packedPosition);
+        Binding machineRoute = machineRoute(dimensionId, packedPosition);
         if (machineRoute == null) {
             throw new IllegalStateException(
                 "Cannot update priority without a registered machine route at dimension " + dimensionId
                     + " position " + EnergyHandlerRuntime.formatPosition(packedPosition)
             );
         }
-        if (machineRoute.route != expectedRoute) {
+        if (machineRoute != expectedRoute) {
             throw new IllegalStateException(
                 "Cannot update priority through a stale machine route at dimension " + dimensionId
                     + " position " + EnergyHandlerRuntime.formatPosition(packedPosition)
@@ -737,6 +909,7 @@ public final class MachineBindingIndex {
 
     public void onNodeActiveChanged(INode node, boolean oldActive, boolean newActive, @Nullable IGrid grid) {
         Objects.requireNonNull(node, "node");
+        if (isStopping()) return;
         NodeRecord nodeRecord = nodes.get(node);
         boolean wasTracked = nodeRecord != null;
         if (nodeRecord == null) {
@@ -748,6 +921,7 @@ public final class MachineBindingIndex {
         }
         nodeRecord.active = newActive;
         if (node instanceof IHubNode hub && grid != null) {
+            HubChannelManager.INSTANCE.onHubGridChanged(hub, oldActive ? grid : null, newActive ? grid : null);
             queueChannelBinding(grid, newActive ? hub.getChannelId() : HubNode.EMPTY);
         }
         enqueueNode(nodeRecord);
@@ -759,7 +933,7 @@ public final class MachineBindingIndex {
         Objects.requireNonNull(hub, "hub");
         Objects.requireNonNull(oldChannelId, "oldChannelId");
         Objects.requireNonNull(newChannelId, "newChannelId");
-        if (oldChannelId.equals(newChannelId)) {
+        if (isStopping() || oldChannelId.equals(newChannelId)) {
             return;
         }
         // A channel change only moves the grid's participants. Supply edges still point
@@ -782,32 +956,12 @@ public final class MachineBindingIndex {
 
     public void onEnergyTypeOverridesLoaded(EnergyTypeOverrideManager overrideManager) {
         Objects.requireNonNull(overrideManager, "overrideManager");
-        for (int index = 0; index < allRoutes.size(); index++) {
-            enqueue(allRoutes.get(index));
-        }
-        for (int index = 0; index < allMachineRoutes.size(); index++) {
-            enqueue(allMachineRoutes.get(index));
-        }
-    }
-
-    public void onMachineShielderChunksChanged(int dimensionId, LongSet chunks) {
-        for (long chunk : chunks) enqueueMachineRoutesForChunk(dimensionId, chunk);
-    }
-
-    public void onShielderCoverageChanged(int dimensionId, LongSet added, LongSet removed) {
-        Objects.requireNonNull(added, "added");
-        Objects.requireNonNull(removed, "removed");
-        enqueuePositions(dimensionId, added);
-        enqueuePositions(dimensionId, removed);
-        shielderChunkScratch.clear();
-        try {
-            collectPositionChunks(added, shielderChunkScratch);
-            collectPositionChunks(removed, shielderChunkScratch);
-            for (long chunk : shielderChunkScratch) {
-                enqueueMachineRoutesForChunk(dimensionId, chunk);
-            }
-        } finally {
-            shielderChunkScratch.clear();
+        var iterator = nodes.reference2ObjectEntrySet().fastIterator();
+        while (iterator.hasNext()) enqueueNode(iterator.next().getValue());
+        final Object[] machines = allBindings.elements();
+        for (int index = 0, n = allBindings.size(); index < n; ++index) {
+            Binding machine = (Binding) machines[index];
+            if (machine.registered) enqueue(machine);
         }
     }
 
@@ -843,23 +997,34 @@ public final class MachineBindingIndex {
         if (stopping) {
             throw new IllegalStateException("Machine binding index is already stopping");
         }
+        if (workers != null) {
+            workers.close();
+            workers = null;
+        }
         stopping = true;
         retryPendingBackendClosures();
-        ObjectArrayList<RouteEntry> routeSnapshot = new ObjectArrayList<>(allRoutes);
-        ObjectArrayList<MachineRouteEntry> machineRouteSnapshot = new ObjectArrayList<>(allMachineRoutes);
+        ObjectArrayList<SupplyLink> routeSnapshot = new ObjectArrayList<>();
+        var nodeIterator = nodes.reference2ObjectEntrySet().fastIterator();
+        while (nodeIterator.hasNext()) routeSnapshot.addAll(nodeIterator.next().getValue().routes);
+        ObjectArrayList<Binding> machineRouteSnapshot = new ObjectArrayList<>(allBindings.size());
+        var dimensions = machineRoutes.int2ObjectEntrySet().fastIterator();
+        while (dimensions.hasNext()) {
+            var machines = dimensions.next().getValue().long2ObjectEntrySet().fastIterator();
+            while (machines.hasNext()) machineRouteSnapshot.add(machines.next().getValue());
+        }
         ObjectArrayList<Binding> bindingSnapshot = new ObjectArrayList<>(allBindings);
 
-        routes.clear();
         machineRoutes.clear();
         machineRoutesByChunk.clear();
-        handlerBindings.clear();
-        allRoutes.clear();
-        allMachineRoutes.clear();
         allBindings.clear();
         pendingRoutes.clear();
         deferredRouteRetries.clear();
         pendingMachineRoutes.clear();
         deferredMachineRouteRetries.clear();
+        Object[] pendingGrids = pendingChannelBindings.elements();
+        for (int i = 0, n = pendingChannelBindings.size(); i < n; ++i) {
+            ((GridParticipantIndex) pendingGrids[i]).pendingChannelId = null;
+        }
         pendingChannelBindings.clear();
         pendingRebinds.clear();
         throttledBlockEntities.clear();
@@ -868,14 +1033,21 @@ public final class MachineBindingIndex {
             pendingQuarantines.get(index).quarantineIndex = -1;
         }
         pendingQuarantines.clear();
-        shielderChunkScratch.clear();
-        channelBindings.clear();
         nodes.clear();
         nodesByPosition.clear();
 
         RuntimeException failure = null;
         Error fatal = null;
         try {
+            // Releasing arbitrary supply edges first would shift and reindex the same dense
+            // priority bucket once per machine. Clear the queues while all accounts still exist.
+            try {
+                RoutingIndex.INSTANCE.detachForStop();
+            } catch (RuntimeException exception) {
+                failure = aggregate(failure, exception);
+            } catch (Error error) {
+                fatal = aggregate(fatal, error);
+            }
             for (int index = 0; index < routeSnapshot.size(); index++) {
                 try {
                     routeSnapshot.get(index).shutdown();
@@ -896,7 +1068,10 @@ public final class MachineBindingIndex {
             }
             for (int index = 0; index < bindingSnapshot.size(); index++) {
                 try {
-                    bindingSnapshot.get(index).unbind();
+                    Binding binding = bindingSnapshot.get(index);
+                    binding.allIndex = -1;
+                    clearAttachment(binding);
+                    binding.unbind();
                 } catch (RuntimeException exception) {
                     failure = aggregate(failure, exception);
                 } catch (Error error) {
@@ -904,26 +1079,24 @@ public final class MachineBindingIndex {
                 }
             }
             retryPendingBackendClosures();
-            if (!sharedBackendLeases.isEmpty()) {
+            if (!sharedAccounts.isEmpty()) {
                 failure = aggregate(failure, new IllegalStateException(
                     "Shared backend leases retain physical escrow after handler unbind"
                 ));
             }
             if (!pendingBackendClosures.isEmpty()) {
+                java.math.BigInteger balance = java.math.BigInteger.ZERO;
+                final Object[] accounts = pendingBackendClosures.elements();
+                for (int i = 0, n = pendingBackendClosures.size(); i < n; ++i) {
+                    balance = balance.add(((EnergyAccount) accounts[i]).reservedAmount());
+                }
                 failure = aggregate(failure, new IllegalStateException(
-                    "Physical extraction escrow remains owned by " + pendingBackendClosures.size()
-                        + " backend lease(s) after server stop"
+                    "Could not return " + balance + " FE of extraction escrow to "
+                        + pendingBackendClosures.size() + " backend(s) before server stop"
                 ));
             }
             try {
-                LocalParticipantRoutingIndex.INSTANCE.onServerStop();
-            } catch (RuntimeException exception) {
-                failure = aggregate(failure, exception);
-            } catch (Error error) {
-                fatal = aggregate(fatal, error);
-            }
-            try {
-                ChannelParticipantIndex.INSTANCE.onServerStop();
+                RoutingIndex.INSTANCE.onServerStop();
             } catch (RuntimeException exception) {
                 failure = aggregate(failure, exception);
             } catch (Error error) {
@@ -940,16 +1113,31 @@ public final class MachineBindingIndex {
             }
             terminalProviderCleanupDebts.clear();
             beginBindings.clear();
-            endBindings.clear();
             activeEndBindings.clear();
             activeEndBackends.clear();
             pendingMappings.clear();
-            if (pendingBackendClosures.isEmpty()) {
-                sharedBackendLeases.clear();
-                transferAccounts.clear();
-                beginBackends.clear();
-                endBackends.clear();
+            invalidations.clear();
+            afterSettlement.clear();
+            eligibleBindings = 0;
+            physicalOwners.clear();
+            ownershipChanged();
+            // Never carry a previous world's live callbacks into another integrated server.
+            for (int i = 0; i < pendingBackendClosures.size(); ++i) {
+                EnergyAccount account = pendingBackendClosures.get(i);
+                try {
+                    if (account.unbindAfterClose) account.backend.unbindBlockEntity();
+                    if (account.finalProviderReference && account.finalBinding != null) {
+                        releaseSharedProviderReferenceAtMostOnce(providerReference(account.finalBinding, account.backend),
+                            "server stop with unresolved escrow");
+                    }
+                } catch (RuntimeException exception) {
+                    failure = aggregate(failure, exception);
+                }
             }
+            pendingBackendClosures.clear();
+            sharedAccounts.clear();
+            transferAccounts.clear();
+            beginBackends.clear();
             routeSnapshot.clear();
             machineRouteSnapshot.clear();
             bindingSnapshot.clear();
@@ -958,7 +1146,8 @@ public final class MachineBindingIndex {
             committing = false;
             tickActive = false;
             backendsBegun = false;
-            activeAccounts.clear();
+            accountsOpen = false;
+            deferredAccounts.clear();
             hasBegunTick = false;
             activeTickEpoch = 0L;
             lastBeginEpoch = 0L;
@@ -982,7 +1171,7 @@ public final class MachineBindingIndex {
         }
     }
 
-    private static RuntimeException aggregate(@Nullable RuntimeException aggregate, RuntimeException exception) {
+    static RuntimeException aggregate(@Nullable RuntimeException aggregate, RuntimeException exception) {
         if (aggregate == null) {
             return exception;
         }
@@ -1019,7 +1208,7 @@ public final class MachineBindingIndex {
     }
 
     @Desugar
-    private record SharedBackendAcquisition(BackendLease lease,
+    private record SharedBackendAcquisition(EnergyAccount lease,
                                             int referenceIndex,
                                             boolean previousReferenceConsumed,
                                             @Nullable ProviderReference displacedProviderReference) {
@@ -1068,34 +1257,18 @@ public final class MachineBindingIndex {
                 }
             }
         }
-        MachineRouteEntry machineRoute = machineRoute(dimensionId, packedPosition);
+        Binding machineRoute = machineRoute(dimensionId, packedPosition);
         if (machineRoute != null) {
             enqueue(machineRoute);
         }
     }
 
-    private void enqueuePositions(int dimensionId, LongSet positions) {
-        for (long position : positions) {
-            enqueuePosition(dimensionId, position);
-        }
-    }
-
-    private static void collectPositionChunks(LongSet positions, LongSet chunks) {
-        for (long positionLong : positions) {
-
-            BlockPos position = BlockPos.fromLong(positionLong);
-
-            chunks.add(chunkKey(position.getX() >> 4, position.getZ() >> 4));
-        }
-    }
-
     private void enqueueNode(NodeRecord nodeRecord) {
-        for (RouteEntry entry : nodeRecord.routes) {
-            enqueue(entry);
-        }
+        final Object[] links = nodeRecord.routes.elements();
+        for (int i = 0, n = nodeRecord.routes.size(); i < n; ++i) enqueue((SupplyLink) links[i]);
     }
 
-    private void enqueue(RouteEntry entry) {
+    private void enqueue(SupplyLink entry) {
         if (entry.registered) {
             entry.refreshQueued = true;
             if (!entry.retryDeferred && !entry.pendingQueued) {
@@ -1105,7 +1278,7 @@ public final class MachineBindingIndex {
         }
     }
 
-    private void enqueue(MachineRouteEntry entry) {
+    private void enqueue(Binding entry) {
         if (entry.registered) {
             entry.refreshQueued = true;
             if (!entry.retryDeferred && !entry.pendingQueued) {
@@ -1116,56 +1289,56 @@ public final class MachineBindingIndex {
     }
 
     private void enqueueMachineRoute(int dimensionId, long packedPosition) {
-        MachineRouteEntry entry = machineRoute(dimensionId, packedPosition);
+        Binding entry = machineRoute(dimensionId, packedPosition);
         if (entry != null) {
             enqueue(entry);
         }
     }
 
-    private void enqueueMachineRoutesForChunk(int dimensionId, long chunk) {
-        Long2ObjectOpenHashMap<ObjectArrayList<MachineRouteEntry>> dimensionChunks =
+    void enqueueMachineRoutesForChunk(int dimensionId, long chunk) {
+        Long2ObjectOpenHashMap<ObjectArrayList<Binding>> dimensionChunks =
             machineRoutesByChunk.get(dimensionId);
-        ObjectArrayList<MachineRouteEntry> entries = dimensionChunks == null ? null : dimensionChunks.get(chunk);
+        ObjectArrayList<Binding> entries = dimensionChunks == null ? null : dimensionChunks.get(chunk);
         if (entries == null) {
             return;
         }
-        for (int index = 0; index < entries.size(); index++) {
-            MachineRouteEntry entry = entries.get(index);
-            enqueue(entry);
+        final Object[] rows = entries.elements();
+        for (int index = 0, size = entries.size(); index < size; ++index) {
+            enqueue((Binding) rows[index]);
         }
     }
 
     @Nullable
-    private MachineRouteEntry machineRoute(int dimensionId, long machinePosition) {
-        Long2ObjectOpenHashMap<MachineRouteEntry> dimensionRoutes = machineRoutes.get(dimensionId);
+    Binding machineRoute(int dimensionId, long machinePosition) {
+        Long2ObjectOpenHashMap<Binding> dimensionRoutes = machineRoutes.get(dimensionId);
         return dimensionRoutes == null ? null : dimensionRoutes.get(machinePosition);
     }
 
-    private void indexMachineRouteChunk(MachineRouteEntry entry) {
+    private void indexMachineRouteChunk(Binding entry) {
         if (entry.chunkIndex >= 0) {
             throw new IllegalStateException("Machine route already has chunk membership");
         }
-        Long2ObjectOpenHashMap<ObjectArrayList<MachineRouteEntry>> dimensionChunks =
+        Long2ObjectOpenHashMap<ObjectArrayList<Binding>> dimensionChunks =
             machineRoutesByChunk.computeIfAbsent(entry.dimensionId, ignored -> new Long2ObjectOpenHashMap<>());
-        ObjectArrayList<MachineRouteEntry> chunkEntries =
+        ObjectArrayList<Binding> chunkEntries =
             dimensionChunks.computeIfAbsent(entry.chunk, ignored -> new ObjectArrayList<>());
         entry.chunkIndex = chunkEntries.size();
         chunkEntries.add(entry);
     }
 
-    private void unindexMachineRouteChunk(MachineRouteEntry entry) {
+    private void unindexMachineRouteChunk(Binding entry) {
         if (entry.chunkIndex < 0) {
             return;
         }
-        Long2ObjectOpenHashMap<ObjectArrayList<MachineRouteEntry>> dimensionChunks =
+        Long2ObjectOpenHashMap<ObjectArrayList<Binding>> dimensionChunks =
             machineRoutesByChunk.get(entry.dimensionId);
-        ObjectArrayList<MachineRouteEntry> chunkEntries =
+        ObjectArrayList<Binding> chunkEntries =
             dimensionChunks == null ? null : dimensionChunks.get(entry.chunk);
         if (chunkEntries == null || entry.chunkIndex >= chunkEntries.size()
             || chunkEntries.get(entry.chunkIndex) != entry) {
             throw new IllegalStateException("Machine route chunk index is inconsistent");
         }
-        MachineRouteEntry moved = swapRemove(chunkEntries, entry.chunkIndex);
+        Binding moved = swapRemove(chunkEntries, entry.chunkIndex);
         if (moved != null) {
             moved.chunkIndex = entry.chunkIndex;
         }
@@ -1182,7 +1355,7 @@ public final class MachineBindingIndex {
         // Only inspect the current batch. A failed attempt must not retry in this tick.
         for (int index = pendingRebinds.size() - 1; index >= 0; index--) {
             Binding binding = pendingRebinds.get(index);
-            if (!binding.rebindQueued || handlerBindings.get(binding.blockEntity) != binding) {
+            if (!binding.rebindQueued || binding.allIndex < 0) {
                 swapRemove(pendingRebinds, index);
                 continue;
             }
@@ -1193,7 +1366,9 @@ public final class MachineBindingIndex {
                 binding.rebindBeforeTick();
             } catch (RuntimeException exception) {
                 try {
-                    binding.unbind();
+                    // An unsuccessful bind has already unbound the adapter. Its retained escrow
+                    // must survive another retry even when the capability is temporarily missing.
+                    if (binding.bound) binding.suspend(true);
                 } catch (RuntimeException cleanup) {
                     exception.addSuppressed(cleanup);
                 }
@@ -1230,39 +1405,85 @@ public final class MachineBindingIndex {
 
     private void drainRoutes() {
         for (int index = 0; index < pendingRoutes.size(); index++) {
-            RouteEntry entry = pendingRoutes.get(index);
+            SupplyLink entry = pendingRoutes.get(index);
             entry.pendingQueued = false;
             commitRoute(entry);
         }
         pendingRoutes.clear();
     }
 
-    private void drainMachineRoutes() {
-        for (int index = 0; index < pendingMachineRoutes.size(); index++) {
-            MachineRouteEntry entry = pendingMachineRoutes.get(index);
-            entry.pendingQueued = false;
-            commitMachineRoute(entry);
+    private void prepareRoles(ObjectArrayList<MachineState> roles, int from, int to) {
+        final Object[] inputs = roleInputs.elements();
+        final Object[] machines = roles.elements();
+        for (int i = from; i < to; ++i) {
+            ((MachineState) machines[i]).prepareRoles(inputs);
         }
-        pendingMachineRoutes.clear();
+    }
+
+    private void drainMachineRoutes() {
+        EnergyWorkers pool = tickActive ? workersFor(pendingMachineRoutes.size()) : null;
+        try {
+            if (pool != null) {
+                final Object[] pending = pendingMachineRoutes.elements();
+                for (int i = 0, n = pendingMachineRoutes.size(); i < n; ++i) {
+                    Binding route = (Binding) pending[i];
+                    if (!route.registered || route.retryDeferred || !route.refreshQueued || route.priorityQueued
+                        || route.deactivationIncomplete || !(route instanceof MachineState state)) continue;
+                    if (state.captureRoles(roleInputs)) {
+                        (state.parallelSafe() ? parallelRoles : serverRoles).add(state);
+                    }
+                }
+                if (pool.eligible(parallelRoles.size())) {
+                    pool.run(parallelRoles.size(), prepareRole, serverRoles.isEmpty() ? null : prepareServerRoles,
+                        pool.roleCosts);
+                }
+            }
+            for (int index = 0; index < pendingMachineRoutes.size(); index++) {
+                Binding entry = pendingMachineRoutes.get(index);
+                entry.pendingQueued = false;
+                commitMachineRoute(entry);
+            }
+            pendingMachineRoutes.clear();
+        } finally {
+            if (pool != null) {
+                final Object[] rows = roleInputs.elements();
+                for (int i = 0, n = roleInputs.size(); i < n; ++i) ((MachineMembership) rows[i]).previewRole = null;
+                roleInputs.clear();
+                parallelRoles.clear();
+                serverRoles.clear();
+            }
+        }
     }
 
     private void commitPendingChannelBindings() {
-        for (int index = 0; index < pendingChannelBindings.size(); index++) {
-            PendingChannelBinding entry = pendingChannelBindings.get(index);
-            IGrid grid = entry.grid;
-            UUID desiredChannelId = entry.desiredChannelId;
-            UUID currentChannelId = grid.getParticipantIndex().channelId();
-            ChannelParticipantIndex.INSTANCE.migrateGrid(
-                grid,
-                currentChannelId == null ? HubNode.EMPTY : currentChannelId,
-                desiredChannelId
-            );
-            channelBindings.remove(grid);
+        if (pendingChannelBindings.isEmpty()) return;
+        Object[] pending = pendingChannelBindings.elements();
+        int from = 0;
+        try {
+            for (int n = pendingChannelBindings.size(); from < n; ) {
+                GridParticipantIndex grid = (GridParticipantIndex) pending[from];
+                UUID current = grid.channelId();
+                int to = from + 1;
+                if (current != null && HubNode.EMPTY.equals(grid.pendingChannelId)) {
+                    // Only coalesce consecutive returns to distinct local queues. Joining a shared
+                    // destination must preserve the original order of the grids' matching priorities.
+                    while (to < n) {
+                        GridParticipantIndex next = (GridParticipantIndex) pending[to];
+                        if (next.group != grid.group || !HubNode.EMPTY.equals(next.pendingChannelId)) break;
+                        ++to;
+                    }
+                    RoutingIndex.INSTANCE.unbind(grid.group, pendingChannelBindings, from, to);
+                } else {
+                    RoutingIndex.INSTANCE.migrateGrid(grid.grid, current == null ? HubNode.EMPTY : current, grid.pendingChannelId);
+                }
+                while (from < to) ((GridParticipantIndex) pending[from++]).pendingChannelId = null;
+            }
+        } finally {
+            pendingChannelBindings.removeElements(0, from);
         }
-        pendingChannelBindings.clear();
     }
 
-    private void commitRoute(RouteEntry entry) {
+    private void commitRoute(SupplyLink entry) {
         if (!entry.registered || entry.retryDeferred) {
             return;
         }
@@ -1277,8 +1498,7 @@ public final class MachineBindingIndex {
         if (entry.refreshQueued) {
             entry.refreshQueued = false;
             try {
-                entry.route.refresh();
-                entry.routed = true;
+                entry.refresh();
             } catch (RuntimeException exception) {
                 entry.refreshQueued = true;
                 handleRouteFailure(entry, "refresh", exception);
@@ -1286,15 +1506,15 @@ public final class MachineBindingIndex {
         }
     }
 
-    private void commitMachineRoute(MachineRouteEntry entry) {
+    private void commitMachineRoute(Binding entry) {
         if (entry.deactivationIncomplete) {
             try {
                 entry.deactivate();
             } catch (RuntimeException exception) {
                 CirculationFlowNetworks.LOGGER.error(
                     "Machine route {} failed during cleanup retry at dimension {} position {}",
-                    entry.route.getClass().getName(), entry.dimensionId,
-                    EnergyHandlerRuntime.formatPosition(entry.machinePosition), exception
+                    entry.getClass().getName(), entry.dimensionId,
+                    EnergyHandlerRuntime.formatPosition(entry.packedPosition), exception
                 );
                 deferRetry(entry);
                 return;
@@ -1306,7 +1526,7 @@ public final class MachineBindingIndex {
         if (entry.priorityQueued) {
             entry.priorityQueued = false;
             try {
-                entry.route.updateMachinePriority(entry.pendingPriority);
+                entry.updateMachinePriority(entry.pendingPriority);
             } catch (RuntimeException exception) {
                 entry.priorityQueued = true;
                 handleMachinePriorityFailure(entry, exception);
@@ -1316,7 +1536,7 @@ public final class MachineBindingIndex {
         if (entry.refreshQueued) {
             entry.refreshQueued = false;
             try {
-                entry.route.refresh();
+                entry.refresh();
                 entry.routed = true;
             } catch (RuntimeException exception) {
                 entry.refreshQueued = true;
@@ -1325,10 +1545,10 @@ public final class MachineBindingIndex {
         }
     }
 
-    private void handleRouteFailure(RouteEntry entry, String operation, RuntimeException exception) {
+    private void handleRouteFailure(SupplyLink entry, String operation, RuntimeException exception) {
         CirculationFlowNetworks.LOGGER.error(
             "Node route {} failed during {} at dimension {} position {}",
-            entry.route.getClass().getName(), operation, entry.node.dimensionId,
+            entry.machine.blockEntity.cfn_getTypeName(), operation, entry.node.dimensionId,
             EnergyHandlerRuntime.formatPosition(entry.node.packedPosition), exception
         );
         deferRetry(entry);
@@ -1337,17 +1557,17 @@ public final class MachineBindingIndex {
         } catch (RuntimeException revokeException) {
             CirculationFlowNetworks.LOGGER.error(
                 "Node route {} failed during recovery revoke at dimension {} position {}",
-                entry.route.getClass().getName(), entry.node.dimensionId,
+                entry.machine.blockEntity.cfn_getTypeName(), entry.node.dimensionId,
                 EnergyHandlerRuntime.formatPosition(entry.node.packedPosition), revokeException
             );
         }
     }
 
-    private void handleMachineRouteFailure(MachineRouteEntry entry, RuntimeException exception) {
+    private void handleMachineRouteFailure(Binding entry, RuntimeException exception) {
         CirculationFlowNetworks.LOGGER.error(
             "Machine route {} failed during refresh at dimension {} position {}",
-            entry.route.getClass().getName(), entry.dimensionId,
-            EnergyHandlerRuntime.formatPosition(entry.machinePosition), exception
+            entry.getClass().getName(), entry.dimensionId,
+            EnergyHandlerRuntime.formatPosition(entry.packedPosition), exception
         );
         deferRetry(entry);
         try {
@@ -1355,13 +1575,13 @@ public final class MachineBindingIndex {
         } catch (RuntimeException revokeException) {
             CirculationFlowNetworks.LOGGER.error(
                 "Machine route {} failed during recovery revoke at dimension {} position {}",
-                entry.route.getClass().getName(), entry.dimensionId,
-                EnergyHandlerRuntime.formatPosition(entry.machinePosition), revokeException
+                entry.getClass().getName(), entry.dimensionId,
+                EnergyHandlerRuntime.formatPosition(entry.packedPosition), revokeException
             );
         }
     }
 
-    private void handleMachinePriorityFailure(MachineRouteEntry entry, RuntimeException exception) {
+    private void handleMachinePriorityFailure(Binding entry, RuntimeException exception) {
         if (exception instanceof PriorityRollbackException) {
             entry.refreshQueued = true;
             try {
@@ -1370,27 +1590,27 @@ public final class MachineBindingIndex {
                 exception.addSuppressed(revokeException);
                 CirculationFlowNetworks.LOGGER.error(
                     "Machine route {} failed during priority recovery revoke at dimension {} position {}",
-                    entry.route.getClass().getName(), entry.dimensionId,
-                    EnergyHandlerRuntime.formatPosition(entry.machinePosition), revokeException
+                    entry.getClass().getName(), entry.dimensionId,
+                    EnergyHandlerRuntime.formatPosition(entry.packedPosition), revokeException
                 );
             }
         }
         CirculationFlowNetworks.LOGGER.error(
             "Machine route {} failed during priority update at dimension {} position {}",
-            entry.route.getClass().getName(), entry.dimensionId,
-            EnergyHandlerRuntime.formatPosition(entry.machinePosition), exception
+            entry.getClass().getName(), entry.dimensionId,
+            EnergyHandlerRuntime.formatPosition(entry.packedPosition), exception
         );
         deferRetry(entry);
     }
 
-    private void deferRetry(RouteEntry entry) {
+    private void deferRetry(SupplyLink entry) {
         if (!entry.retryDeferred) {
             entry.retryDeferred = true;
             deferredRouteRetries.add(entry);
         }
     }
 
-    private void deferRetry(MachineRouteEntry entry) {
+    private void deferRetry(Binding entry) {
         if (!entry.retryDeferred) {
             entry.retryDeferred = true;
             deferredMachineRouteRetries.add(entry);
@@ -1399,7 +1619,7 @@ public final class MachineBindingIndex {
 
     private void releaseDeferredRetries() {
         for (int index = 0; index < deferredRouteRetries.size(); index++) {
-            RouteEntry entry = deferredRouteRetries.get(index);
+            SupplyLink entry = deferredRouteRetries.get(index);
             entry.retryDeferred = false;
             if (entry.registered) {
                 enqueue(entry);
@@ -1407,7 +1627,7 @@ public final class MachineBindingIndex {
         }
         deferredRouteRetries.clear();
         for (int index = 0; index < deferredMachineRouteRetries.size(); index++) {
-            MachineRouteEntry entry = deferredMachineRouteRetries.get(index);
+            Binding entry = deferredMachineRouteRetries.get(index);
             entry.retryDeferred = false;
             if (entry.registered) {
                 enqueue(entry);
@@ -1416,42 +1636,42 @@ public final class MachineBindingIndex {
         deferredMachineRouteRetries.clear();
     }
 
-    private void queueChannelBinding(IGrid grid, UUID channelId) {
+    void queueChannelBinding(IGrid grid, UUID channelId) {
         Objects.requireNonNull(grid, "grid");
         Objects.requireNonNull(channelId, "channelId");
-        PendingChannelBinding binding = channelBindings.get(grid);
-        if (binding == null) {
-            UUID current = grid.getParticipantIndex().channelId();
+        GridParticipantIndex index = GridParticipantIndex.of(grid);
+        if (index.pendingChannelId == null) {
+            UUID current = index.channelId();
             if (channelId.equals(current == null ? HubNode.EMPTY : current)) return;
-            binding = new PendingChannelBinding(grid);
-            channelBindings.put(grid, binding);
-            pendingChannelBindings.add(binding);
+            pendingChannelBindings.add(index);
         }
-        binding.desiredChannelId = channelId;
+        index.pendingChannelId = channelId;
     }
 
     private void classify(Binding binding) {
+        ownershipChanged();
+        if (binding.eligible && ++eligibleBindings == 1) {
+            // A server with empty rules needs no extra handler identity index.
+            final Object[] accounts = transferAccounts.elements();
+            for (int i = 0, n = transferAccounts.size(); i < n; ++i) {
+                physicalOwners.addTo(((EnergyAccount) accounts[i]).backend, 1);
+            }
+        }
         HandlerBindingPolicy policy = binding.policy();
-        if (policy.tickLifecycle() != HandlerBindingPolicy.TickLifecycle.STATIC) {
+        if (binding.checkBeforeBegin || policy.tickLifecycle() != HandlerBindingPolicy.TickLifecycle.STATIC) {
             binding.beginIndex = beginBindings.size();
             beginBindings.add(binding);
-        }
-        if (policy.tickLifecycle() == HandlerBindingPolicy.TickLifecycle.BEGIN_END_TICK) {
-            binding.endIndex = endBindings.size();
-            endBindings.add(binding);
         }
     }
 
     private void unclassify(Binding binding) {
+        binding.activeEndEpoch = Long.MIN_VALUE;
+        ownershipChanged();
+        if (binding.eligible && --eligibleBindings == 0) physicalOwners.clear();
         if (binding.beginIndex >= 0) {
             Binding moved = swapRemove(beginBindings, binding.beginIndex);
             if (moved != null) moved.beginIndex = binding.beginIndex;
             binding.beginIndex = -1;
-        }
-        if (binding.endIndex >= 0) {
-            Binding moved = swapRemove(endBindings, binding.endIndex);
-            if (moved != null) moved.endIndex = binding.endIndex;
-            binding.endIndex = -1;
         }
         removePendingMapping(binding);
     }
@@ -1493,7 +1713,7 @@ public final class MachineBindingIndex {
     }
 
     @Nullable
-    private static <T> T swapRemove(ObjectArrayList<T> list, int index) {
+    static <T> T swapRemove(ObjectArrayList<T> list, int index) {
         int lastIndex = list.size() - 1;
         T moved = index == lastIndex ? null : list.get(lastIndex);
         if (moved != null) list.set(index, moved);
@@ -1501,7 +1721,7 @@ public final class MachineBindingIndex {
         return moved;
     }
 
-    private BackendLease acquireExclusiveBackend(Binding binding,
+    private EnergyAccount acquireExclusiveBackend(Binding binding,
                                                  IEnergyHandler backend,
                                                  HandlerBindingPolicy policy,
                                                  boolean manageLifecycle,
@@ -1509,15 +1729,13 @@ public final class MachineBindingIndex {
         if (policy.mappingScope() != HandlerBindingPolicy.MappingScope.NONE) {
             throw new IllegalArgumentException("Transfer backend must not require another mapped backend");
         }
-        BackendLease lease = new BackendLease(this, backend, policy, manageLifecycle, false, failureContext);
-        lease.references = 1;
+        EnergyAccount lease = new EnergyAccount(this, backend, policy, manageLifecycle, false, failureContext);
         lease.attach(binding);
         try {
             classifyBackend(lease);
         } catch (RuntimeException | Error exception) {
             lease.detach(binding, binding.backendReferenceIndex);
             binding.backendReferenceIndex = -1;
-            lease.references = 0;
             cleanupFailedBackendClassification(lease, exception);
             throw exception;
         }
@@ -1526,21 +1744,21 @@ public final class MachineBindingIndex {
 
     private SharedBackendAcquisition acquireSharedBackend(Binding binding,
                                                           IEnergyHandler backend,
-                                                          @Nullable BackendLease previousLease,
+                                                          @Nullable EnergyAccount previousLease,
                                                           int previousReferenceIndex,
                                                           boolean previousProviderReference,
                                                           EnergyHandlerRuntime.FailureContext failureContext) {
-        BackendLease lease = sharedBackendLeases.get(backend);
+        EnergyAccount lease = sharedAccounts.get(backend);
         boolean created = false;
         if (lease == null) {
             HandlerBindingPolicy backendPolicy = Objects.requireNonNull(backend.bindingPolicy(), "backend.bindingPolicy()");
             if (backendPolicy.mappingScope() != HandlerBindingPolicy.MappingScope.NONE) {
                 throw new IllegalArgumentException("Shared backend must not require another mapped backend");
             }
-            lease = new BackendLease(this, backend, backendPolicy, true, true, failureContext);
-            sharedBackendLeases.put(backend, lease);
+            lease = new EnergyAccount(this, backend, backendPolicy, true, true, failureContext);
+            sharedAccounts.put(backend, lease);
             created = true;
-        } else if (lease.closePending) {
+        } else if (lease.closePending()) {
             return revivePendingSharedBackend(
                 lease, binding, previousLease, previousReferenceIndex, previousProviderReference
             );
@@ -1548,8 +1766,8 @@ public final class MachineBindingIndex {
             if (!previousProviderReference) {
                 throw new IllegalStateException("Shared backend binding has no provider reference to transfer");
             }
-            if (previousReferenceIndex < 0 || previousReferenceIndex >= lease.bindings.size()
-                || lease.bindings.get(previousReferenceIndex) != binding) {
+            if (previousReferenceIndex < 0 || previousReferenceIndex >= lease.references
+                || lease.bindingAt(previousReferenceIndex) != binding) {
                 throw new IllegalStateException("Existing shared backend reference is inconsistent");
             }
             return new SharedBackendAcquisition(
@@ -1563,16 +1781,14 @@ public final class MachineBindingIndex {
             throw new IllegalStateException("Shared backend reference count overflow");
         }
         int referenceIndex = lease.addReference(binding);
-        lease.references++;
         try {
             if (created) {
                 classifyBackend(lease);
             }
         } catch (RuntimeException | Error exception) {
             lease.detach(binding, referenceIndex);
-            lease.references--;
             if (created) {
-                sharedBackendLeases.remove(backend);
+                sharedAccounts.remove(backend);
                 cleanupFailedBackendClassification(lease, exception);
             }
             throw exception;
@@ -1580,30 +1796,30 @@ public final class MachineBindingIndex {
         return new SharedBackendAcquisition(lease, referenceIndex, false, null);
     }
 
-    private SharedBackendAcquisition revivePendingSharedBackend(BackendLease lease,
+    private SharedBackendAcquisition revivePendingSharedBackend(EnergyAccount lease,
                                                                 Binding binding,
-                                                                @Nullable BackendLease previousLease,
+                                                                @Nullable EnergyAccount previousLease,
                                                                 int previousReferenceIndex,
                                                                 boolean previousProviderReference) {
-        if (!lease.shared || sharedBackendLeases.get(lease.backend) != lease) {
+        if (!lease.shared || sharedAccounts.get(lease.backend) != lease) {
             throw new IllegalStateException("Pending shared backend lease is inconsistent");
         }
-        if (lease.references != 1 || lease.bindings.size() != 1) {
+        if (lease.references != 1) {
             throw new IllegalStateException("Pending shared backend close must retain exactly one reference");
         }
         Binding finalBinding = Objects.requireNonNull(
             lease.finalBinding, "Pending shared backend close has no final binding"
         );
         int finalReferenceIndex = lease.finalReferenceIndex;
-        if (finalReferenceIndex < 0 || finalReferenceIndex >= lease.bindings.size()
-            || lease.bindings.get(finalReferenceIndex) != finalBinding) {
+        if (finalReferenceIndex < 0 || finalReferenceIndex >= lease.references
+            || lease.bindingAt(finalReferenceIndex) != finalBinding) {
             throw new IllegalStateException("Pending shared backend final reference is inconsistent");
         }
         if (lease.closeIndex < 0 || lease.closeIndex >= pendingBackendClosures.size()
             || pendingBackendClosures.get(lease.closeIndex) != lease) {
             throw new IllegalStateException("Pending shared backend close queue is inconsistent");
         }
-        if (lease.clearFinalBindingReference && finalBinding.backendLease != lease) {
+        if (lease.clearFinalBindingReference && finalBinding.energyAccount != lease) {
             throw new IllegalStateException("Pending final binding does not reference its shared backend lease");
         }
         boolean consumesPreviousReference = previousLease == lease;
@@ -1616,7 +1832,7 @@ public final class MachineBindingIndex {
             ? providerReference(finalBinding, lease.backend)
             : null;
         if (!consumesPreviousReference) {
-            lease.bindings.set(finalReferenceIndex, binding);
+            lease.replaceReference(finalReferenceIndex, binding);
         }
         if (lease.clearFinalBindingReference && !consumesPreviousReference) {
             clearReleasedBinding(finalBinding, lease);
@@ -1637,12 +1853,12 @@ public final class MachineBindingIndex {
         );
     }
 
-    private void cleanupFailedBackendClassification(BackendLease lease, Throwable failure) {
+    private void cleanupFailedBackendClassification(EnergyAccount lease, Throwable failure) {
         try {
             if (lease.accountIndex >= 0) {
                 removeBackendClassification(lease);
             }
-            if (!lease.account.close()) {
+            if (!lease.close()) {
                 failure.addSuppressed(new IllegalStateException(
                     "Failed backend classification retained physical extraction escrow"
                 ));
@@ -1652,17 +1868,19 @@ public final class MachineBindingIndex {
         }
     }
 
-    private void classifyBackend(BackendLease lease) {
+    private void classifyBackend(EnergyAccount lease) {
+        if (lease.backend instanceof DeferredReceiveCommit
+            && lease.policy.tickLifecycle() != HandlerBindingPolicy.TickLifecycle.BEGIN_END_TICK) {
+            throw new IllegalArgumentException("Deferred receivers require a matching end-of-tick callback");
+        }
+        ownershipChanged();
         lease.accountIndex = transferAccounts.size();
         transferAccounts.add(lease);
-        if (lease.manageLifecycle && lease.policy.tickLifecycle() != HandlerBindingPolicy.TickLifecycle.STATIC) {
+        if (eligibleBindings > 0) physicalOwners.addTo(lease.backend, 1);
+        if (lease.checkBeforeBegin
+            || lease.manageLifecycle && lease.policy.tickLifecycle() != HandlerBindingPolicy.TickLifecycle.STATIC) {
             lease.beginIndex = beginBackends.size();
             beginBackends.add(lease);
-        }
-        if (lease.manageLifecycle
-            && lease.policy.tickLifecycle() == HandlerBindingPolicy.TickLifecycle.BEGIN_END_TICK) {
-            lease.endIndex = endBackends.size();
-            endBackends.add(lease);
         }
         if (tickActive && backendsBegun && lease.beginIndex >= 0) {
             lease.beginServerTick(activeTickEpoch);
@@ -1670,7 +1888,7 @@ public final class MachineBindingIndex {
     }
 
     private void releaseBackend(Binding binding,
-                                BackendLease lease,
+                                EnergyAccount lease,
                                 boolean providerReference,
                                 int referenceIndex,
                                 boolean clearBindingReference) {
@@ -1686,7 +1904,6 @@ public final class MachineBindingIndex {
             return;
         }
         lease.detach(binding, referenceIndex);
-        lease.references--;
         if (clearBindingReference) {
             clearReleasedBinding(binding, lease);
         }
@@ -1697,8 +1914,8 @@ public final class MachineBindingIndex {
         }
     }
 
-    private void finishLastBackendRelease(BackendLease lease) {
-        if (lease.references != 1 || lease.bindings.size() != 1) {
+    private void finishLastBackendRelease(EnergyAccount lease) {
+        if (lease.references != 1) {
             throw new IllegalStateException("Pending backend close must retain exactly one provider reference");
         }
         Binding binding = Objects.requireNonNull(lease.finalBinding, "Backend close has no binding reference");
@@ -1708,7 +1925,7 @@ public final class MachineBindingIndex {
         boolean closed = false;
         RuntimeException failure = null;
         try {
-            closed = lease.account.close();
+            closed = lease.close();
         } catch (RuntimeException exception) {
             failure = aggregate(failure, exception);
         }
@@ -1733,24 +1950,31 @@ public final class MachineBindingIndex {
                 }
             }
         }
-        if (lease.bindings.get(0) != binding) {
+        if (lease.bindingAt(0) != binding) {
             throw new IllegalStateException("Final backend lease reference belongs to a different binding");
         }
         removeBackendClosure(lease);
         removeQuarantine(lease);
         removeBackendClassification(lease);
         if (lease.shared) {
-            BackendLease removed = sharedBackendLeases.remove(lease.backend);
+            EnergyAccount removed = sharedAccounts.remove(lease.backend);
             if (removed != lease) {
                 failure = aggregate(failure, new IllegalStateException("Shared backend lease is inconsistent"));
             }
         }
         lease.detach(binding, referenceIndex);
-        lease.references = 0;
         if (clearBindingReference) {
             clearReleasedBinding(binding, lease);
         }
         lease.clearFinalRelease();
+        if (lease.unbindAfterClose) {
+            lease.unbindAfterClose = false;
+            try {
+                binding.handler.unbindBlockEntity();
+            } catch (RuntimeException exception) {
+                failure = aggregate(failure, exception);
+            }
+        }
         if (providerReference) {
             releaseSharedProviderReferenceAtMostOnce(
                 providerReference(binding, lease.backend), "final shared backend release"
@@ -1761,29 +1985,28 @@ public final class MachineBindingIndex {
         }
     }
 
-    private void removeBackendClassification(BackendLease lease) {
+    private void removeBackendClassification(EnergyAccount lease) {
+        ownershipChanged();
         if (lease.accountIndex >= 0) {
-            BackendLease moved = swapRemove(transferAccounts, lease.accountIndex);
+            if (eligibleBindings > 0 && physicalOwners.addTo(lease.backend, -1) == 1) {
+                physicalOwners.removeInt(lease.backend);
+            }
+            EnergyAccount moved = swapRemove(transferAccounts, lease.accountIndex);
             if (moved != null) moved.accountIndex = lease.accountIndex;
             lease.accountIndex = -1;
         }
         if (lease.beginIndex >= 0) {
-            BackendLease moved = swapRemove(beginBackends, lease.beginIndex);
+            EnergyAccount moved = swapRemove(beginBackends, lease.beginIndex);
             if (moved != null) moved.beginIndex = lease.beginIndex;
             lease.beginIndex = -1;
         }
-        if (lease.endIndex >= 0) {
-            BackendLease moved = swapRemove(endBackends, lease.endIndex);
-            if (moved != null) moved.endIndex = lease.endIndex;
-            lease.endIndex = -1;
-        }
     }
 
-    private static void clearReleasedBinding(Binding binding, BackendLease lease) {
-        if (binding.backendLease != lease) {
+    private static void clearReleasedBinding(Binding binding, EnergyAccount lease) {
+        if (binding.energyAccount != lease) {
             throw new IllegalStateException("Released binding does not reference its backend lease");
         }
-        binding.backendLease = null;
+        binding.energyAccount = null;
         binding.providerReference = false;
         binding.backendReferenceIndex = -1;
     }
@@ -1797,26 +2020,14 @@ public final class MachineBindingIndex {
         binding.allIndex = -1;
     }
 
-    private void removeRoute(RouteEntry entry) {
-        if (entry.allIndex < 0) {
-            return;
-        }
-        RouteEntry moved = swapRemove(allRoutes, entry.allIndex);
-        if (moved != null) moved.allIndex = entry.allIndex;
-        entry.allIndex = -1;
-    }
-
-    private void removeMachineRoute(MachineRouteEntry entry) {
-        if (entry.allIndex < 0) {
-            return;
-        }
-        MachineRouteEntry moved = swapRemove(allMachineRoutes, entry.allIndex);
-        if (moved != null) moved.allIndex = entry.allIndex;
-        entry.allIndex = -1;
+    // Unbind callbacks and the last NBT snapshot may still change a node. The world must
+    // retain those changes, but its already drained machine index must stay empty.
+    boolean isStopping() {
+        return stopping || CirculationFlowNetworks.isStopping();
     }
 
     private void requireRunning() {
-        if (stopping) {
+        if (isStopping()) {
             throw new IllegalStateException("Machine binding index is stopping");
         }
     }
@@ -1880,42 +2091,132 @@ public final class MachineBindingIndex {
         }
     }
 
-    private static long chunkKey(int chunkX, int chunkZ) {
-        return ((long) chunkX << 32) | (chunkZ & 0xffffffffL);
-    }
+    /** Lifecycle and index fields embedded in the machine itself, including its pending topology operations. */
+    abstract static class Binding implements TickPreparation, MachineRuntimeAccess.TransferCheck {
+        abstract void close();
+        abstract void revoke();
+        abstract void refresh();
+        abstract void updateMachinePriority(int priority);
 
-    static final class Binding {
-
+        final boolean eligible;
+        private volatile BindingSink sink;
+        private RuntimeException beginFailure;
         private final MachineBindingIndex owner;
-        private final CFNBlockEntityEx blockEntity;
+        final CFNBlockEntityEx blockEntity;
         private final IEnergyHandler handler;
+        @Nullable
+        private HandlerBindingPolicy policy;
+        private HandlerTickResult preparedResult;
+        final int dimensionId;
+        final long packedPosition;
+        final BlockPos position;
+        final EnergyHandlerRuntime.FailureContext context;
+        private final long chunk;
+        boolean registered;
+        boolean routed;
+        private boolean refreshQueued;
+        private boolean priorityQueued;
+        private boolean retryDeferred;
+        private boolean pendingQueued;
+        private boolean deactivationIncomplete;
+        private int pendingPriority;
+        private int chunkIndex = -1;
+
+        private void queuePriority(int priority) {
+            if (!registered) {
+                throw new IllegalStateException("Cannot queue priority for an unregistered machine route");
+            }
+            pendingPriority = priority;
+            priorityQueued = true;
+            if (!retryDeferred && !pendingQueued) {
+                pendingQueued = true;
+                owner.pendingMachineRoutes.add(this);
+            }
+        }
+
+        private void unregisterIndex() {
+            if (!registered) {
+                return;
+            }
+            closeRoute();
+            registered = false;
+            pendingQueued = false;
+            retryDeferred = false;
+            refreshQueued = false;
+            priorityQueued = false;
+        }
+
+        private void shutdown() {
+            closeRoute();
+            registered = false;
+            pendingQueued = false;
+            retryDeferred = false;
+            refreshQueued = false;
+            priorityQueued = false;
+        }
+
+        private void closeRoute() {
+            routed = false;
+            try {
+                close();
+                deactivationIncomplete = false;
+            } catch (RuntimeException | Error exception) {
+                deactivationIncomplete = true;
+                throw exception;
+            }
+        }
+
+        private void deactivate() {
+            if (!routed && !deactivationIncomplete) {
+                return;
+            }
+            routed = false;
+            try {
+                revoke();
+                deactivationIncomplete = false;
+            } catch (RuntimeException | Error exception) {
+                deactivationIncomplete = true;
+                throw exception;
+            }
+        }
+
+
         @Nullable
         private final MappedEnergyHandlerProvider mappedProvider;
         @Nullable
-        private HandlerBindingPolicy policy;
-        @Nullable
-        private BackendLease backendLease;
+        private volatile EnergyAccount energyAccount;
         private boolean providerReference;
         private long generation;
-        private boolean bound;
+        boolean bound;
         private boolean rebindQueued;
         private long nextRebindEpoch;
         private int rebindAttempts;
         private boolean mappingDirty;
+        private boolean checkBeforeBegin;
+        boolean clean;
         private boolean routeRetryPending;
         private int beginIndex = -1;
-        private int endIndex = -1;
         private int pendingMappingIndex = -1;
-        private int backendReferenceIndex = -1;
+        int backendReferenceIndex = -1;
         private int allIndex = -1;
         private long activeEndEpoch = Long.MIN_VALUE;
 
-        private Binding(MachineBindingIndex owner,
+        Binding(MachineBindingIndex owner,
                         CFNBlockEntityEx blockEntity,
                         IEnergyHandler handler,
-                        @Nullable MappedEnergyHandlerProvider mappedProvider) {
+                        @Nullable MappedEnergyHandlerProvider mappedProvider,
+                        int dimensionId, long packedPosition) {
+            this.dimensionId = dimensionId;
+            this.packedPosition = packedPosition;
+            BlockPos current = blockEntity.cfn_getBlockPos();
+            position = current != null && current.toLong() == packedPosition
+                ? current.toImmutable() : BlockPos.fromLong(packedPosition);
+            this.chunk = ChunkCoordUtils.mergeChunkCoords(position);
+            this.context = EnergyHandlerRuntime.machineContext(dimensionId, packedPosition,
+                EnergyHandlerRuntime.nextBindingGeneration());
             this.owner = owner;
             this.blockEntity = blockEntity;
+            eligible = blockEntity instanceof MachineRuntimeAccess access && access.cfn_canPrepareInParallel();
             this.handler = handler;
             this.mappedProvider = mappedProvider;
         }
@@ -1925,14 +2226,33 @@ public final class MachineBindingIndex {
         }
 
         public boolean isActive() {
-            return bound && backendLease != null;
+            return bound && energyAccount != null && !pendingInvalidation();
         }
 
-        public MachineTransferAccount account() {
+        boolean cleanForRouting() {
+            EnergyAccount account = energyAccount;
+            return owner.tickActive && (clean || account != null && account.clean());
+        }
+
+        boolean checksMappedEndpoint() {
+            return checkBeforeBegin && policy.mappingScope() != HandlerBindingPolicy.MappingScope.NONE;
+        }
+
+        // Only aliases with a manual opt-out install this reader. A clean
+        // endpoint cannot block a different alias of the same physical store.
+        @Override public final boolean blocked(CFNBlockEntityEx tile, int flags) {
+            return clean || MachineRuntimeAccess.TransferCheck.DEFAULT.blocked(tile, flags);
+        }
+
+        void deferRoleRefresh() {
+            owner.deferRetry(this);
+        }
+
+        public EnergyAccount account() {
             if (!isActive()) {
                 throw new IllegalStateException("Binding has been invalidated");
             }
-            return Objects.requireNonNull(backendLease, "Binding has no backend lease").account;
+            return Objects.requireNonNull(energyAccount, "Binding has no backend lease");
         }
 
         public HandlerBindingPolicy policy() {
@@ -1948,34 +2268,79 @@ public final class MachineBindingIndex {
         }
 
         private void rebindBeforeTick() {
-            if (bound || owner.handlerBindings.get(blockEntity) != this) {
+            if (bound || allIndex < 0) {
                 return;
             }
             owner.clearEnergyThrottle(blockEntity);
             bindDirectHandler();
             if (bound) {
-                resolveActiveHandler(Long.MIN_VALUE);
+                if (energyAccount == null || energyAccount.backend != handler
+                    || policy().mappingScope() != HandlerBindingPolicy.MappingScope.NONE) {
+                    resolveActiveHandler(Long.MIN_VALUE);
+                }
                 mappingDirty = false;
             }
             enqueueBlockEntityRouteRefresh();
         }
 
-        private void beginServerTick(long epoch) {
-            if (!bound || owner.isEnergyThrottled(blockEntity)) {
-                return;
+        @Override
+        public boolean shouldBegin() {
+            BindingSink current = sink;
+            return bound && (current == null || current.pending == 0) && !owner.isEnergyThrottled(blockEntity)
+                && !blockEntity.cfn_isRemoved();
+        }
+
+        @Override
+        public boolean parallelSafe() {
+            // Endpoint mappings can change during discovery. Wait for the owner to resolve
+            // them before submitting the shared physical backend as a single job.
+            return eligible && policy().mappingScope() == HandlerBindingPolicy.MappingScope.NONE
+                && energyAccount != null && energyAccount.parallelSafe();
+        }
+
+        private boolean skipBeforeBegin(long epoch) {
+            boolean next = EnergyHandlerRuntime.isClean(handler, context);
+            // The flag is sampled every tick, but stable bindings need no
+            // physical account write. A mapped endpoint owns only its routes.
+            if (next != clean) {
+                clean = next;
+                if (policy.mappingScope() == HandlerBindingPolicy.MappingScope.NONE) {
+                    if (next) energyAccount.markClean(epoch);
+                    else energyAccount.clearClean();
+                }
             }
-            boolean endTickLifecycle = endIndex >= 0;
-            HandlerTickResult result;
+            return next || policy.tickLifecycle() == HandlerBindingPolicy.TickLifecycle.STATIC || pendingInvalidation();
+        }
+
+        @Override
+        public boolean prepareBegin(long epoch) {
+            if (beginFailure != null) beginFailure = null;
+            if (checkBeforeBegin && skipBeforeBegin(epoch)) return false;
             try {
-                result = handler.beginServerTick(epoch);
+                HandlerTickResult result = handler.beginServerTick(epoch);
+                // A quiet begin-only binding has no apply step. Keep its two
+                // result slots untouched, including on worker threads.
+                if (result == HandlerTickResult.UNCHANGED
+                    && policy.tickLifecycle() != HandlerBindingPolicy.TickLifecycle.BEGIN_END_TICK) return false;
+                preparedResult = result;
+                return true;
             } catch (RuntimeException exception) {
-                handleBeginFailure(epoch, exception);
+                beginFailure = exception;
+                return true;
+            }
+        }
+
+        @Override
+        public void applyBegin(long epoch) {
+            if (!bound) return;
+            if (beginFailure != null) {
+                RuntimeException failure = beginFailure;
+                beginFailure = null;
+                handleBeginFailure(epoch, failure);
                 return;
             }
-            if (result != HandlerTickResult.UNCHANGED && !handleBeginResult(result, epoch)) {
-                return;
-            }
-            if (endTickLifecycle) {
+            if (preparedResult != HandlerTickResult.UNCHANGED && !handleBeginResult(preparedResult, epoch)) return;
+            if (policy.tickLifecycle() == HandlerBindingPolicy.TickLifecycle.BEGIN_END_TICK) {
                 activeEndEpoch = epoch;
                 owner.activeEndBindings.add(this);
             }
@@ -2025,22 +2390,23 @@ public final class MachineBindingIndex {
             } catch (RuntimeException exception) {
                 CirculationFlowNetworks.LOGGER.error("Energy handler {} failed to end epoch {}",
                     handler.getClass().getName(), epoch, exception);
-                suspend(false);
+                // Drain any deferred feedback while the handler is still bound.
+                if (sink != null) sink.suspendUntilRebind();
             }
         }
 
         private void resolveActiveHandler(long epoch) {
-            BackendLease previousLease = backendLease;
+            EnergyAccount previousLease = energyAccount;
             boolean previousProviderReference = providerReference;
             int previousReferenceIndex = backendReferenceIndex;
             backendReferenceIndex = -1;
-            BackendLease acquiredLease;
+            EnergyAccount acquiredLease;
             boolean acquiredProviderReference = false;
             SharedBackendAcquisition sharedAcquisition = null;
             try {
                 switch (policy().mappingScope()) {
                     case NONE -> acquiredLease = owner.acquireExclusiveBackend(
-                        this, handler, policy(), false, failureContext()
+                        this, handler, policy(), false, context
                     );
                     case RUNTIME_DYNAMIC -> {
                         IEnergyHandler backend = owner.resolveRuntimeProvider(this, epoch);
@@ -2051,7 +2417,7 @@ public final class MachineBindingIndex {
                             throw new IllegalArgumentException("Mapped runtime backend must not require another backend");
                         }
                         acquiredLease = owner.acquireExclusiveBackend(
-                            this, backend, backendPolicy, true, failureContext()
+                            this, backend, backendPolicy, true, context
                         );
                     }
                     case SHARED_BACKEND -> {
@@ -2064,7 +2430,7 @@ public final class MachineBindingIndex {
                                 previousLease,
                                 previousReferenceIndex,
                                 previousProviderReference,
-                                failureContext()
+                                context
                             );
                             acquiredLease = sharedAcquisition.lease;
                         } catch (RuntimeException | Error exception) {
@@ -2083,7 +2449,7 @@ public final class MachineBindingIndex {
             if (sharedAcquisition != null) {
                 backendReferenceIndex = sharedAcquisition.referenceIndex;
             }
-            backendLease = acquiredLease;
+            energyAccount = acquiredLease;
             providerReference = acquiredProviderReference;
             if (previousLease != null
                 && (sharedAcquisition == null || !sharedAcquisition.previousReferenceConsumed)) {
@@ -2097,7 +2463,7 @@ public final class MachineBindingIndex {
         }
 
         private void unbind() {
-            if (!bound && !rebindQueued && backendLease == null) {
+            if (!bound && !rebindQueued && energyAccount == null) {
                 return;
             }
             rebindQueued = false;
@@ -2107,23 +2473,31 @@ public final class MachineBindingIndex {
             if (wasBound) {
                 owner.unclassify(this);
             }
+            releaseHandler(wasBound, false);
+        }
+
+        /** Return any refundable balance before detaching the capability that can receive it. */
+        private void releaseHandler(boolean wasBound, boolean retry) {
             RuntimeException failure = null;
-            if (wasBound) {
+            boolean direct = energyAccount != null && !energyAccount.manageLifecycle;
+            boolean keep = retry && direct && energyAccount.hasReservedExtract();
+            if (keep) energyAccount.invalidationPending = true;
+            try {
+                if (!keep) releaseBackendIfPresent();
+            } catch (RuntimeException exception) {
+                failure = exception;
+            }
+            if (wasBound && direct && energyAccount != null && energyAccount.closePending()) {
+                energyAccount.unbindAfterClose = true;
+            } else if (wasBound) {
                 try {
                     handler.unbindBlockEntity();
                 } catch (RuntimeException exception) {
-                    failure = exception;
+                    failure = aggregate(failure, exception);
                 }
             }
-            try {
-                releaseBackendIfPresent();
-            } catch (RuntimeException exception) {
-                failure = aggregate(failure, exception);
-            }
             mappingDirty = false;
-            if (failure != null) {
-                throw failure;
-            }
+            if (failure != null) throw failure;
         }
 
         private void bindDirectHandler() {
@@ -2132,7 +2506,8 @@ public final class MachineBindingIndex {
             boolean handlerBindAttempted = false;
             try {
                 handlerBindAttempted = true;
-                blockEntity.cfn_bindEnergyHandler(handler, new BindingSink(this, bindingGeneration));
+                sink = new BindingSink(this, bindingGeneration);
+                blockEntity.cfn_bindEnergyHandler(handler, sink);
                 HandlerBindingPolicy boundPolicy = Objects.requireNonNull(
                     handler.bindingPolicy(), "handler.bindingPolicy()"
                 );
@@ -2144,7 +2519,13 @@ public final class MachineBindingIndex {
                 }
                 if (policy == null) {
                     policy = boundPolicy;
+                    checkBeforeBegin = (!(handler instanceof IEnergyHandler.OnDemandCleanCheck)
+                        || policy.mappingScope() != HandlerBindingPolicy.MappingScope.NONE)
+                        && EnergyHandlerRuntime.hasCleanCheck(handler);
                 }
+                // A direct account can outlive a rebind to retain a rejected
+                // packet. Its prior opt-out must be replaced by the new flag.
+                clean = energyAccount != null && !energyAccount.manageLifecycle && energyAccount.clean();
                 bound = true;
                 mappingDirty = boundPolicy.mappingScope() != HandlerBindingPolicy.MappingScope.NONE;
                 owner.classify(this);
@@ -2162,14 +2543,18 @@ public final class MachineBindingIndex {
         }
 
         private void invalidate(long invalidationGeneration) {
-            if (invalidationGeneration != generation || !bound || owner.handlerBindings.get(blockEntity) != this) {
+            if (invalidationGeneration != generation || !bound || allIndex < 0) {
                 return;
             }
             suspend(true);
         }
 
         private void backendChanged(long invalidationGeneration) {
-            if (invalidationGeneration != generation || !bound || owner.handlerBindings.get(blockEntity) != this) {
+            if (invalidationGeneration != generation || !bound || allIndex < 0) {
+                return;
+            }
+            if (policy().mappingScope() == HandlerBindingPolicy.MappingScope.NONE) {
+                enqueueBlockEntityRouteRefresh();
                 return;
             }
             mappingDirty = true;
@@ -2177,37 +2562,27 @@ public final class MachineBindingIndex {
         }
 
         private void suspend(long invalidationGeneration) {
-            if (invalidationGeneration != generation || !bound || owner.handlerBindings.get(blockEntity) != this) {
+            if (invalidationGeneration != generation || !bound || allIndex < 0) {
                 return;
             }
             suspend(false);
         }
 
-        private void suspend(boolean queueRebind) {
+        void suspend(boolean queueRebind) {
+            if (!bound) return;
+            sink = null;
             owner.unclassify(this);
             bound = false;
             if (queueRebind) queueRebind();
-            RuntimeException failure = null;
             try {
-                handler.unbindBlockEntity();
-            } catch (RuntimeException exception) {
-                failure = exception;
-            }
-            try {
-                releaseBackendIfPresent();
-            } catch (RuntimeException exception) {
-                failure = aggregate(failure, exception);
+                releaseHandler(true, queueRebind);
             } finally {
-                mappingDirty = false;
                 enqueueBlockEntityRouteRefresh();
-            }
-            if (failure != null) {
-                throw failure;
             }
         }
 
         private void queueRebind() {
-            if (rebindQueued || owner.handlerBindings.get(blockEntity) != this) return;
+            if (rebindQueued || allIndex < 0) return;
             rebindQueued = true;
             if (owner.lastBeginEpoch - nextRebindEpoch > 200L) rebindAttempts = 0;
             nextRebindEpoch = owner.lastBeginEpoch + Math.min(200, 1 << Math.min(rebindAttempts, 8));
@@ -2216,25 +2591,15 @@ public final class MachineBindingIndex {
         }
 
         private void releaseBackendIfPresent() {
-            if (backendLease != null) {
-                BackendLease lease = backendLease;
+            if (energyAccount != null && !energyAccount.closePending()) {
+                EnergyAccount lease = energyAccount;
                 boolean releaseProviderReference = providerReference;
                 int referenceIndex = backendReferenceIndex;
                 owner.releaseBackend(this, lease, releaseProviderReference, referenceIndex, true);
             }
         }
 
-        private EnergyHandlerRuntime.FailureContext failureContext() {
-            var world = blockEntity.cfn_getWorld();
-            if (world == null) {
-                return EnergyHandlerRuntime.FailureContext.UNKNOWN;
-            }
-            return EnergyHandlerRuntime.machineContext(
-                (world.provider.getDimension()), (blockEntity.cfn_getBlockPos().toLong()), generation
-            );
-        }
-
-        private void enqueueBlockEntityRouteRefresh() {
+        void enqueueBlockEntityRouteRefresh() {
             var world = blockEntity.cfn_getWorld();
             if (world == null) {
                 return;
@@ -2242,7 +2607,13 @@ public final class MachineBindingIndex {
             owner.enqueuePosition((world.provider.getDimension()), (blockEntity.cfn_getBlockPos().toLong()));
         }
 
+        boolean pendingInvalidation() {
+            BindingSink current = sink;
+            return !bound || mappingDirty || current != null && current.pending != 0;
+        }
+
         private void advanceGeneration() {
+            sink = null;
             if (generation == Long.MAX_VALUE) {
                 throw new IllegalStateException("Handler binding generation exhausted");
             }
@@ -2250,230 +2621,41 @@ public final class MachineBindingIndex {
         }
     }
 
-    @SuppressWarnings("ClassCanBeRecord")
+    /** Only this cold notification path crosses from listeners/workers back to the server. */
     private static final class BindingSink implements HandlerInvalidationSink {
+        private static final int MAPPING = 1, REBIND = 2, SUSPEND = 3;
         private final Binding binding;
         private final long generation;
+        private volatile int pending;
 
-        private BindingSink(Binding binding, long generation) {
+        BindingSink(Binding binding, long generation) {
             this.binding = binding;
             this.generation = generation;
         }
 
-        public void invalidate() {
-            binding.invalidate(generation);
+        public void invalidate() { signal(REBIND); }
+        public void backendChanged() { signal(MAPPING); }
+        public void suspendUntilRebind() { signal(SUSPEND); }
+
+        private synchronized void signal(int action) {
+            if (binding.sink != this) return;
+            int previous = pending;
+            pending = Math.max(previous, action);
+            EnergyAccount account = binding.energyAccount;
+            if (account != null) account.invalidationPending = true;
+            if (previous == 0) binding.owner.invalidations.add(this);
         }
 
-        public void backendChanged() {
-            binding.backendChanged(generation);
-        }
-
-        public void suspendUntilRebind() {
-            binding.suspend(generation);
-        }
-    }
-
-    static final class BackendLease {
-
-        private final MachineBindingIndex owner;
-        private final IEnergyHandler backend;
-        private final HandlerBindingPolicy policy;
-        private final boolean manageLifecycle;
-        private final boolean shared;
-        private final MachineTransferAccount account;
-        private final ObjectArrayList<Binding> bindings = new ObjectArrayList<>();
-        private int references;
-        private int accountIndex = -1;
-        private int beginIndex = -1;
-        private int endIndex = -1;
-        private long activeEndEpoch = Long.MIN_VALUE;
-        private boolean quarantineRequested;
-        private int quarantineIndex = -1;
-        private boolean closePending;
-        private int closeIndex = -1;
-        @Nullable
-        private Binding finalBinding;
-        private boolean finalProviderReference;
-        private int finalReferenceIndex = -1;
-        private boolean clearFinalBindingReference;
-
-        private BackendLease(MachineBindingIndex owner,
-                             IEnergyHandler backend,
-                             HandlerBindingPolicy policy,
-                             boolean manageLifecycle,
-                             boolean shared,
-                             EnergyHandlerRuntime.FailureContext failureContext) {
-            this.owner = owner;
-            this.backend = backend;
-            this.policy = policy;
-            this.manageLifecycle = manageLifecycle;
-            this.shared = shared;
-            this.account = new MachineTransferAccount(owner, this, backend, policy, failureContext, this::requestQuarantine);
-        }
-
-        private void attach(Binding binding) {
-            if (binding.backendReferenceIndex >= 0) {
-                throw new IllegalStateException("Handler binding already owns a backend lease reference");
+        void apply() {
+            int action;
+            synchronized (this) {
+                action = pending;
+                pending = 0;
             }
-            binding.backendReferenceIndex = addReference(binding);
-        }
-
-        private int addReference(Binding binding) {
-            int referenceIndex = bindings.size();
-            bindings.add(binding);
-            return referenceIndex;
-        }
-
-        private void detach(Binding binding, int index) {
-            if (index < 0 || index >= bindings.size() || bindings.get(index) != binding) {
-                throw new IllegalStateException("Handler binding backend lease reference is inconsistent");
-            }
-            Binding moved = swapRemove(bindings, index);
-            if (moved != null) moved.backendReferenceIndex = index;
-        }
-
-        private void prepareFinalRelease(Binding binding,
-                                         boolean providerReference,
-                                         int referenceIndex,
-                                         boolean clearBindingReference) {
-            if (finalBinding != null) {
-                throw new IllegalStateException("Backend lease already has a pending final release");
-            }
-            if (referenceIndex < 0 || referenceIndex >= bindings.size() || bindings.get(referenceIndex) != binding) {
-                throw new IllegalStateException("Backend final release reference is inconsistent");
-            }
-            finalBinding = binding;
-            finalProviderReference = providerReference;
-            finalReferenceIndex = referenceIndex;
-            clearFinalBindingReference = clearBindingReference;
-        }
-
-        private void clearFinalRelease() {
-            finalBinding = null;
-            finalProviderReference = false;
-            finalReferenceIndex = -1;
-            clearFinalBindingReference = false;
-        }
-
-        private void beginServerTick(long epoch) {
-            if (allBindingsThrottled()) {
-                return;
-            }
-            boolean endTickLifecycle = endIndex >= 0;
-            HandlerTickResult result;
-            try {
-                result = backend.beginServerTick(epoch);
-            } catch (RuntimeException exception) {
-                CirculationFlowNetworks.LOGGER.error(
-                    "Shared energy backend {} failed to begin epoch {}", backend.getClass().getName(), epoch, exception
-                );
-                owner.markSharedEnergyBudgetFailure(this);
-                suspendBindings(false);
-                return;
-            }
-            if (result != HandlerTickResult.UNCHANGED && !handleBeginResult(result)) {
-                return;
-            }
-            if (endTickLifecycle) {
-                activeEndEpoch = epoch;
-                owner.activeEndBackends.add(this);
-            }
-        }
-
-        private boolean handleBeginResult(@Nullable HandlerTickResult result) {
-            if (result == null) {
-                owner.markSharedEnergyBudgetFailure(this);
-                CirculationFlowNetworks.LOGGER.error(
-                    "Shared energy backend {} returned null from beginServerTick", backend.getClass().getName()
-                );
-                suspendBindings(false);
-                return false;
-            }
-            if (result == HandlerTickResult.SUSPEND_UNTIL_REBIND) {
-                owner.markSharedEnergyBudgetFailure(this);
-                suspendBindings(false);
-                return false;
-            }
-            for (int index = 0; index < bindings.size(); index++) {
-                bindings.get(index).enqueueBlockEntityRouteRefresh();
-            }
-            return true;
-        }
-
-        private boolean allBindingsThrottled() {
-            if (bindings.isEmpty()) {
-                throw new IllegalStateException("Active backend lease has no endpoint bindings");
-            }
-            for (int index = 0; index < bindings.size(); index++) {
-                if (!owner.isEnergyThrottled(bindings.get(index).blockEntity)) {
-                    return false;
-                }
-            }
-            return true;
-        }
-
-        void reportBudgetFailure(CFNBlockEntityEx source) {
-            if (shared) {
-                owner.markSharedEnergyBudgetFailure(this);
-            } else {
-                owner.markEnergyBudgetFailure(source);
-            }
-        }
-
-        void reportBudgetSuccess(CFNBlockEntityEx source) {
-            owner.markEnergyBudgetSuccess(source);
-        }
-
-        private void requestQuarantine() {
-            quarantineRequested = true;
-            owner.enqueueQuarantine(this);
-        }
-
-        private void suspendBindings(boolean queueRebind) {
-            quarantineRequested = false;
-            ObjectArrayList<Binding> snapshot = new ObjectArrayList<>(bindings);
-            RuntimeException failure = null;
-            for (int index = 0; index < snapshot.size(); index++) {
-                Binding binding = snapshot.get(index);
-                if (!binding.bound) {
-                    continue;
-                }
-                try {
-                    binding.suspend(queueRebind);
-                } catch (RuntimeException exception) {
-                    failure = aggregate(failure, exception);
-                }
-            }
-            if (failure != null) {
-                throw failure;
-            }
-        }
-
-        private void endServerTick(long epoch) {
-            if (policy.tickLifecycle() == HandlerBindingPolicy.TickLifecycle.BEGIN_END_TICK) {
-                if (activeEndEpoch != epoch) {
-                    throw new IllegalStateException("Backend lifecycle epoch mismatch: expected "
-                        + activeEndEpoch + ", received " + epoch);
-                }
-                activeEndEpoch = Long.MIN_VALUE;
-                backend.endServerTick(epoch);
-            }
-        }
-
-        private boolean isReadyForClosure() {
-            return policy.tickLifecycle() != HandlerBindingPolicy.TickLifecycle.BEGIN_END_TICK
-                || activeEndEpoch == Long.MIN_VALUE;
-        }
-    }
-
-    private static final class PendingChannelBinding {
-
-        private final IGrid grid;
-        private UUID desiredChannelId;
-
-        private PendingChannelBinding(IGrid grid) {
-            this.grid = grid;
-            this.desiredChannelId = HubNode.EMPTY;
+            if (binding.sink != this) return;
+            if (action == SUSPEND) binding.suspend(generation);
+            else if (action == REBIND) binding.invalidate(generation);
+            else if (action == MAPPING) binding.backendChanged(generation);
         }
     }
 
@@ -2482,7 +2664,7 @@ public final class MachineBindingIndex {
         private final INode node;
         private final int dimensionId;
         private final long packedPosition;
-        private final ReferenceOpenHashSet<RouteEntry> routes = new ReferenceOpenHashSet<>();
+        private final ObjectArrayList<SupplyLink> routes = new ObjectArrayList<>(0);
         private boolean active;
         @Nullable
         private IGrid grid;
@@ -2500,155 +2682,49 @@ public final class MachineBindingIndex {
         }
     }
 
-    private static final class RouteEntry implements RouteHandle {
-
-        private final MachineBindingIndex owner;
+    /** One live supply relationship. The node and machine indexes point to this same object. */
+    static final class SupplyLink {
         private final NodeRecord node;
-        private final Route route;
+        private final MachineState machine;
+        @Nullable private IGrid effectiveGrid;
+        private int nodeIndex;
         private boolean registered = true;
-        private boolean routed;
         private boolean refreshQueued;
         private boolean retryDeferred;
         private boolean pendingQueued;
-        private int allIndex = -1;
 
-        private RouteEntry(MachineBindingIndex owner, NodeRecord node, Route route) {
-            this.owner = owner;
+        private SupplyLink(NodeRecord node, MachineState machine) {
             this.node = node;
-            this.route = route;
+            this.machine = machine;
+            nodeIndex = node.routes.size();
         }
 
-        public INode node() {
-            return node.node;
+        private void refresh() {
+            IGrid next = node.node.isActive() ? node.node.getGrid() : null;
+            if (effectiveGrid == next) return;
+            machine.moveGridContribution(effectiveGrid, next);
+            effectiveGrid = next;
         }
 
-        public void unregister() {
-            if (!registered) {
-                return;
+        void unregister() {
+            if (registered) {
+                SupplyLink moved = swapRemove(node.routes, nodeIndex);
+                if (moved != null) moved.nodeIndex = nodeIndex;
+                INSTANCE.releaseDetachedNode(node);
             }
-            registered = false;
-            pendingQueued = false;
-            retryDeferred = false;
-            refreshQueued = false;
-            node.routes.remove(this);
-            owner.releaseDetachedNode(node);
-            owner.routes.remove(route);
-            owner.removeRoute(this);
-            closeRoute();
+            shutdown();
         }
 
         private void shutdown() {
-            registered = false;
-            pendingQueued = false;
-            retryDeferred = false;
-            refreshQueued = false;
-            allIndex = -1;
-            closeRoute();
-        }
-
-        private void closeRoute() {
-            routed = false;
-            route.close();
+            registered = pendingQueued = retryDeferred = refreshQueued = false;
+            nodeIndex = -1;
+            deactivate();
         }
 
         private void deactivate() {
-            if (!routed) {
-                return;
-            }
-            routed = false;
-            route.revoke();
-        }
-    }
-
-    private static final class MachineRouteEntry {
-
-        private final MachineBindingIndex owner;
-        private final int dimensionId;
-        private final long machinePosition;
-        private final long chunk;
-        private final Route route;
-        private boolean registered = true;
-        private boolean routed;
-        private boolean refreshQueued;
-        private boolean priorityQueued;
-        private boolean retryDeferred;
-        private boolean pendingQueued;
-        private boolean deactivationIncomplete;
-        private int pendingPriority;
-        private int allIndex = -1;
-        private int chunkIndex = -1;
-
-        private MachineRouteEntry(MachineBindingIndex owner,
-                                  int dimensionId,
-                                  long machinePosition,
-                                  Route route) {
-            this.owner = owner;
-            this.dimensionId = dimensionId;
-            this.machinePosition = machinePosition;
-            this.route = route;
-
-            BlockPos position = BlockPos.fromLong(machinePosition);
-
-            this.chunk = chunkKey(position.getX() >> 4, position.getZ() >> 4);
-        }
-
-        private void queuePriority(int priority) {
-            if (!registered) {
-                throw new IllegalStateException("Cannot queue priority for an unregistered machine route");
-            }
-            pendingPriority = priority;
-            priorityQueued = true;
-            if (!retryDeferred && !pendingQueued) {
-                pendingQueued = true;
-                owner.pendingMachineRoutes.add(this);
-            }
-        }
-
-        private void unregister() {
-            if (!registered) {
-                return;
-            }
-            closeRoute();
-            registered = false;
-            pendingQueued = false;
-            retryDeferred = false;
-            refreshQueued = false;
-            priorityQueued = false;
-        }
-
-        private void shutdown() {
-            closeRoute();
-            registered = false;
-            pendingQueued = false;
-            retryDeferred = false;
-            refreshQueued = false;
-            priorityQueued = false;
-            allIndex = -1;
-        }
-
-        private void closeRoute() {
-            routed = false;
-            try {
-                route.close();
-                deactivationIncomplete = false;
-            } catch (RuntimeException | Error exception) {
-                deactivationIncomplete = true;
-                throw exception;
-            }
-        }
-
-        private void deactivate() {
-            if (!routed && !deactivationIncomplete) {
-                return;
-            }
-            routed = false;
-            try {
-                route.revoke();
-                deactivationIncomplete = false;
-            } catch (RuntimeException | Error exception) {
-                deactivationIncomplete = true;
-                throw exception;
-            }
+            if (effectiveGrid == null) return;
+            machine.moveGridContribution(effectiveGrid, null);
+            effectiveGrid = null;
         }
     }
 }

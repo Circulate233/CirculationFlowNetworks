@@ -6,11 +6,11 @@ import com.circulation.circulation_networks.api.node.NodeContext;
 import com.circulation.circulation_networks.api.node.NodeType;
 import com.circulation.circulation_networks.manager.MachineBindingIndex;
 import com.circulation.circulation_networks.manager.NetworkManager;
+import com.circulation.circulation_networks.manager.PocketNodeManager;
 import com.circulation.circulation_networks.math.Vec3d;
 import com.circulation.circulation_networks.math.Vec3i;
 import it.unimi.dsi.fastutil.objects.Reference2DoubleMap;
 import it.unimi.dsi.fastutil.objects.Reference2DoubleOpenHashMap;
-import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
 import it.unimi.dsi.fastutil.objects.ReferenceSet;
 import it.unimi.dsi.fastutil.objects.ReferenceSets;
 
@@ -38,9 +38,9 @@ public class Node implements INode {
 
     private final int dimensionId;
 
-    //private final String dimensionKey;
-    private final ReferenceSet<INode> neighbors = new ReferenceOpenHashSet<>();
-    private final Reference2DoubleMap<INode> distanceMap = new Reference2DoubleOpenHashMap<>();
+    // One identity index owns both adjacency and the distance captured when a link was formed.
+    private final Reference2DoubleMap<INode> distances = new Reference2DoubleOpenHashMap<>(4);
+    private final ReferenceSet<INode> neighbors = ReferenceSets.unmodifiable(distances.keySet());
     private final double linkScope;
     private final double linkScopeSq;
     private final String visualId;
@@ -196,27 +196,24 @@ public class Node implements INode {
 
     @Override
     public ReferenceSet<INode> getNeighbors() {
-        return ReferenceSets.unmodifiable(neighbors);
+        return neighbors;
     }
 
     @Override
     public void addNeighbor(INode neighbor) {
         if (neighbor == null || !neighbor.isActive()) return;
-        neighbors.add(neighbor);
-        distanceMap.put(neighbor, distanceSq(neighbor));
+        distances.put(neighbor, distanceSq(neighbor));
     }
 
     @Override
     public void removeNeighbor(INode neighbor) {
         if (neighbor == null) return;
-        neighbors.remove(neighbor);
-        distanceMap.remove(neighbor);
+        distances.removeDouble(neighbor);
     }
 
     @Override
     public void clearNeighbors() {
-        neighbors.clear();
-        distanceMap.clear();
+        distances.clear();
     }
 
     @Override
@@ -248,17 +245,25 @@ public class Node implements INode {
             return;
         }
         this.customName = normalizedName;
-        if (grid != null) {
-            grid.markSnapshotDirty();
+        markNodeDataDirty();
+    }
+
+    /** A displayed change may occur after an older copy of this grid has already been queued. */
+    protected final void markNodeDataDirty() {
+        if (grid == null) return;
+        grid.markSnapshotDirty();
+        if (clientSide || !active) return;
+        if (PocketNodeManager.INSTANCE.isActivePocketNode(dimensionId, pos, nodeType)) {
+            PocketNodeManager.INSTANCE.markDirty();
+        } else {
+            NetworkManager.INSTANCE.markGridDirty(grid);
         }
     }
 
     @Override
     public double distanceSq(INode node) {
-        if (distanceMap.containsKey(node)) {
-            return distanceMap.get(node);
-        }
-        return this.distanceSq(node.getVec3d());
+        if (distances.containsKey(node)) return distances.getDouble(node);
+        return distanceSq(node.getVec3d());
     }
 
     @Override

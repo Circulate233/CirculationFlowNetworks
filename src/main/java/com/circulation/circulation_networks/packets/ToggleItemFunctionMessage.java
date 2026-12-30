@@ -23,13 +23,12 @@ public final class ToggleItemFunctionMessage implements Packet<ToggleItemFunctio
 
     @Override
     public IMessage onMessage(ToggleItemFunctionMessage message, MessageContext ctx) {
-        ItemStack stack = ctx.getServerHandler().player.getHeldItemMainhand();
-        if (stack.getItem() == CFNItems.circulationConfigurator) {
-            ItemCirculationConfigurator.sendModeMessage(
-                ctx.getServerHandler().player,
-                ItemCirculationConfigurator.toggleFunction(stack, ctx.getServerHandler().player)
-            );
-        }
+        PacketTasks.server(ctx, player -> {
+            ItemStack stack = player.getHeldItemMainhand();
+            if (stack.getItem() == CFNItems.circulationConfigurator) {
+                ItemCirculationConfigurator.sendModeMessage(player, ItemCirculationConfigurator.toggleFunction(stack, player));
+            }
+        });
         return null;
     }
 }

@@ -1,22 +1,23 @@
 package com.circulation.circulation_networks.energy.handler;
 
+import com.circulation.circulation_networks.api.hub.HubMetadata;
 import com.circulation.circulation_networks.api.EnergyAmount;
-import com.circulation.circulation_networks.api.EnergyAmounts;
+import com.circulation.circulation_networks.api.EnergyNumericType;
 import com.circulation.circulation_networks.api.HandlerTickResult;
 import com.circulation.circulation_networks.api.IEnergyHandler;
-import com.circulation.circulation_networks.manager.HandlerBindingPolicy;
-import com.circulation.circulation_networks.manager.HandlerInvalidationSink;
-import com.circulation.circulation_networks.network.nodes.HubNode;
+import com.circulation.circulation_networks.api.HandlerBindingPolicy;
+import com.circulation.circulation_networks.api.HandlerInvalidationSink;
 import hellfirepvp.modularmachinery.common.tiles.TileEnergyInputHatch;
 import hellfirepvp.modularmachinery.common.tiles.TileEnergyOutputHatch;
 import hellfirepvp.modularmachinery.common.tiles.base.TileEnergyHatch;
+import hellfirepvp.modularmachinery.common.util.IEnergyHandlerAsync;
 import net.minecraft.item.ItemStack;
 import net.minecraft.tileentity.TileEntity;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.Objects;
 
-public class MMCEHandler implements IEnergyHandler {
+public class MMCEHandler implements IEnergyHandler.OnDemandCleanCheck {
 
     private static final HandlerBindingPolicy BINDING_POLICY = HandlerBindingPolicy.of(
         HandlerBindingPolicy.TickLifecycle.BEGIN_TICK,
@@ -29,7 +30,9 @@ public class MMCEHandler implements IEnergyHandler {
     private TileEnergyHatch hatch;
     private long remainingExtractBudget;
     private long remainingReceiveBudget;
+    private long sampledLimit = -1;
     private EnergyType energyType = EnergyType.INVALID;
+    private EnergyNumericType numericType = EnergyNumericType.INT;
     private long activeEpoch = Long.MIN_VALUE;
 
     public MMCEHandler() {
@@ -49,10 +52,11 @@ public class MMCEHandler implements IEnergyHandler {
     }
 
     private static long getRemainingCapacity(TileEnergyHatch hatch) {
-        return Math.max(0L, hatch.getMaxEnergy() - hatch.getCurrentEnergy());
+        return Math.max(0L, Math.max(0L, hatch.getMaxEnergy()) - getCurrentEnergy(hatch));
     }
 
     private void clearTickState() {
+        sampledLimit = -1;
         remainingExtractBudget = 0L;
         remainingReceiveBudget = 0L;
     }
@@ -72,6 +76,24 @@ public class MMCEHandler implements IEnergyHandler {
     }
 
     @Override
+    public boolean hasReadOnlyLimits() { return true; }
+
+    @Override
+    public boolean isClean() {
+        if (hatch == null) return false;
+        // A hatch has exactly one direction. Consume this snapshot once.
+        // The subsequent mutation still uses MMCE's atomic hatch operation.
+        sampledLimit = energyType == EnergyType.SEND ? getCurrentEnergy(hatch) : getRemainingCapacity(hatch);
+        return sampledLimit == 0;
+    }
+
+    private long takeLimit() {
+        long value = sampledLimit;
+        sampledLimit = -1;
+        return value;
+    }
+
+    @Override
     public HandlerBindingPolicy bindingPolicy() {
         return BINDING_POLICY;
     }
@@ -86,6 +108,7 @@ public class MMCEHandler implements IEnergyHandler {
         if (hatch == null) {
             throw new IllegalArgumentException("MMCE handler requires an energy input or output hatch");
         }
+        numericType = numericTypeForLimit(getTransferLimit(hatch));
     }
 
     @Override
@@ -97,13 +120,16 @@ public class MMCEHandler implements IEnergyHandler {
             throw new IllegalArgumentException("MMCE handler epoch must increase: previous " + activeEpoch + ", got " + epoch);
         }
         activeEpoch = epoch;
-        if (hatch instanceof TileEnergyInputHatch inputHatch) {
-            remainingReceiveBudget = getTransferLimit(inputHatch);
-        } else if (hatch instanceof TileEnergyOutputHatch outputHatch) {
-            remainingExtractBudget = getTransferLimit(outputHatch);
+        sampledLimit = -1;
+        long transferLimit = getTransferLimit(hatch);
+        if (hatch instanceof TileEnergyInputHatch) {
+            remainingReceiveBudget = transferLimit;
+        } else if (hatch instanceof TileEnergyOutputHatch) {
+            remainingExtractBudget = transferLimit;
         } else {
             throw new IllegalStateException("MMCE handler bound to an unsupported hatch type");
         }
+        numericType = numericTypeForLimit(transferLimit);
         return HandlerTickResult.UNCHANGED;
     }
 
@@ -118,10 +144,11 @@ public class MMCEHandler implements IEnergyHandler {
         activeEpoch = Long.MIN_VALUE;
         hatch = null;
         energyType = EnergyType.INVALID;
+        numericType = EnergyNumericType.INT;
     }
 
     @Override
-    public void bindItem(ItemStack itemStack, @Nullable HubNode.HubMetadata hubMetadata) {
+    public void bindItem(ItemStack itemStack, @Nullable HubMetadata hubMetadata) {
         throw new IllegalStateException("MMCE does not support item energy bindings");
     }
 
@@ -131,69 +158,112 @@ public class MMCEHandler implements IEnergyHandler {
     }
 
     @Override
-    public EnergyAmount extractEnergy(EnergyAmount maxExtract, @Nullable HubNode.HubMetadata hubMetadata) {
+    public EnergyNumericType getNumericType(@Nullable HubMetadata hubMetadata) {
+        return numericType;
+    }
+
+    private static EnergyNumericType numericTypeForLimit(long transferLimit) {
+        return transferLimit <= Integer.MAX_VALUE ? EnergyNumericType.INT : EnergyNumericType.LONG;
+    }
+
+    @Override
+    public long extractLong(long maximum, @Nullable HubMetadata hubMetadata) {
         if (hatch == null || remainingExtractBudget <= 0L) {
-            return EnergyAmounts.ZERO;
+            return 0L;
         }
-        long currentEnergy = getCurrentEnergy(hatch);
-        if (currentEnergy <= 0L) {
-            return EnergyAmounts.ZERO;
-        }
-        long transferable = Math.min(maxExtract.asLongClamped(), Math.min(currentEnergy, remainingExtractBudget));
-        if (transferable <= 0L) {
-            return EnergyAmounts.ZERO;
-        }
-        hatch.setCurrentEnergy(currentEnergy - transferable);
-        remainingExtractBudget -= transferable;
-        return EnergyAmount.obtain(transferable);
+        sampledLimit = -1;
+        long transferred = transfer(hatch, Math.min(maximum, remainingExtractBudget), true);
+        remainingExtractBudget -= transferred;
+        return transferred;
     }
 
     @Override
-    public EnergyAmount receiveEnergy(EnergyAmount maxReceive, @Nullable HubNode.HubMetadata hubMetadata) {
+    public long receiveLong(long maximum, @Nullable HubMetadata hubMetadata) {
         if (hatch == null || remainingReceiveBudget <= 0L) {
-            return EnergyAmounts.ZERO;
+            return 0L;
         }
-        long remainingCapacity = getRemainingCapacity(hatch);
-        if (remainingCapacity <= 0L) {
-            return EnergyAmounts.ZERO;
-        }
-        long transferable = Math.min(maxReceive.asLongClamped(), Math.min(remainingCapacity, remainingReceiveBudget));
-        if (transferable <= 0L) {
-            return EnergyAmounts.ZERO;
-        }
-        hatch.setCurrentEnergy(getCurrentEnergy(hatch) + transferable);
-        remainingReceiveBudget -= transferable;
-        return EnergyAmount.obtain(transferable);
+        sampledLimit = -1;
+        long transferred = transfer(hatch, Math.min(maximum, remainingReceiveBudget), false);
+        remainingReceiveBudget -= transferred;
+        return transferred;
+    }
+
+    // MMCE can run recipes concurrently. Each delta is checked and applied under the hatch's own lock.
+    static long transfer(IEnergyHandlerAsync storage, long maximum, boolean extract) {
+        if (maximum <= 0L) return 0L;
+        // A recipe may have changed the balance since the read-only limit was sampled.
+        // The hatch's atomic result closes this direction on failure, just like a real FE zero.
+        return (extract ? storage.extractEnergy(maximum) : storage.receiveEnergy(maximum)) ? maximum : 0L;
     }
 
     @Override
-    public EnergyAmount canExtractValue(@Nullable HubNode.HubMetadata hubMetadata) {
+    public long canExtractLong(@Nullable HubMetadata hubMetadata) {
         if (hatch == null || remainingExtractBudget <= 0L) {
-            return EnergyAmounts.ZERO;
+            return 0L;
         }
-        return EnergyAmount.obtain(Math.min(getCurrentEnergy(hatch), remainingExtractBudget));
+        return Math.min(sampledLimit >= 0 ? takeLimit() : getCurrentEnergy(hatch), remainingExtractBudget);
     }
 
     @Override
-    public EnergyAmount canReceiveValue(@Nullable HubNode.HubMetadata hubMetadata) {
+    public long canReceiveLong(@Nullable HubMetadata hubMetadata) {
         if (hatch == null || remainingReceiveBudget <= 0L) {
-            return EnergyAmounts.ZERO;
+            return 0L;
         }
-        return EnergyAmount.obtain(Math.min(getRemainingCapacity(hatch), remainingReceiveBudget));
+        return Math.min(sampledLimit >= 0 ? takeLimit() : getRemainingCapacity(hatch), remainingReceiveBudget);
     }
 
     @Override
-    public EnergyType getType(@Nullable HubNode.HubMetadata hubMetadata) {
+    public int extractInt(int maximum, @Nullable HubMetadata hubMetadata) {
+        return (int) extractLong(maximum, hubMetadata);
+    }
+
+    @Override
+    public int receiveInt(int maximum, @Nullable HubMetadata hubMetadata) {
+        return (int) receiveLong(maximum, hubMetadata);
+    }
+
+    @Override
+    public int canExtractInt(@Nullable HubMetadata hubMetadata) {
+        return (int) Math.min(Integer.MAX_VALUE, canExtractLong(hubMetadata));
+    }
+
+    @Override
+    public int canReceiveInt(@Nullable HubMetadata hubMetadata) {
+        return (int) Math.min(Integer.MAX_VALUE, canReceiveLong(hubMetadata));
+    }
+
+    @Override
+    public EnergyAmount extractBig(EnergyAmount maximum, @Nullable HubMetadata hubMetadata) {
+        return EnergyAmount.obtain(extractLong(maximum.asLongClamped(), hubMetadata));
+    }
+
+    @Override
+    public EnergyAmount receiveBig(EnergyAmount maximum, @Nullable HubMetadata hubMetadata) {
+        return EnergyAmount.obtain(receiveLong(maximum.asLongClamped(), hubMetadata));
+    }
+
+    @Override
+    public EnergyAmount canExtractBig(@Nullable HubMetadata hubMetadata) {
+        return EnergyAmount.obtain(canExtractLong(hubMetadata));
+    }
+
+    @Override
+    public EnergyAmount canReceiveBig(@Nullable HubMetadata hubMetadata) {
+        return EnergyAmount.obtain(canReceiveLong(hubMetadata));
+    }
+
+    @Override
+    public EnergyType getType(@Nullable HubMetadata hubMetadata) {
         return energyType;
     }
 
     @Override
-    public boolean canExtract(IEnergyHandler receiveHandler, @Nullable HubNode.HubMetadata hubMetadata) {
+    public boolean canExtract(IEnergyHandler receiveHandler, @Nullable HubMetadata hubMetadata) {
         return hatch != null && remainingExtractBudget > 0L && getCurrentEnergy(hatch) > 0L;
     }
 
     @Override
-    public boolean canReceive(IEnergyHandler sendHandler, @Nullable HubNode.HubMetadata hubMetadata) {
+    public boolean canReceive(IEnergyHandler sendHandler, @Nullable HubMetadata hubMetadata) {
         return hatch != null && remainingReceiveBudget > 0L && getRemainingCapacity(hatch) > 0L;
     }
 }

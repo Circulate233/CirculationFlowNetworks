@@ -2,7 +2,7 @@ package com.circulation.circulation_networks.items;
 
 import com.circulation.circulation_networks.api.hub.IHubPlugin;
 import com.circulation.circulation_networks.network.hub.HubCapabilitys;
-import com.circulation.circulation_networks.network.hub.HubPluginCapability;
+import com.circulation.circulation_networks.api.hub.HubPluginCapability;
 import com.circulation.circulation_networks.tooltip.LocalizedComponent;
 
 import net.minecraft.item.ItemStack;

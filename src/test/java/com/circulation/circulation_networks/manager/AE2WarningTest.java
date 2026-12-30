@@ -1,5 +1,8 @@
 package com.circulation.circulation_networks.manager;
 
+import com.circulation.circulation_networks.api.EnergyNumericType;
+import com.circulation.circulation_networks.api.HandlerInvalidationSink;
+import com.circulation.circulation_networks.api.HandlerBindingPolicy;
 import appeng.api.config.Actionable;
 
 import appeng.api.config.PowerUnits;
@@ -30,7 +33,7 @@ import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
-import java.util.ArrayList;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import java.util.List;
 import java.util.UUID;
 
@@ -41,7 +44,7 @@ import static org.mockito.Mockito.*;
 class AE2WarningTest {
     private final MachineBindingIndex index = MachineBindingIndex.INSTANCE;
     private final Grid grid = new Grid(UUID.randomUUID());
-    private final List<EnergyMachineManager.MachineTransferSlot> slots = new ArrayList<>();
+    private final ObjectArrayList<EnergyMachineManager.MachineMembership> slots = new ObjectArrayList<>();
     private final Object2ObjectOpenHashMap<String, LongSet> observers = new Object2ObjectOpenHashMap<>();
 
     private final IEnergyGrid energy = mock(IEnergyGrid.class);
@@ -58,7 +61,10 @@ class AE2WarningTest {
 
     @AfterEach
     void close() {
-        for (var slot : slots) slot.detachGrid();
+        Object[] members = slots.elements();
+        for (int i = 0, n = slots.size(); i < n; ++i) {
+            ((EnergyMachineManager.MachineMembership) members[i]).detachGrid();
+        }
         index.onServerStop();
     }
 
@@ -91,7 +97,7 @@ class AE2WarningTest {
     @Test
     void energyBridgeSplitAndRejoinReplaceTheSharedBackendEvenWithUnchangedNodes() {
         IEnergyGrid remote = mock(IEnergyGrid.class);
-        List<IEnergyGridProvider> localLinks = new ArrayList<>(), remoteLinks = new ArrayList<>();
+        List<IEnergyGridProvider> localLinks = new ObjectArrayList<>(), remoteLinks = new ObjectArrayList<>();
         when(energy.providers()).thenReturn(localLinks);
         when(remote.providers()).thenReturn(remoteLinks);
         localLinks.add(remote);
@@ -134,6 +140,46 @@ class AE2WarningTest {
             localEndpoint.unbindBlockEntity();
             remoteEndpoint.unbindBlockEntity();
         }
+    }
+
+    @Test
+    void rejoinedComponentOwnsEveryGridBeforeOlderEndpointsRetire() {
+        var other = mock(IEnergyGrid.class);
+        List<IEnergyGridProvider> localLinks = new ObjectArrayList<>(), remoteLinks = new ObjectArrayList<>();
+        when(energy.providers()).thenReturn(localLinks);
+        when(other.providers()).thenReturn(remoteLinks);
+        localLinks.add(other);
+        remoteLinks.add(energy);
+        AE2Handler a = endpoint(energy), b = endpoint(other);
+        var provider = AE2HandlerManager.INSTANCE;
+        var initial = provider.acquireSharedBackend(a);
+
+        // Only the remote endpoint has published its split when the bridge reconnects.
+        localLinks.clear();
+        remoteLinks.clear();
+        assertEquals(HandlerTickResult.STATE_CHANGED, b.beginServerTick(1));
+        var isolated = provider.acquireSharedBackend(b);
+        assertNotSame(initial, isolated);
+        localLinks.add(other);
+        remoteLinks.add(energy);
+        assertEquals(HandlerTickResult.STATE_CHANGED, b.beginServerTick(2));
+        var joined = provider.acquireSharedBackend(a);
+        var alias = provider.acquireSharedBackend(b);
+        assertSame(joined, alias);
+
+        provider.releaseSharedBackend(a, initial);
+        provider.releaseSharedBackend(b, isolated);
+        var check = provider.acquireSharedBackend(b);
+        assertSame(joined, check);
+        provider.releaseSharedBackend(b, check);
+        provider.releaseSharedBackend(b, alias);
+        provider.releaseSharedBackend(a, joined);
+        assertThrows(IllegalStateException.class, () -> provider.releaseSharedBackend(a, joined));
+        var next = provider.acquireSharedBackend(a);
+        assertNotSame(joined, next);
+        provider.releaseSharedBackend(a, next);
+        a.unbindBlockEntity();
+        b.unbindBlockEntity();
     }
 
     private static AE2Handler endpoint(IEnergyGrid energy) {
@@ -182,21 +228,21 @@ class AE2WarningTest {
         rejectedUnits = 100.0D;
         tick(() -> transferChannel(channelId));
         assertEquals(0L, supply); // The source credit is held for a retry after AE2 rejects the commit.
-        verify(source, times(1)).extractEnergy(any(), any());
-        verify(source, never()).receiveEnergy(any(), any());
+        verify(source, times(1)).extractBig(any(), any());
+        verify(source, never()).receiveBig(any(), any());
 
         demandUnits = 100.0D;
         rejectedUnits = 0.0D;
         tick(() -> transferChannel(channelId));
         assertEquals(0L, supply);
         verify(energy, times(2)).injectPower(eq(100.0D / unitsPerAe), eq(Actionable.MODULATE));
-        verify(source, times(1)).extractEnergy(any(), any());
-        verify(source, never()).receiveEnergy(any(), any());
+        verify(source, times(1)).extractBig(any(), any());
+        verify(source, never()).receiveBig(any(), any());
     }
 
     private void transferChannel(UUID channelId) {
-        var channel = ChannelParticipantIndex.INSTANCE.channel(channelId);
-        EnergyMachineManager.transferEnergy(
+        var channel = RoutingIndex.INSTANCE.channel(channelId);
+        EnergyScheduler.transferEnergy(
             channel.storage(), channel.receive(), EnergyMachineManager.Status.EXTRACT, epoch
         );
     }
@@ -249,8 +295,10 @@ class AE2WarningTest {
         long[] accepted = {0L};
         when(next.bindingPolicy()).thenReturn(immediatePolicy());
         when(next.beginServerTick(anyLong())).thenReturn(HandlerTickResult.UNCHANGED);
-        when(next.canReceiveValue(any())).thenAnswer(call -> EnergyAmount.obtain(100L));
-        when(next.receiveEnergy(any(), any())).thenAnswer(call -> {
+        when(next.hasReadOnlyLimits()).thenReturn(true);
+        when(next.getNumericType(any())).thenReturn(EnergyNumericType.BIG);
+        when(next.canReceiveBig(any())).thenAnswer(call -> EnergyAmount.obtain(100L));
+        when(next.receiveBig(any(), any())).thenAnswer(call -> {
             EnergyAmount amount = EnergyAmount.obtain((EnergyAmount) call.getArgument(0));
             accepted[0] += amount.asLongExact();
             return amount;
@@ -258,7 +306,7 @@ class AE2WarningTest {
         bindImmediate(next, EnergyType.RECEIVE);
         observers.clear();
         tick(this::transfer);
-        verify(source, times(1)).extractEnergy(any(), any());
+        verify(source, times(1)).extractBig(any(), any());
         assertEquals(100L, accepted[0]);
     }
 
@@ -356,13 +404,15 @@ class AE2WarningTest {
         source = mock(IEnergyHandler.class);
         when(source.bindingPolicy()).thenReturn(immediatePolicy());
         when(source.beginServerTick(anyLong())).thenReturn(HandlerTickResult.UNCHANGED);
-        when(source.canExtractValue(any())).thenAnswer(call -> EnergyAmount.obtain(supply));
-        when(source.extractEnergy(any(), any())).thenAnswer(call -> {
+        when(source.hasReadOnlyLimits()).thenReturn(true);
+        when(source.getNumericType(any())).thenReturn(EnergyNumericType.BIG);
+        when(source.canExtractBig(any())).thenAnswer(call -> EnergyAmount.obtain(supply));
+        when(source.extractBig(any(), any())).thenAnswer(call -> {
             long amount = Math.min(supply, ((EnergyAmount) call.getArgument(0)).asLongExact());
             supply -= amount;
             return EnergyAmount.obtain(amount);
         });
-        when(source.receiveEnergy(any(), any())).thenAnswer(call -> {
+        when(source.receiveBig(any(), any())).thenAnswer(call -> {
             EnergyAmount amount = EnergyAmount.obtain((EnergyAmount) call.getArgument(0));
             supply += amount.asLongExact();
             return amount;
@@ -388,11 +438,11 @@ class AE2WarningTest {
 
     private void slot(Grid grid, CFNBlockEntityEx entity, MachineBindingIndex.Binding binding, EnergyType role) {
         long pos = ++position;
-        var slot = new EnergyMachineManager.MachineTransferSlot(entity, pos, new EnergyMachineManager.Interaction());
+        var slot = new EnergyMachineManager.MachineMembership(entity, pos, new EnergyMachineManager.Interaction());
         slot.attachGridTracking(grid, grid.getInteraction());
         slot.configure(grid, binding.account(), binding.account().handler().bindingPolicy(), null,
             grid.getInteraction(), role, 0, EnergyHandlerRuntime.FailureContext.UNKNOWN,
-            role == EnergyType.RECEIVE ? "test" : null, pos);
+            role == EnergyType.RECEIVE ? "test" : null);
         slots.add(slot);
     }
 
@@ -428,19 +478,19 @@ class AE2WarningTest {
             verify(energy).injectPower(eq(100.0 / unitsPerAe), eq(Actionable.MODULATE));
             assertEquals("70", overworld.getInteraction().getOutputString());
             assertEquals("70", grid.getInteraction().getInputString());
-            assertEquals(0, LocalParticipantRoutingIndex.INSTANCE.routingGridCount());
+            assertEquals(0, RoutingIndex.INSTANCE.routingGridCount());
 
             index.onHubChannelBindingChanged(endHub, channel, HubNode.EMPTY);
             demandUnits = 30;
             rejectedUnits = 0;
             EnergyMachineManager.INSTANCE.onServerTick();
-            assertEquals(1, LocalParticipantRoutingIndex.INSTANCE.routingGridCount());
+            assertEquals(1, RoutingIndex.INSTANCE.routingGridCount());
             assertEquals("0", grid.getInteraction().getInputString());
             index.onHubChannelBindingChanged(endHub, HubNode.EMPTY, channel);
             EnergyMachineManager.INSTANCE.onServerTick();
             assertEquals("30", grid.getInteraction().getInputString());
             verify(energy).injectPower(eq(30.0 / unitsPerAe), eq(Actionable.MODULATE));
-            verify(source, times(1)).extractEnergy(any(), any());
+            verify(source, times(1)).extractBig(any(), any());
         } finally {
             init.setBoolean(NetworkManager.INSTANCE, false);
             CirculationFlowNetworks.server = null;
@@ -460,7 +510,7 @@ class AE2WarningTest {
     }
 
     private void transfer() {
-        EnergyMachineManager.transferEnergy(grid.getParticipantIndex().send(),
+        EnergyScheduler.transferEnergy(grid.getParticipantIndex().send(),
             grid.getParticipantIndex().receive(), EnergyMachineManager.Status.INTERACTION, epoch);
     }
 

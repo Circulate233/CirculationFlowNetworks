@@ -19,11 +19,14 @@ public class EnergyAmount extends Number implements Comparable<EnergyAmount> {
     protected static final int STATE_UNINITIALIZED = 0;
     protected static final int STATE_LONG = 1;
     protected static final int STATE_BIG = 2;
-    protected static final int MAX_POOL_SIZE = 4096;
+    protected static final int MAX_POOL_SIZE = 64;
     protected static final BigInteger BIG_INT_MAX = BigInteger.valueOf(Integer.MAX_VALUE);
     protected static final BigInteger BIG_LONG_MIN = BigInteger.valueOf(Long.MIN_VALUE);
     protected static final BigInteger BIG_LONG_MAX = BigInteger.valueOf(Long.MAX_VALUE);
-    protected static final ObjectPool<EnergyAmount> POOL = new ObjectPool<>(EnergyAmount::new, EnergyAmount::clear, MAX_POOL_SIZE, EnergyAmount[]::new);
+    // Only the public/BIG path uses this bounded cache. Never share its stack across game threads.
+    private static final ThreadLocal<ObjectPool<EnergyAmount>> LOCAL = ThreadLocal.withInitial(
+        () -> new ObjectPool<>(EnergyAmount::new, EnergyAmount::clear, MAX_POOL_SIZE, EnergyAmount[]::new));
+    private final long creatingThread = Thread.currentThread().getId();
     protected byte state = STATE_UNINITIALIZED;
     private long longValue;
     private BigInteger bigValue;
@@ -40,11 +43,11 @@ public class EnergyAmount extends Number implements Comparable<EnergyAmount> {
     }
 
     public static EnergyAmount obtain(long value) {
-        return POOL.obtain().init(value);
+        return LOCAL.get().obtain().init(value);
     }
 
     public static EnergyAmount obtain(BigInteger value) {
-        return POOL.obtain().init(value);
+        return LOCAL.get().obtain().init(value);
     }
 
     public static EnergyAmount obtain(String value) {
@@ -53,7 +56,7 @@ public class EnergyAmount extends Number implements Comparable<EnergyAmount> {
     }
 
     public static EnergyAmount obtain(EnergyAmount other) {
-        return POOL.obtain().copyFrom(other);
+        return LOCAL.get().obtain().copyFrom(other);
     }
 
     private static BigInteger truncateToInteger(BigDecimal value) {
@@ -282,7 +285,12 @@ public class EnergyAmount extends Number implements Comparable<EnergyAmount> {
         if (state == STATE_UNINITIALIZED) {
             return;
         }
-        POOL.recycle(this);
+        if (getClass() == EnergyAmount.class && Thread.currentThread().getId() == creatingThread) {
+            LOCAL.get().recycle(this);
+        } else {
+            // E.g. a value owned by a packet from a different thread. Release it without pooling.
+            clear();
+        }
     }
 
     public final boolean isInitialized() {

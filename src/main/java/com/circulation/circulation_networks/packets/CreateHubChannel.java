@@ -12,6 +12,7 @@ import org.jetbrains.annotations.Nullable;
 
 public final class CreateHubChannel implements Packet<CreateHubChannel> {
 
+    private static final PermissionMode[] PERMISSION_MODES = PermissionMode.values();
     private String name;
     private byte permissionModeId;
 
@@ -38,6 +39,7 @@ public final class CreateHubChannel implements Packet<CreateHubChannel> {
     @Override
     public @Nullable IMessage onMessage(CreateHubChannel message, MessageContext ctx) {
         HubChannelAction.schedule(ctx, (player, hub) -> {
+            if (!PacketPayloads.validOrdinal(message.permissionModeId, PERMISSION_MODES.length)) return;
             if (!hub.getChannelId().equals(HubNode.EMPTY)
                 && !hub.canEditPermissions(player.getUniqueID())
                 && !HubChannelManager.hasChannelManagementOverride(player)) {
@@ -47,7 +49,7 @@ public final class CreateHubChannel implements Packet<CreateHubChannel> {
                 hub,
                 player.getUniqueID(),
                 message.name,
-                PermissionMode.fromId(message.permissionModeId)
+                PERMISSION_MODES[message.permissionModeId]
             );
         });
         return null;

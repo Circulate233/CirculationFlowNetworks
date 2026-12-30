@@ -41,6 +41,64 @@ public final class CFNConfig {
     })
     public static String[] supplyClassNames = new String[]{};
 
+    @Config.Name("EnergyParallelWhitelist")
+    @Config.RequiresMcRestart
+    @Config.Comment({
+        "允许并行处理的能源方块实体类（全限定名精确匹配）。",
+        "类名后加 @base 可同时匹配该类及其子类或接口的实现类。",
+        "缺失的类将被忽略，黑名单优先于白名单。",
+        "Energy block entity classes allowed to run in parallel (exact fully qualified class names).",
+        "Append @base to include subclasses or interface implementations.",
+        "Missing classes are ignored. The parallel blacklist takes precedence."
+    })
+    public static String[] energyParallelWhitelist = new String[]{};
+
+    @Config.Name("EnergyParallelBlacklist")
+    @Config.RequiresMcRestart
+    @Config.Comment({
+        "禁止并行处理的能源方块实体类（全限定名精确匹配）。",
+        "类名后加 @base 可同时匹配该类及其子类或接口的实现类。",
+        "Energy block entity classes excluded from parallel handling (exact fully qualified class names).",
+        "Append @base to include subclasses or interface implementations."
+    })
+    public static String[] energyParallelBlacklist = new String[]{};
+
+    @Config.Name("EnergyWorkerThreads")
+    @Config.RangeInt(min = -1)
+    @Config.Comment({
+        "能源工作线程数。-1 按实际耗时选择串行或并行，容量为 JVM 可用处理器数减一。0 禁用并行，正数手动指定容量。",
+        "Energy workers. -1 selects serial or parallel execution by measured time with up to the available JVM processors minus one. 0 disables workers. A positive value sets the capacity."
+    })
+    public static int energyWorkerThreads = -1;
+
+    @Config.Name("EnergyParallelThreshold")
+    @Config.RangeInt(min = 1)
+    @Config.Comment({"考虑并行处理所需的最少合资格任务数。", "Minimum number of eligible tasks to consider parallel preparation."})
+    public static int energyParallelThreshold = 64;
+
+    @Config.Name("EnergyTaskBatchSize")
+    @Config.RangeInt(min = 1)
+    @Config.Comment({"每批能源任务的大小。", "Number of energy tasks per batch."})
+    public static int energyTaskBatchSize = 16;
+
+    @Config.Name("EnergyPrefetchWindow")
+    @Config.RangeInt(min = 1)
+    @Config.Comment({"能源任务预取窗口大小。", "Energy task prefetch window size."})
+    public static int energyPrefetchWindow = 256;
+
+    @Config.Name("EnergyBatchesPerWorker")
+    @Config.RangeInt(min = 1)
+    @Config.Comment({"每个能源工作线程的批任务数。", "Energy task batches per worker."})
+    public static int energyBatchesPerWorker = 4;
+
+    @Config.Name("EnergyUnknownLimit")
+    @Config.RangeInt(min = 1)
+    @Config.Comment({
+        "无法只读取得上限时，每个物理账户每方向每 Tick 的真实传输上限（FE）。",
+        "Maximum FE per physical account, direction and tick when no read-only limit is available."
+    })
+    public static int energyUnknownLimit = 65_536;
+
     @Config.Name("defaultEnergyUnitDisplay")
     @Config.Comment({
         "默认能源单位显示（精确匹配单位字符串）",

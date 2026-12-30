@@ -4,7 +4,7 @@ import com.circulation.circulation_networks.CirculationFlowNetworks;
 import com.circulation.circulation_networks.api.hub.IHubPlugin;
 import com.circulation.circulation_networks.client.render.HubRenderLayout;
 import com.circulation.circulation_networks.network.hub.HubCapabilitys;
-import com.circulation.circulation_networks.network.hub.HubPluginCapability;
+import com.circulation.circulation_networks.api.hub.HubPluginCapability;
 import net.minecraft.util.ResourceLocation;
 
 public class ItemDimensionalChargingPlugin extends BaseItem implements IHubPlugin {

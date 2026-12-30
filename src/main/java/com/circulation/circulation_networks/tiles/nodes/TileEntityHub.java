@@ -15,7 +15,7 @@ import com.circulation.circulation_networks.inventory.CFNInternalInventory;
 import com.circulation.circulation_networks.inventory.CFNInternalInventoryHost;
 import com.circulation.circulation_networks.inventory.CFNInventoryChangeOperation;
 import com.circulation.circulation_networks.network.hub.HubCapabilitys;
-import com.circulation.circulation_networks.network.hub.HubPluginCapability;
+import com.circulation.circulation_networks.api.hub.HubPluginCapability;
 import com.circulation.circulation_networks.network.nodes.HubNode;
 import com.circulation.circulation_networks.network.nodes.HubPluginStateTracker;
 import com.circulation.circulation_networks.network.nodes.HubPluginSyncSupport;

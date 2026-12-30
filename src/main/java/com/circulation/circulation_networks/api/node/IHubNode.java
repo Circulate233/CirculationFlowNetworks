@@ -1,11 +1,11 @@
 package com.circulation.circulation_networks.api.node;
 
+import com.circulation.circulation_networks.api.hub.HubMetadata;
 import com.circulation.circulation_networks.api.hub.ChargingDefinition;
 import com.circulation.circulation_networks.api.hub.ChargingPreference;
 import com.circulation.circulation_networks.api.hub.HubPermissionLevel;
 import com.circulation.circulation_networks.api.hub.PermissionMode;
-import com.circulation.circulation_networks.network.hub.HubPluginCapability;
-import com.circulation.circulation_networks.network.nodes.HubNode;
+import com.circulation.circulation_networks.api.hub.HubPluginCapability;
 
 import net.minecraftforge.items.IItemHandler;
 
@@ -31,7 +31,7 @@ public interface IHubNode extends IEnergySupplyNode, IChargingNode {
 
     IItemHandler getPlugins();
 
-    HubNode.HubMetadata getHubData();
+    HubMetadata getHubData();
 
     default boolean hasPluginCapability(HubPluginCapability<?> capability) {
         return capability != null && getHubData().hasKey(capability);

@@ -246,6 +246,7 @@ public final class ClientProxy extends CommonProxy {
     @SubscribeEvent
     public void onTextureReloadPre(TextureStitchEvent.Pre event) {
         ComponentAtlas.INSTANCE.dispose();
+        if (SpoceRenderingHandler.INSTANCE != null) SpoceRenderingHandler.INSTANCE.releaseResources();
         RotatingModelRenderHelper.clearDisplayLists();
         RotatingBlockModelCache.clear();
         PocketNodeModelCache.clear();

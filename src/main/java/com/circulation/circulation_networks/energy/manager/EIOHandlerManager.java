@@ -14,8 +14,7 @@ import net.minecraft.tileentity.TileEntity;
 public final class EIOHandlerManager implements IEnergyHandlerManager, MappedEnergyHandlerProvider {
 
     public static final EIOHandlerManager INSTANCE = new EIOHandlerManager();
-    private final Reference2ObjectMap<IPowerStorage, BackendLease> identities = new Reference2ObjectOpenHashMap<>();
-    private final Reference2ObjectMap<IEnergyHandler, BackendLease> backends = new Reference2ObjectOpenHashMap<>();
+    private final Reference2ObjectMap<IPowerStorage, EIOBackendHandler> identities = new Reference2ObjectOpenHashMap<>();
 
     private EIOHandlerManager() {
     }
@@ -36,31 +35,24 @@ public final class EIOHandlerManager implements IEnergyHandlerManager, MappedEne
     public IEnergyHandler acquireSharedBackend(IEnergyHandler boundHandler) {
         EIOHandler endpoint = requireEndpoint(boundHandler);
         IPowerStorage identity = endpoint.backendIdentity();
-        BackendLease lease = identities.get(identity);
-        if (lease == null) {
-            lease = new BackendLease(new EIOBackendHandler(identity));
-            identities.put(identity, lease);
-            backends.put(lease.backend, lease);
+        EIOBackendHandler backend = identities.get(identity);
+        if (backend == null) {
+            backend = new EIOBackendHandler(identity);
+            identities.put(identity, backend);
         }
-        if (lease.references == Integer.MAX_VALUE) {
-            throw new IllegalStateException("Ender IO shared-backend reference count exhausted");
-        }
-        lease.references++;
-        return lease.backend;
+        backend.retainEndpoint();
+        return backend;
     }
 
     @Override
     public void releaseSharedBackend(IEnergyHandler boundHandler, IEnergyHandler sharedBackend) {
         requireEndpoint(boundHandler);
-        BackendLease lease = backends.get(sharedBackend);
-        if (lease == null || lease.references <= 0)
-            throw new IllegalStateException("Ender IO backend lease is inconsistent");
-        lease.references--;
-        if (lease.references == 0) {
-            backends.remove(sharedBackend);
-            BackendLease retired = lease;
-            identities.values().removeIf(value -> value == retired);
+        // The endpoint may already be bound to a different network. Retire the original storage only.
+        if (!(sharedBackend instanceof EIOBackendHandler backend)
+            || identities.get(backend.backendIdentity()) != backend) {
+            throw new IllegalStateException("Unknown Ender IO shared backend");
         }
+        if (backend.releaseEndpoint()) identities.remove(backend.backendIdentity());
     }
 
     @Override
@@ -96,14 +88,5 @@ public final class EIOHandlerManager implements IEnergyHandlerManager, MappedEne
     @Override
     public String getUnit() {
         return "RF";
-    }
-
-    private static final class BackendLease {
-        private final EIOBackendHandler backend;
-        private int references;
-
-        private BackendLease(EIOBackendHandler backend) {
-            this.backend = backend;
-        }
     }
 }

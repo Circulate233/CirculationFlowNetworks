@@ -3,8 +3,9 @@ package com.circulation.circulation_networks.mixins.mc;
 import com.circulation.circulation_networks.api.CFNBlockEntityEx;
 import com.circulation.circulation_networks.api.IEnergyHandler;
 import com.circulation.circulation_networks.api.IEnergyHandlerManager;
-import com.circulation.circulation_networks.manager.HandlerInvalidationSink;
+import com.circulation.circulation_networks.api.HandlerInvalidationSink;
 import com.circulation.circulation_networks.manager.EnergyMachineManager;
+import com.circulation.circulation_networks.manager.MachineRuntimeAccess;
 import com.circulation.circulation_networks.registry.RegistryEnergyHandler;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.tileentity.TileEntity;
@@ -21,13 +22,13 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import java.util.Objects;
 
 @Mixin(TileEntity.class)
-public abstract class MixinBlockEntity implements CFNBlockEntityEx {
+public abstract class MixinBlockEntity implements MachineRuntimeAccess {
 
     @Unique
     private static final String CFN_ENERGY_PRIORITY_KEY = "circulation_networks:energy_priority";
 
     @Unique
-    private EnergyMachineManager.MachineHandlerRuntime cfn$machineHandlerRuntime;
+    private EnergyMachineManager.MachineState cfn$machineState;
 
     @Unique
     private int cfn$energyThrottleTimer;
@@ -37,6 +38,27 @@ public abstract class MixinBlockEntity implements CFNBlockEntityEx {
 
     @Unique
     private int cfn$energyPriority;
+
+    @Unique
+    private byte cfn$classification;
+
+    @Unique
+    private int cfn$classificationFlags() {
+        if (cfn$classification != 0) return cfn$classification;
+        TileEntity tile = (TileEntity) (Object) this;
+        int flags = 1;
+        if (RegistryEnergyHandler.isBlack(tile)) flags |= 2;
+        if (RegistryEnergyHandler.isSupplyBlack(tile)) flags |= 4;
+        if (RegistryEnergyHandler.isParallelAllowed(getClass())) flags |= 8;
+        if (RegistryEnergyHandler.isLocked()) cfn$classification = (byte) flags;
+        return flags;
+    }
+
+    @Override
+    @Unique
+    public boolean cfn_canPrepareInParallel() {
+        return (cfn$classificationFlags() & 8) != 0;
+    }
 
     @Shadow
     public abstract BlockPos getPos();
@@ -95,6 +117,21 @@ public abstract class MixinBlockEntity implements CFNBlockEntityEx {
 
     @Override
     @Unique
+    public TransferCheck cfn_transferCheck() {
+        return MixinBlockEntity::cfn$transferBlocked;
+    }
+
+    @Unique
+    private static boolean cfn$transferBlocked(CFNBlockEntityEx value, int flags) {
+        // Mixin rewrites the owner to TileEntity. The virtual calls keep subclass
+        // overrides live while avoiding a separate interface lookup per flag.
+        MixinBlockEntity tile = (MixinBlockEntity) value;
+        return ((flags & TransferCheck.REMOVED) != 0 && tile.cfn_isRemoved())
+            || ((flags & TransferCheck.THROTTLED) != 0 && tile.cfn_getEnergyThrottleTimer() != 0);
+    }
+
+    @Override
+    @Unique
     public @Nullable IEnergyHandlerManager cfn_getEnergyManager(@Nullable IEnergyHandlerManager excludedManager) {
         var blockEntity = (TileEntity) (Object) this;
         return excludedManager == null
@@ -105,13 +142,13 @@ public abstract class MixinBlockEntity implements CFNBlockEntityEx {
     @Override
     @Unique
     public boolean cfn_isEnergyBlacklisted() {
-        return RegistryEnergyHandler.isBlack((TileEntity) (Object) this);
+        return (cfn$classificationFlags() & 2) != 0;
     }
 
     @Override
     @Unique
     public boolean cfn_isSupplyBlacklisted() {
-        return RegistryEnergyHandler.isSupplyBlack((TileEntity) (Object) this);
+        return (cfn$classificationFlags() & 4) != 0;
     }
 
     @Override
@@ -122,24 +159,24 @@ public abstract class MixinBlockEntity implements CFNBlockEntityEx {
 
     @Override
     @Unique
-    public @Nullable EnergyMachineManager.MachineHandlerRuntime cfn_getMachineHandlerRuntime() {
-        return cfn$machineHandlerRuntime;
+    public @Nullable EnergyMachineManager.MachineState cfn_getMachineState() {
+        return cfn$machineState;
     }
 
     @Override
     @Unique
-    public void cfn_installMachineHandlerRuntime(EnergyMachineManager.MachineHandlerRuntime runtime) {
-        if (cfn$machineHandlerRuntime != null) {
+    public void cfn_installMachineState(EnergyMachineManager.MachineState runtime) {
+        if (cfn$machineState != null) {
             throw new IllegalStateException("Machine handler runtime was overwritten without removal");
         }
-        cfn$machineHandlerRuntime = Objects.requireNonNull(runtime, "runtime");
+        cfn$machineState = Objects.requireNonNull(runtime, "runtime");
     }
 
     @Override
     @Unique
-    public @Nullable EnergyMachineManager.MachineHandlerRuntime cfn_removeMachineHandlerRuntime() {
-        var runtime = cfn$machineHandlerRuntime;
-        cfn$machineHandlerRuntime = null;
+    public @Nullable EnergyMachineManager.MachineState cfn_removeMachineState() {
+        var runtime = cfn$machineState;
+        cfn$machineState = null;
         return runtime;
     }
 

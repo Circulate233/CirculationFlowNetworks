@@ -3,7 +3,7 @@ package com.circulation.circulation_networks.packets;
 import com.circulation.circulation_networks.handlers.SpoceRenderingHandler;
 import com.circulation.circulation_networks.utils.Packet;
 import io.netty.buffer.ByteBuf;
-import net.minecraft.client.Minecraft;
+import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.util.math.BlockPos;
 import net.minecraftforge.fml.common.network.simpleimpl.IMessage;
 import net.minecraftforge.fml.common.network.simpleimpl.MessageContext;
@@ -43,14 +43,15 @@ public final class SpoceRendering implements Packet<SpoceRendering> {
 
     @Override
     public @Nullable IMessage onMessage(SpoceRendering message, MessageContext ctx) {
-        Minecraft.getMinecraft().addScheduledTask(() -> {
-            Minecraft mc = Minecraft.getMinecraft();
-            if (mc.world == null || message.pos == null) {
-                return;
-            }
-            SpoceRenderingHandler.INSTANCE.setStaus(mc.world.provider.getDimension(), message.pos, message.l, message.e, message.c);
-        });
+        PacketTasks.client(ctx, player -> Client.apply(message, player));
         return null;
+    }
+
+    private static final class Client {
+        static void apply(SpoceRendering message, EntityPlayer player) {
+            if (message.pos == null) return;
+            SpoceRenderingHandler.INSTANCE.setStaus(player.dimension, message.pos, message.l, message.e, message.c);
+        }
     }
 
 }

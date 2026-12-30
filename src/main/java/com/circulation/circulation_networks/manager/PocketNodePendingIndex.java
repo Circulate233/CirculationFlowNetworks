@@ -9,6 +9,7 @@ import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongSet;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.Objects;
@@ -23,6 +24,8 @@ final class PocketNodePendingIndex {
     private final Int2ObjectMap<Long2ObjectMap<PocketNodeRecord>> records = new Int2ObjectOpenHashMap<>();
     private final Int2ObjectMap<Long2ObjectMap<LongSet>> chunks = new Int2ObjectOpenHashMap<>();
     private final ObjectArrayList<PocketNodeRecord> retryScratch = new ObjectArrayList<>();
+    private final ReferenceOpenHashSet<PocketNodeRecord> visited = new ReferenceOpenHashSet<>();
+    private boolean retrying;
 
     /** Adds or replaces one pending record and updates its chunk membership. */
     void put(PocketNodeRecord record) {
@@ -81,20 +84,11 @@ final class PocketNodePendingIndex {
     void retryLoaded(ChunkAvailability availability, ActivationAttempt activation) {
         Objects.requireNonNull(availability, "availability");
         Objects.requireNonNull(activation, "activation");
-        retryScratch.clear();
+        ObjectArrayList<PocketNodeRecord> batch = retrying ? new ObjectArrayList<>() : retryScratch;
         for (Long2ObjectMap<PocketNodeRecord> dimensionRecords : records.values()) {
-            retryScratch.addAll(dimensionRecords.values());
+            batch.addAll(dimensionRecords.values());
         }
-        try {
-            for (int index = 0; index < retryScratch.size(); index++) {
-                PocketNodeRecord record = retryScratch.get(index);
-                if (availability.isLoaded(record)) {
-                    activation.tryActivate(record);
-                }
-            }
-        } finally {
-            retryScratch.clear();
-        }
+        retry(batch, availability, activation);
     }
 
     /** Retries only records indexed to one loaded host chunk. */
@@ -106,19 +100,34 @@ final class PocketNodePendingIndex {
             return;
         }
         Long2ObjectMap<PocketNodeRecord> dimensionRecords = records.get(dimensionId);
-        retryScratch.clear();
-        for (long position : positions) {
+        ObjectArrayList<PocketNodeRecord> batch = retrying ? new ObjectArrayList<>() : retryScratch;
+        var iterator = positions.iterator();
+        while (iterator.hasNext()) {
+            long position = iterator.nextLong();
             PocketNodeRecord record = dimensionRecords == null ? null : dimensionRecords.get(position);
-            if (record != null) {
-                retryScratch.add(record);
-            }
+            if (record != null) batch.add(record);
         }
+        retry(batch, null, activation);
+    }
+
+    private void retry(ObjectArrayList<PocketNodeRecord> batch, @Nullable ChunkAvailability availability,
+                       ActivationAttempt activation) {
+        boolean nested = retrying;
+        retrying = true;
         try {
-            for (int index = 0; index < retryScratch.size(); index++) {
-                activation.tryActivate(retryScratch.get(index));
+            final Object[] entries = batch.elements();
+            for (int i = 0, n = batch.size(); i < n; ++i) {
+                PocketNodeRecord record = (PocketNodeRecord) entries[i];
+                if (visited.contains(record) || get(record.dimensionId(), record.pos().toLong()) != record) continue;
+                if (availability != null && !availability.isLoaded(record)) continue;
+                if (get(record.dimensionId(), record.pos().toLong()) == record && visited.add(record)) {
+                    activation.tryActivate(record);
+                }
             }
         } finally {
-            retryScratch.clear();
+            batch.clear();
+            retrying = nested;
+            if (!nested) visited.clear();
         }
     }
 
@@ -141,7 +150,7 @@ final class PocketNodePendingIndex {
     void clear() {
         records.clear();
         chunks.clear();
-        retryScratch.clear();
+        if (!retrying) retryScratch.clear();
     }
 
     private void unindex(PocketNodeRecord record, long position) {

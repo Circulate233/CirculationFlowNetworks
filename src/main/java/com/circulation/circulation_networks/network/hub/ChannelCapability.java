@@ -1,5 +1,6 @@
 package com.circulation.circulation_networks.network.hub;
 
+import com.circulation.circulation_networks.api.hub.HubPluginCapability;
 import com.circulation.circulation_networks.items.HubChannelPluginData;
 import org.jetbrains.annotations.NotNull;
 

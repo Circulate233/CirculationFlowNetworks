@@ -11,6 +11,7 @@ public interface IHubChannel {
 
     UUID getChannelId();
 
+    /** Live, read-only identity set of active grids. Valid for the current server session. */
     ReferenceSet<IGrid> getGrids();
 
     String getName();

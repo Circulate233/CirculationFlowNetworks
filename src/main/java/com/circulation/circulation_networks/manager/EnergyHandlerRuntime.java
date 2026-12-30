@@ -1,22 +1,23 @@
 package com.circulation.circulation_networks.manager;
 
+import com.circulation.circulation_networks.api.HandlerBindingPolicy;
+import com.circulation.circulation_networks.api.hub.HubMetadata;
 import com.circulation.circulation_networks.CirculationFlowNetworks;
+import com.circulation.circulation_networks.CFNConfig;
 import com.circulation.circulation_networks.api.EnergyAmount;
-import com.circulation.circulation_networks.api.CFNBlockEntityEx;
+import com.circulation.circulation_networks.api.EnergyNumericType;
 import com.circulation.circulation_networks.api.IEnergyHandler;
-import com.circulation.circulation_networks.network.nodes.HubNode;
+import com.circulation.circulation_networks.energy.handler.FEHandler;
 
 import com.github.bsideup.jabel.Desugar;
-
-import it.unimi.dsi.fastutil.objects.Object2LongMap;
-import it.unimi.dsi.fastutil.objects.Object2LongOpenHashMap;
-import net.minecraft.item.ItemStack;
 
 import net.minecraft.util.math.BlockPos;
 
 import org.jetbrains.annotations.Nullable;
 
+import java.math.BigInteger;
 import java.util.Objects;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Isolates third-party energy capability failures at every manager-owned call site.
@@ -26,9 +27,24 @@ final class EnergyHandlerRuntime {
     private static final long FAILURE_LOG_INTERVAL_EPOCHS = 100L;
     private static final int UNKNOWN_DIMENSION = Integer.MIN_VALUE;
     private static final long UNKNOWN_POSITION = Long.MIN_VALUE;
-    private static final Object2LongMap<FailureKey> lastFailureLogEpochs = new Object2LongOpenHashMap<>();
-    private static long currentEpoch = Long.MIN_VALUE;
+    // Errors are rare and can be reported by any lane. Never let a worker touch a shared fastutil table.
+    private static final ConcurrentHashMap<FailureKey, Long> lastFailureLogEpochs = new ConcurrentHashMap<>();
+    private static volatile long currentEpoch = Long.MIN_VALUE;
     private static long nextBindingGeneration = 1L;
+    // Classify once at binding. A default STATIC handler must not enter the
+    // per-tick work list just because the API gained an optional callback.
+    private static final ClassValue<Boolean> CLEAN_OVERRIDE = new ClassValue<Boolean>() {
+        @Override protected Boolean computeValue(Class<?> type) {
+            try {
+                Class<?> implementation = type.getMethod("isClean").getDeclaringClass();
+                return implementation != IEnergyHandler.class && implementation != FEHandler.class;
+            } catch (ReflectiveOperationException | SecurityException | LinkageError ignored) {
+                // Optional mod signatures can fail reflective resolution. Calling
+                // the interface method is still safe and respects overrides.
+                return true;
+            }
+        }
+    };
 
     private EnergyHandlerRuntime() {
     }
@@ -44,25 +60,9 @@ final class EnergyHandlerRuntime {
         return new FailureContext(dimensionId, packedPosition, bindingGeneration);
     }
 
-    @Nullable
-    static MachineBindingIndex.Binding bindBlockEntity(CFNBlockEntityEx blockEntity,
-                                                         IEnergyHandler handler,
-                                                         @Nullable MappedEnergyHandlerProvider mappedProvider,
-                                                         FailureContext failureContext) {
-        Objects.requireNonNull(failureContext, "failureContext");
+    static void unbind(MachineBindingIndex.Binding binding) {
         try {
-            return MachineBindingIndex.INSTANCE.bindBlockEntity(blockEntity, handler, mappedProvider);
-        } catch (EnergyHandlerNotReadyException exception) {
-            throw exception;
-        } catch (RuntimeException exception) {
-            log(failureContext, handler, "bindBlockEntity", exception);
-            return null;
-        }
-    }
-
-    static void unbindBlockEntity(CFNBlockEntityEx blockEntity) {
-        try {
-            MachineBindingIndex.INSTANCE.unbindBlockEntity(blockEntity);
+            MachineBindingIndex.INSTANCE.unbind(binding);
         } catch (RuntimeException exception) {
             logIndex("unbindBlockEntity", exception);
         }
@@ -99,21 +99,28 @@ final class EnergyHandlerRuntime {
         }
     }
 
-    @Nullable
-    static IEnergyHandler bindItem(ItemStack stack, @Nullable HubNode.HubMetadata hubMetadata) {
+    static boolean unbindItem(IEnergyHandler handler) {
         try {
-            return MachineBindingIndex.INSTANCE.bindItem(stack, hubMetadata);
+            handler.unbindItem();
+            return true;
         } catch (RuntimeException exception) {
-            logIndex("bindItem", exception);
-            return null;
+            log(FailureContext.UNKNOWN, handler, "unbindItem", exception);
+            return false;
         }
     }
 
-    static void unbindItem(IEnergyHandler handler) {
+    static boolean hasCleanCheck(IEnergyHandler handler) {
+        return CLEAN_OVERRIDE.get(handler.getClass());
+    }
+
+    static boolean isClean(IEnergyHandler handler, FailureContext context) {
         try {
-            handler.unbindItem();
-        } catch (RuntimeException exception) {
-            log(FailureContext.UNKNOWN, handler, "unbindItem", exception);
+            return handler.isClean();
+        } catch (RuntimeException failure) {
+            log(context, handler, "isClean", failure);
+            // No work has begun. Isolate this round without touching credits or
+            // permanently changing a tile's scheduling permissions.
+            return true;
         }
     }
 
@@ -125,12 +132,12 @@ final class EnergyHandlerRuntime {
         return policy;
     }
 
-    static IEnergyHandler.EnergyType type(IEnergyHandler handler, @Nullable HubNode.HubMetadata hubMetadata) {
+    static IEnergyHandler.EnergyType type(IEnergyHandler handler, @Nullable HubMetadata hubMetadata) {
         return type(handler, hubMetadata, FailureContext.UNKNOWN);
     }
 
     static IEnergyHandler.EnergyType type(IEnergyHandler handler,
-                                          @Nullable HubNode.HubMetadata hubMetadata,
+                                          @Nullable HubMetadata hubMetadata,
                                           FailureContext context) {
         try {
             IEnergyHandler.EnergyType type = handler.getType(hubMetadata);
@@ -141,45 +148,61 @@ final class EnergyHandlerRuntime {
         }
     }
 
-    static EnergyAmount canExtract(IEnergyHandler handler, @Nullable HubNode.HubMetadata hubMetadata) {
-        return canExtract(handler, hubMetadata, FailureContext.UNKNOWN);
-    }
-
-    static EnergyAmount canExtract(IEnergyHandler handler,
-                                   @Nullable HubNode.HubMetadata hubMetadata,
-                                   FailureContext context) {
+    @Nullable
+    static EnergyNumericType numericType(IEnergyHandler handler, @Nullable HubMetadata metadata, FailureContext context) {
         try {
-            return requireAmount(handler.canExtractValue(hubMetadata), context, handler, "canExtractValue");
-        } catch (RuntimeException exception) {
-            log(context, handler, "canExtractValue", exception);
-            return EnergyAmount.obtain(0L);
+            return Objects.requireNonNull(handler.getNumericType(metadata), "handler.getNumericType()");
+        } catch (RuntimeException failure) {
+            log(context, handler, "getNumericType", failure);
+            return null;
         }
     }
 
-    static EnergyAmount canReceive(IEnergyHandler handler, @Nullable HubNode.HubMetadata hubMetadata) {
-        return canReceive(handler, hubMetadata, FailureContext.UNKNOWN);
+    /** Reads a limit, never a trial transaction. Only the server commits an actual result. */
+    static void sample(IEnergyHandler handler, @Nullable EnergyNumericType type, @Nullable HubMetadata metadata,
+                       boolean extract, EnergyBudget result, long epoch, FailureContext context) {
+        try {
+            if (type == null) {
+                result.initialize(epoch, 0);
+            } else if (!handler.hasReadOnlyLimits()) {
+                result.initializeFallback(epoch, CFNConfig.energyUnknownLimit);
+            } else if (type == EnergyNumericType.BIG) {
+                sampleBig(handler, metadata, extract, result, epoch);
+            } else {
+                long value = type == EnergyNumericType.INT
+                    ? (extract ? handler.canExtractInt(metadata) : handler.canReceiveInt(metadata))
+                    : (extract ? handler.canExtractLong(metadata) : handler.canReceiveLong(metadata));
+                if (value < 0) throw new IllegalStateException("Negative physical budget");
+                result.initialize(epoch, value);
+            }
+        } catch (RuntimeException failure) {
+            log(context, handler, extract ? "canExtract" : "canReceive", failure);
+            result.initialize(epoch, 0);
+        }
     }
 
-    static EnergyAmount canReceive(IEnergyHandler handler,
-                                   @Nullable HubNode.HubMetadata hubMetadata,
-                                   FailureContext context) {
+    private static void sampleBig(IEnergyHandler handler, @Nullable HubMetadata metadata, boolean extract,
+                                  EnergyBudget result, long epoch) {
+        EnergyAmount value = extract ? handler.canExtractBig(metadata) : handler.canReceiveBig(metadata);
         try {
-            return requireAmount(handler.canReceiveValue(hubMetadata), context, handler, "canReceiveValue");
-        } catch (RuntimeException exception) {
-            log(context, handler, "canReceiveValue", exception);
-            return EnergyAmount.obtain(0L);
+            if (value == null || !value.isInitialized() || value.isNegative()) {
+                throw new IllegalStateException("Invalid BIG budget");
+            }
+            result.initialize(epoch, value);
+        } finally {
+            if (value != null) value.recycle();
         }
     }
 
     static boolean canExtract(IEnergyHandler handler,
                               IEnergyHandler receiver,
-                              @Nullable HubNode.HubMetadata hubMetadata) {
+                              @Nullable HubMetadata hubMetadata) {
         return canExtract(handler, receiver, hubMetadata, FailureContext.UNKNOWN);
     }
 
     static boolean canExtract(IEnergyHandler handler,
                               IEnergyHandler receiver,
-                              @Nullable HubNode.HubMetadata hubMetadata,
+                              @Nullable HubMetadata hubMetadata,
                               FailureContext context) {
         try {
             return handler.canExtract(receiver, hubMetadata);
@@ -191,13 +214,13 @@ final class EnergyHandlerRuntime {
 
     static boolean canReceive(IEnergyHandler handler,
                               IEnergyHandler sender,
-                              @Nullable HubNode.HubMetadata hubMetadata) {
+                              @Nullable HubMetadata hubMetadata) {
         return canReceive(handler, sender, hubMetadata, FailureContext.UNKNOWN);
     }
 
     static boolean canReceive(IEnergyHandler handler,
                               IEnergyHandler sender,
-                              @Nullable HubNode.HubMetadata hubMetadata,
+                              @Nullable HubMetadata hubMetadata,
                               FailureContext context) {
         try {
             return handler.canReceive(sender, hubMetadata);
@@ -207,70 +230,71 @@ final class EnergyHandlerRuntime {
         }
     }
 
-    static EnergyAmount extract(IEnergyHandler handler,
-                                EnergyAmount maximum,
-                                @Nullable HubNode.HubMetadata hubMetadata) {
-        return extract(handler, maximum, hubMetadata, FailureContext.UNKNOWN);
-    }
-
-    static EnergyAmount extract(IEnergyHandler handler,
-                                EnergyAmount maximum,
-                                @Nullable HubNode.HubMetadata hubMetadata,
-                                FailureContext context) {
+    /**
+     * Each endpoint is dispatched independently. A BIG peer never widens a primitive handler call.
+     * Preserve over-reported amounts for deferred rollback. A result that cannot be represented returns -1.
+     */
+    static long transfer(IEnergyHandler handler, @Nullable EnergyNumericType type, @Nullable HubMetadata metadata,
+                         boolean extract, long maximum, FailureContext context) {
+        if (maximum <= 0 || type == null) return 0;
         try {
-            return requireAmount(handler.extractEnergy(maximum, hubMetadata), context, handler, "extractEnergy");
-        } catch (RuntimeException exception) {
-            log(context, handler, "extractEnergy", exception);
-            return EnergyAmount.obtain(0L);
+            if (type == EnergyNumericType.INT) {
+                int limit = (int) Math.min(maximum, Integer.MAX_VALUE);
+                return extract ? handler.extractInt(limit, metadata) : handler.receiveInt(limit, metadata);
+            }
+            if (type == EnergyNumericType.LONG) {
+                return extract ? handler.extractLong(maximum, metadata) : handler.receiveLong(maximum, metadata);
+            }
+            return transferBigWithinLong(handler, metadata, extract, maximum, context);
+        } catch (RuntimeException failure) {
+            log(context, handler, extract ? "extract" : "receive", failure);
+            return 0;
         }
     }
 
-    static EnergyAmount receive(IEnergyHandler handler,
-                                EnergyAmount maximum,
-                                @Nullable HubNode.HubMetadata hubMetadata) {
-        return receive(handler, maximum, hubMetadata, FailureContext.UNKNOWN);
-    }
-
-    static EnergyAmount receive(IEnergyHandler handler,
-                                EnergyAmount maximum,
-                                @Nullable HubNode.HubMetadata hubMetadata,
-                                FailureContext context) {
+    // Keep the borrowed BIG inputs and their cleanup out of the primitive dispatch path.
+    private static long transferBigWithinLong(IEnergyHandler handler, @Nullable HubMetadata metadata,
+                                              boolean extract, long maximum, FailureContext context) {
+        EnergyAmount limit = EnergyAmount.obtain(maximum);
+        EnergyAmount result = null;
         try {
-            return requireAmount(handler.receiveEnergy(maximum, hubMetadata), context, handler, "receiveEnergy");
-        } catch (RuntimeException exception) {
-            log(context, handler, "receiveEnergy", exception);
-            return EnergyAmount.obtain(0L);
+            result = extract ? handler.extractBig(limit, metadata) : handler.receiveBig(limit, metadata);
+            if (result == null || !result.isInitialized()) return -1;
+            if (result.fitsLong()) return result.asLongExact();
+            if (!extract && result.isPositive() && handler instanceof DeferredReceiveCommit deferred) {
+                try {
+                    deferred.rollbackPendingReceive(result);
+                } catch (RuntimeException failure) {
+                    logContractViolation(handler, "rollbackPendingReceive", context, failure);
+                }
+            }
+            return -1;
+        } finally {
+            if (result != null && result != limit) result.recycle();
+            limit.recycle();
         }
     }
 
-    static HandlerBindingPolicy bindingPolicy(MachineBindingIndex.Binding binding) {
-        return binding.policy();
-    }
-
-    @Nullable
-    static MachineTransferAccount account(MachineBindingIndex.Binding binding,
-                                          IEnergyHandler directHandler,
-                                          FailureContext context) {
-        if (!binding.isActive()) {
-            return null;
+    static BigInteger transferLarge(IEnergyHandler handler, @Nullable EnergyNumericType type,
+                                    @Nullable HubMetadata metadata, boolean extract, BigInteger maximum,
+                                    FailureContext context) {
+        if (type != EnergyNumericType.BIG || maximum.bitLength() <= 63) {
+            long limit = maximum.bitLength() <= 63 ? maximum.longValue() : Long.MAX_VALUE;
+            long result = transfer(handler, type, metadata, extract, limit, context);
+            return BigInteger.valueOf(result);
         }
+        EnergyAmount limit = EnergyAmount.obtain(maximum);
+        EnergyAmount result = null;
         try {
-            return binding.account();
-        } catch (RuntimeException exception) {
-            log(context, directHandler, "transferAccount", exception);
-            return null;
+            result = extract ? handler.extractBig(limit, metadata) : handler.receiveBig(limit, metadata);
+            return result != null && result.isInitialized() ? result.asBigInteger() : BigInteger.valueOf(-1);
+        } catch (RuntimeException failure) {
+            log(context, handler, extract ? "extractBig" : "receiveBig", failure);
+            return BigInteger.ZERO;
+        } finally {
+            if (result != null && result != limit) result.recycle();
+            limit.recycle();
         }
-    }
-
-    private static EnergyAmount requireAmount(@Nullable EnergyAmount amount,
-                                              FailureContext context,
-                                              IEnergyHandler handler,
-                                              String operation) {
-        if (amount != null) {
-            return amount;
-        }
-        log(context, handler, operation, new IllegalStateException("Energy handler returned null"));
-        return EnergyAmount.obtain(0L);
     }
 
     private static void log(FailureContext context,
@@ -316,13 +340,11 @@ final class EnergyHandlerRuntime {
         long epoch = currentEpoch;
         FailureKey key = new FailureKey(context.dimensionId, context.packedPosition,
             handler == null ? 0 : System.identityHashCode(handler), operation, context.bindingGeneration);
-        long lastEpoch = lastFailureLogEpochs.getLong(key);
-        if (lastEpoch != Long.MIN_VALUE && epoch != Long.MIN_VALUE
-            && epoch >= lastEpoch && epoch - lastEpoch < FAILURE_LOG_INTERVAL_EPOCHS) {
-            return false;
-        }
-        lastFailureLogEpochs.put(key, epoch);
-        return true;
+        Long last = lastFailureLogEpochs.putIfAbsent(key, epoch);
+        if (last == null) return true;
+        if (last != Long.MIN_VALUE && epoch != Long.MIN_VALUE
+            && epoch >= last && epoch - last < FAILURE_LOG_INTERVAL_EPOCHS) return false;
+        return lastFailureLogEpochs.replace(key, last, epoch);
     }
 
     private static void pruneFailureLogEpochs(long epoch) {
@@ -337,7 +359,7 @@ final class EnergyHandlerRuntime {
 
         private final int dimensionId;
         private final long packedPosition;
-        private final long bindingGeneration;
+        final long bindingGeneration;
 
         private FailureContext(int dimensionId, long packedPosition, long bindingGeneration) {
             this.dimensionId = dimensionId;

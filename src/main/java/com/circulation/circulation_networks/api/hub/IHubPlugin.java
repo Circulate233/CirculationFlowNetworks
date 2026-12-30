@@ -1,6 +1,5 @@
 package com.circulation.circulation_networks.api.hub;
 
-import com.circulation.circulation_networks.network.hub.HubPluginCapability;
 
 import net.minecraft.util.ResourceLocation;
 

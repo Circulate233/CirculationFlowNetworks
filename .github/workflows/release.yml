@@ -37,15 +37,23 @@ jobs:
       - name: Resolve release metadata
         run: |
           mod_id=$(grep -E '^mod_id' gradle.properties | cut -d'=' -f2 | tr -d ' ')
-          if [[ ! "${GITHUB_REF_NAME}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-1\.12\.2$ ]]; then
-            echo "::error::Expected a v<major>.<minor>.<patch>-1.12.2 release tag."
+          if [[ ! "${GITHUB_REF_NAME}" =~ ^v([0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta)(\.[0-9]+)?)?)-1\.12\.2$ ]]; then
+            echo "::error::Expected v<major>.<minor>.<patch>[-alpha[.N]|-beta[.N]]-1.12.2"
             exit 1
           fi
+          expected_version="${BASH_REMATCH[1]}"
+          release_type="${BASH_REMATCH[3]:-release}"
           mod_version=$(bash ./gradlew -q printModVersion -Dorg.gradle.java.installations.fromEnv="${JDK_ENV}")
+
+          if [[ "${mod_version}" != "${expected_version}" ]]; then
+            echo "::error::Gradle resolved ${mod_version}, expected ${expected_version}."
+            exit 1
+          fi
 
           {
             echo "MOD_ID=${mod_id}"
             echo "MOD_VERSION=${mod_version}"
+            echo "RELEASE_TYPE=${release_type}"
           } >> "$GITHUB_ENV"
 
       - name: Make Gradle wrapper executable
@@ -63,16 +71,36 @@ jobs:
           fi
           ls -l "${jar}"
 
+      - name: Resolve custom changelog
+        id: changelog
+        run: |
+          tag_file="changelogs/${GITHUB_REF_NAME}.md"
+          if [[ -f "${tag_file}" ]]; then
+            echo "path=${tag_file}" >> "$GITHUB_OUTPUT"
+          elif [[ -f CHANGELOG.md ]]; then
+            echo "path=CHANGELOG.md" >> "$GITHUB_OUTPUT"
+          else
+            echo "path=" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          generate_release_notes: true
+          prerelease: ${{ env.RELEASE_TYPE != 'release' }}
+          body_path: ${{ steps.changelog.outputs.path }}
+          generate_release_notes: ${{ steps.changelog.outputs.path == '' }}
           files: build/libs/${{ env.MOD_ID }}-${{ env.VERSION }}-${{ env.MOD_VERSION }}.jar
 
       - name: Write CurseForge changelog
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release view "${GITHUB_REF_NAME}" --json body --jq .body > "${RUNNER_TEMP}/curseforge-changelog.md"
+          CUSTOM_CHANGELOG: ${{ steps.changelog.outputs.path }}
+        run: |
+          if [[ -n "${CUSTOM_CHANGELOG}" ]]; then
+            cp -- "${CUSTOM_CHANGELOG}" "${RUNNER_TEMP}/curseforge-changelog.md"
+          else
+            gh release view "${GITHUB_REF_NAME}" --json body --jq .body > "${RUNNER_TEMP}/curseforge-changelog.md"
+          fi
 
       - name: Publish to CurseForge
         if: env.CURSEFORGE_TOKEN != ''

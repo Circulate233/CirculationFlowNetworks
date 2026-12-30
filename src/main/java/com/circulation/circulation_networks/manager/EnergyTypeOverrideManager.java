@@ -4,23 +4,19 @@ import com.circulation.circulation_networks.CirculationFlowNetworks;
 import com.circulation.circulation_networks.api.IEnergyHandler;
 import com.circulation.circulation_networks.events.BlockEntityLifeCycleEvent;
 import com.circulation.circulation_networks.packets.ConfigOverrideRendering;
-import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 
 import net.minecraft.entity.player.EntityPlayerMP;
-import net.minecraft.nbt.CompressedStreamTools;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.nbt.NBTTagList;
 import net.minecraft.util.math.BlockPos;
-import net.minecraft.world.World;
 import net.minecraftforge.common.util.Constants;
 
 import net.minecraft.server.MinecraftServer;
 import org.jetbrains.annotations.Nullable;
 import java.io.File;
-import java.io.IOException;
 
 public final class EnergyTypeOverrideManager {
 
@@ -28,16 +24,16 @@ public final class EnergyTypeOverrideManager {
 
     private static volatile EnergyTypeOverrideManager INSTANCE;
 
-    private final Int2ObjectMap<Long2ObjectMap<IEnergyHandler.EnergyType>> overrides = new Int2ObjectOpenHashMap<>();
-    private boolean m;
+    private final Int2ObjectOpenHashMap<Long2ObjectOpenHashMap<IEnergyHandler.EnergyType>> overrides = new Int2ObjectOpenHashMap<>();
 
     private EnergyTypeOverrideManager() {
     }
 
     @Nullable
     public static EnergyTypeOverrideManager get() {
+        MinecraftServer server = CirculationFlowNetworks.server;
+        if (server == null || !server.isCallingFromMinecraftThread()) return null;
         if (INSTANCE != null) return INSTANCE;
-        if (!NetworkManager.isServerAvailable()) return null;
         INSTANCE = new EnergyTypeOverrideManager();
         INSTANCE.loadFromFile();
         return INSTANCE;
@@ -69,12 +65,11 @@ public final class EnergyTypeOverrideManager {
 
     public void clearOverride(int dim, BlockPos pos) {
         var dimMap = overrides.get(dim);
-        IEnergyHandler.EnergyType oldType = null;
+        if (dimMap == null) return;
         long packedPos = pos.toLong();
-        if (dimMap != null) {
-            oldType = dimMap.remove(packedPos);
-            if (dimMap.isEmpty()) overrides.remove(dim);
-        }
+        IEnergyHandler.EnergyType oldType = dimMap.remove(packedPos);
+        if (oldType == null) return;
+        if (dimMap.isEmpty()) overrides.remove(dim);
         MachineBindingIndex.INSTANCE.onEnergyTypeOverrideChanged(dim, packedPos, oldType, null);
         markDirty();
     }
@@ -87,7 +82,6 @@ public final class EnergyTypeOverrideManager {
     }
 
     public void markDirty() {
-        m = true;
         DatPersistenceScheduler.INSTANCE.markDirty(DatPersistenceScheduler.Target.ENERGY_TYPE_OVERRIDE);
     }
 
@@ -134,7 +128,7 @@ public final class EnergyTypeOverrideManager {
         }
 
         try {
-            NBTTagCompound nbt = CompressedStreamTools.read(saveFile);
+            NBTTagCompound nbt = DatFileStore.read(saveFile, "energy type overrides");
             if (nbt == null) {
                 CirculationFlowNetworks.LOGGER.warn("Energy type override file {} contains no data", saveFile.getAbsolutePath());
                 MachineBindingIndex.INSTANCE.onEnergyTypeOverridesLoaded(this);
@@ -147,7 +141,7 @@ public final class EnergyTypeOverrideManager {
                 NBTTagCompound dimTag = dims.getCompoundTagAt(i);
                 int dim = dimTag.getInteger("dim");
                 NBTTagList entries = dimTag.getTagList("entries", Constants.NBT.TAG_COMPOUND);
-                Long2ObjectMap<IEnergyHandler.EnergyType> dimMap = new Long2ObjectOpenHashMap<>();
+                var dimMap = new Long2ObjectOpenHashMap<IEnergyHandler.EnergyType>();
                 for (int j = 0; j < entries.tagCount(); j++) {
                     NBTTagCompound entry = entries.getCompoundTagAt(j);
                     long pos = entry.getLong("pos");
@@ -158,14 +152,17 @@ public final class EnergyTypeOverrideManager {
                 }
                 if (!dimMap.isEmpty()) overrides.put(dim, dimMap);
             }
-        } catch (IOException exception) {
+        } catch (RuntimeException exception) {
             CirculationFlowNetworks.LOGGER.error("Failed to load energy type overrides from {}", saveFile.getAbsolutePath(), exception);
         }
         MachineBindingIndex.INSTANCE.onEnergyTypeOverridesLoaded(this);
     }
 
     private boolean saveToFile() {
-        if (overrides.isEmpty() && !m) {
+        DatPersistenceScheduler saves = DatPersistenceScheduler.INSTANCE;
+        DatPersistenceScheduler.Target target = DatPersistenceScheduler.Target.ENERGY_TYPE_OVERRIDE;
+        long revision = saves.revision(target);
+        if (overrides.isEmpty() && !saves.dirty(target)) {
             return true;
         }
 
@@ -173,11 +170,15 @@ public final class EnergyTypeOverrideManager {
         NBTTagCompound nbt = new NBTTagCompound();
 
         NBTTagList dims = new NBTTagList();
-        for (var dimEntry : overrides.int2ObjectEntrySet()) {
+        var dimensions = overrides.int2ObjectEntrySet().fastIterator();
+        while (dimensions.hasNext()) {
+            var dimEntry = dimensions.next();
             NBTTagCompound dimTag = new NBTTagCompound();
             dimTag.setInteger("dim", dimEntry.getIntKey());
             NBTTagList entries = new NBTTagList();
-            for (var posEntry : dimEntry.getValue().long2ObjectEntrySet()) {
+            var positions = dimEntry.getValue().long2ObjectEntrySet().fastIterator();
+            while (positions.hasNext()) {
+                var posEntry = positions.next();
                 NBTTagCompound entry = new NBTTagCompound();
                 entry.setLong("pos", posEntry.getLongKey());
                 entry.setInteger("type", posEntry.getValue().ordinal());
@@ -188,11 +189,8 @@ public final class EnergyTypeOverrideManager {
         }
         nbt.setTag("overrides", dims);
 
-        if (NetworkManager.tryWriteCompressedNbt(nbt, saveFile, "energy type override save")) {
-            m = false;
-            return true;
-        }
-        return false;
+        saves.save(target, revision, saveFile, nbt);
+        return true;
     }
 
 }

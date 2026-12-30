@@ -6,7 +6,7 @@ import com.circulation.circulation_networks.items.HubChannelPluginData;
 import com.circulation.circulation_networks.manager.ChargingManager;
 import com.circulation.circulation_networks.manager.HubChannelManager;
 import com.circulation.circulation_networks.network.hub.HubCapabilitys;
-import com.circulation.circulation_networks.network.hub.HubPluginCapability;
+import com.circulation.circulation_networks.api.hub.HubPluginCapability;
 
 import net.minecraft.item.ItemStack;
 import org.jetbrains.annotations.Nullable;

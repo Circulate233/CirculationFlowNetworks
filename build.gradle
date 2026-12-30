@@ -9,6 +9,10 @@ apply from: 'gradle/git-version.gradle'
 apply from: 'gradle/native-common.gradle'
 java.toolchain.languageVersion = JavaLanguageVersion.of(16)
 java.toolchain.vendor = JvmVendorSpec.AZUL
+// MCPForge 2.0.185 resolves the IDE environment before downloadAssets runs on first import.
+def firstIdeaSync = providers.systemProperty('idea.sync.active').map { it.toBoolean() }.getOrElse(false) &&
+    !layout.buildDirectory.file('moddev/minecraft_assets.properties').get().asFile.isFile()
+def defaultAssets = new File(gradle.gradleUserHomeDir, 'caches/neoformruntime/assets')
 mcpForge {
     accessTransformers.from('src/main/resources/circulation_networks_at.cfg')
     mixinProvider 'zone.rong:mixinbooter:10.2'
@@ -17,7 +21,17 @@ mcpForge {
         mcpMappings = 'de.oceanlabs.mcp:mcp_stable:39-1.12@zip'
     }
     runs {
-        configureEach { systemProperty 'fml.coreMods.load', 'com.circulation.circulation_networks.mixins.EarlyMixinLoader' }
+        configureEach {
+            systemProperty 'fml.coreMods.load', 'com.circulation.circulation_networks.mixins.EarlyMixinLoader'
+            // The dev launcher scans coremods alphabetically. Load MixinBooter's manifest tweaker
+            // before an integration initializes a second copy of Mixin through LaunchClassLoader.
+            programArgument '--tweakClass'
+            programArgument 'org.spongepowered.asm.launch.MixinTweaker'
+            if (firstIdeaSync) {
+                environment 'assetIndex', '1.12'
+                environment 'assetDirectory', defaultAssets.absolutePath
+            }
+        }
         client { client() }
         server { server(); programArgument 'nogui' }
     }
@@ -33,6 +47,10 @@ dependencies {
     // Keep ordinary and remapped runtime resolution on the same MixinBooter version.
     api('zone.rong:mixinbooter:10.2') { transitive = false }
     modApi('zone.rong:mixinbooter:10.2') { transitive = false }
+    // MCPForge puts the annotation processor's refmap in the jar, outside the loose classes path.
+    runtimeOnly files(layout.buildDirectory.dir('mixin'))
+    // Bootstrap and the charging tests need the vanilla recipe data from client-extra.
+    testRuntimeOnly files(tasks.named('createMinecraftArtifacts').flatMap { it.resourcesArtifact })
     annotationProcessor('zone.rong:mixinbooter:10.2') { transitive = false }
     annotationProcessor 'org.ow2.asm:asm-debug-all:5.2'
     annotationProcessor 'com.google.guava:guava:32.1.2-jre'
@@ -41,10 +59,71 @@ dependencies {
 apply from: 'dependencies.gradle'
 tasks.withType(JavaCompile).configureEach { sourceCompatibility = '17'; options.release = 8 }
 compileTestJava { sourceCompatibility = '8'; targetCompatibility = '8' }
-// MCPForge adds game classes to the main source set. Unit tests exercise those classes too.
+// Tests and benchmarks use the game classes and FastUtil 7.1.0 from MCPForge, with no test-only override.
 sourceSets.test.compileClasspath += sourceSets.main.compileClasspath
 sourceSets.test.runtimeClasspath += sourceSets.main.compileClasspath
 test { javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(8); vendor = JvmVendorSpec.AZUL } }
+tasks.register('verifyEnergyMixins', JavaExec) {
+    group = 'verification'
+    description = 'Apply server mixins to the Forge 1.12.2 game classes without opening a world.'
+    dependsOn testClasses, 'prepareServerRun'
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(8); vendor = JvmVendorSpec.AZUL }
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'net.minecraft.launchwrapper.Launch'
+    workingDir = layout.buildDirectory.dir('test-work').get().asFile
+    systemProperty 'java.awt.headless', 'true'
+    systemProperty 'mixin.debug.countInjections', 'true'
+    def serverArgs = layout.buildDirectory.file('moddev/serverRunVmArgs.txt')
+    inputs.file(serverArgs)
+    doFirst {
+        workingDir.mkdirs()
+        def props = new Properties()
+        serverArgs.get().asFile.withReader('UTF-8') { props.load(it) }
+        props.each { k, v -> if (k.startsWith('-D')) systemProperty(k.substring(2), v) }
+    }
+    args '--tweakClass', 'com.circulation.circulation_networks.handlers.EnergyMixinProbe',
+        '--tweakClass', 'net.minecraftforge.fml.common.launcher.FMLServerTweaker',
+        '--tweakClass', 'org.spongepowered.asm.launch.MixinTweaker'
+}
+tasks.register('energyBenchmark', JavaExec) {
+    group = 'verification'
+    description = 'Measure the 1.12.2 channel scheduler using synthetic machines.'
+    dependsOn testClasses
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(8); vendor = JvmVendorSpec.AZUL }
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.circulation.circulation_networks.manager.EnergyBenchmark'
+    // Compare two frozen implementations with the same fixture and classpath.
+    // This is local to the benchmark. Tests and published artifacts always use the project.
+    def candidate = providers.gradleProperty('energyBenchmarkCandidate')
+    if (candidate.isPresent()) {
+        def archive = file(candidate.get())
+        if (!archive.isFile()) throw new GradleException("Missing energy benchmark candidate: ${archive}")
+        classpath = files(archive) + classpath
+        systemProperty 'cfn.benchmark.candidate', archive.absolutePath
+    }
+    def reference = providers.gradleProperty('energyBenchmarkReference')
+    if (reference.isPresent()) {
+        def archive = file(reference.get())
+        if (!archive.isFile()) throw new GradleException("Missing energy benchmark reference: ${archive}")
+        systemProperty 'cfn.benchmark.reference', archive.absolutePath
+    }
+    def jitLog = providers.gradleProperty('energyBenchmarkJitLog')
+    if (jitLog.isPresent()) {
+        if (!(jitLog.get() ==~ /[A-Za-z0-9_-]+/)) throw new GradleException('Expected a short JIT log name')
+        def log = layout.buildDirectory.file("energy-jit-${jitLog.get()}.xml").get().asFile
+        jvmArgs '-XX:+UnlockDiagnosticVMOptions', '-XX:+LogCompilation', "-XX:LogFile=${log.absolutePath}"
+    }
+    workingDir = layout.buildDirectory.get().asFile
+    def fixedHeap = providers.gradleProperty('energyBenchmarkHeapMiB').map { it.toInteger() + 'm' }
+    minHeapSize = fixedHeap.getOrElse('1G')
+    maxHeapSize = fixedHeap.getOrElse('2G')
+    def processors = providers.gradleProperty('energyBenchmarkProcessors')
+    if (processors.isPresent()) jvmArgs "-XX:ActiveProcessorCount=${processors.get().toInteger()}"
+    def nursery = providers.gradleProperty('energyBenchmarkYoungMiB')
+    if (nursery.isPresent()) jvmArgs "-Xmn${nursery.get().toInteger()}m"
+    def gcThreads = providers.gradleProperty('energyBenchmarkGcThreads')
+    if (gcThreads.isPresent()) jvmArgs "-XX:ParallelGCThreads=${gcThreads.get().toInteger()}"
+}
 processResources { rename '(.+_at.cfg)', 'META-INF/$1' }
 jar {
     archiveClassifier = 'dev'

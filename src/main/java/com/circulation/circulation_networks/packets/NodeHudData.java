@@ -3,7 +3,7 @@ package com.circulation.circulation_networks.packets;
 import com.circulation.circulation_networks.handlers.NodeHudRenderingHandler;
 import com.circulation.circulation_networks.utils.Packet;
 import io.netty.buffer.ByteBuf;
-import net.minecraft.client.Minecraft;
+import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.util.math.BlockPos;
 import net.minecraftforge.fml.common.network.ByteBufUtils;
 import net.minecraftforge.fml.common.network.simpleimpl.IMessage;
@@ -53,14 +53,16 @@ public final class NodeHudData implements Packet<NodeHudData> {
 
     @Override
     public @Nullable IMessage onMessage(NodeHudData message, MessageContext ctx) {
-        Minecraft.getMinecraft().addScheduledTask(() -> NodeHudRenderingHandler.INSTANCE.updateData(
-            message.posLong,
-            message.displayName,
-            message.input,
-            message.output,
-            message.interactionTimeMicros,
-            message.nodeCount
-        ));
+        PacketTasks.client(ctx, player -> Client.apply(message, player));
         return null;
+    }
+
+    private static final class Client {
+        static void apply(NodeHudData message, EntityPlayer player) {
+            BlockPos pos = BlockPos.fromLong(message.posLong);
+            if (!PacketTasks.isNear(player, pos, 64 * 64)) return;
+            NodeHudRenderingHandler.INSTANCE.updateData(message.posLong, message.displayName, message.input,
+                message.output, message.interactionTimeMicros, message.nodeCount);
+        }
     }
 }

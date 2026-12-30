@@ -1,9 +1,7 @@
 package com.circulation.circulation_networks.api;
 
-import com.circulation.circulation_networks.manager.HandlerBindingPolicy;
-import com.circulation.circulation_networks.manager.HandlerInvalidationSink;
+import com.circulation.circulation_networks.api.hub.HubMetadata;
 import com.circulation.circulation_networks.registry.RegistryEnergyHandler;
-import com.circulation.circulation_networks.network.nodes.HubNode;
 
 import net.minecraft.item.ItemStack;
 import net.minecraft.tileentity.TileEntity;
@@ -21,13 +19,22 @@ public interface IEnergyHandler {
      * @param hubMetadata optional hub configuration visible to the handler
      * @return a bound handler, or {@code null} when no manager accepts the stack
      */
-    static @Nullable IEnergyHandler release(ItemStack stack, @Nullable HubNode.HubMetadata hubMetadata) {
+    static @Nullable IEnergyHandler release(ItemStack stack, @Nullable HubMetadata hubMetadata) {
         if (stack == null || stack.isEmpty()) return null;
         var m = RegistryEnergyHandler.getEnergyManager(stack);
         if (m == null) return null;
-        var t = m.newItemInstance();
-        t.bindItem(stack, hubMetadata);
-        return t;
+        var handler = m.newItemInstance();
+        try {
+            handler.bindItem(stack, hubMetadata);
+            return handler;
+        } catch (RuntimeException | Error failure) {
+            try {
+                handler.unbindItem();
+            } catch (RuntimeException | Error cleanup) {
+                if (cleanup != failure) failure.addSuppressed(cleanup);
+            }
+            throw failure;
+        }
     }
 
     /**
@@ -48,6 +55,33 @@ public interface IEnergyHandler {
      */
 
     void bindBlockEntity(TileEntity blockEntity, HandlerInvalidationSink invalidationSink);
+
+    /**
+     * Opts this handler out of the current round. Return true only when every
+     * direction and every hub using this binding can be skipped. The handler
+     * owns the flag and must clear it when work becomes possible again.
+     * This read must be safe on the handler's preparation thread. It must not
+     * attempt a transaction, including a simulated one.
+     *
+     * <p>Checked before beginServerTick (also for STATIC handlers) or just
+     * after bindItem. A clean machine keeps its binding, priority and credits,
+     * receives no begin/end pair and is eligible to be checked next tick.
+     * A mapped endpoint affects only its own routes. A shared backend affects
+     * all its endpoints. Invalidation and resource cleanup still run.</p>
+     */
+    default boolean isClean() { return false; }
+
+    /**
+     * Optional timing for physical backends that need live capacity to answer
+     * {@link #isClean()}. Structural refresh runs first. The scheduler checks
+     * once on first use, including prefetch, before asking for a numeric type.
+     * It preserves matching end callbacks and can replay already withdrawn
+     * energy without polling the source. Mapped endpoints and item bindings
+     * always use the normal early check.
+     */
+    interface OnDemandCleanCheck extends IEnergyHandler {
+        @Override boolean isClean();
+    }
 
     /**
      * Starts one server-tick interaction window for a bound block entity.
@@ -80,70 +114,83 @@ public interface IEnergyHandler {
      * @param itemStack bound item stack
      * @param hubMetadata optional hub configuration
      */
-    void bindItem(ItemStack itemStack, @Nullable HubNode.HubMetadata hubMetadata);
+    void bindItem(ItemStack itemStack, @Nullable HubMetadata hubMetadata);
 
     /**
-     * Releases the item-stack binding created by {@link #bindItem(ItemStack, HubNode.HubMetadata)}.
+     * Releases the item-stack binding created by {@link #bindItem(ItemStack, HubMetadata)}.
      */
     void unbindItem();
 
     /**
-     * Inserts energy into the currently bound endpoint.
-     * A handler may accept less than {@code maxReceive}, including zero even
-     * after reporting a positive receive budget. With
-     * {@link HandlerBindingPolicy.PairMatching#NONE}, a zero result rejects
-     * the physical account only for the current machine-transfer invocation;
-     * it does not consume the sampled receive budget and may be retried by a
-     * later invocation.
-     *
-     * @param maxReceive upper bound requested by the transfer algorithm
-     * @param hubMetadata optional grid-specific hub configuration
-     * @return actual accepted amount; never {@code null}
+     * Selects a lossless range for this endpoint and metadata for one tick. The scheduler
+     * only calls the corresponding family of numeric methods. All budgets and results
+     * must be nonnegative. Actual transfers may return less than requested, including
+     * zero, and must never exceed the supplied maximum. Positive amounts consume
+     * the remaining budget. A real zero closes this direction for the current tick.
+     * Unaccepted energy stays with the source account.
      */
-    EnergyAmount receiveEnergy(EnergyAmount maxReceive, @Nullable HubNode.HubMetadata hubMetadata);
+    EnergyNumericType getNumericType(@Nullable HubMetadata hubMetadata);
 
     /**
-     * Extracts energy from the currently bound endpoint.
-     *
-     * @param maxExtract upper bound requested by the transfer algorithm
-     * @param hubMetadata optional grid-specific hub configuration
-     * @return actual extracted amount; never {@code null}
+     * True only if the numeric canExtract/canReceive methods read capacity or a rate
+     * limit without trial transactions. Their results are upper bounds for this tick,
+     * never promises of delivery. The scheduler never calls those methods on a handler
+     * that leaves this false. It uses a bounded real request instead. This is independent
+     * of the server's permission to prepare a tile on a worker.
      */
-    EnergyAmount extractEnergy(EnergyAmount maxExtract, @Nullable HubNode.HubMetadata hubMetadata);
+    default boolean hasReadOnlyLimits() { return false; }
 
     /**
-     * Samples the endpoint's extraction budget for the active transfer epoch.
-     *
-     * @param hubMetadata optional grid-specific hub configuration
-     * @return extractable amount; never {@code null}
+     * Confirms an outstanding input limit for the shortage overlay. Called on the
+     * server after settlement, at most once per observed physical account and tick,
+     * only for a positive remaining read-only limit. The result affects warnings
+     * alone. Return false for a fallback limit or demand already filled elsewhere.
+     * This check must never perform a transfer, including a simulated one.
      */
-    EnergyAmount canExtractValue(@Nullable HubNode.HubMetadata hubMetadata);
+    default boolean hasUnmetReceiveDemand() { return true; }
+
+    int canExtractInt(@Nullable HubMetadata hubMetadata);
+
+    int canReceiveInt(@Nullable HubMetadata hubMetadata);
+
+    int extractInt(int maximum, @Nullable HubMetadata hubMetadata);
+
+    int receiveInt(int maximum, @Nullable HubMetadata hubMetadata);
+
+    long canExtractLong(@Nullable HubMetadata hubMetadata);
+
+    long canReceiveLong(@Nullable HubMetadata hubMetadata);
+
+    long extractLong(long maximum, @Nullable HubMetadata hubMetadata);
+
+    long receiveLong(long maximum, @Nullable HubMetadata hubMetadata);
+
+    /** BIG results belong to the caller. The handler must not retain, recycle or mutate a maximum. */
+    EnergyAmount canExtractBig(@Nullable HubMetadata hubMetadata);
+
+    EnergyAmount canReceiveBig(@Nullable HubMetadata hubMetadata);
+
+    EnergyAmount extractBig(EnergyAmount maximum, @Nullable HubMetadata hubMetadata);
+
+    EnergyAmount receiveBig(EnergyAmount maximum, @Nullable HubMetadata hubMetadata);
 
     /**
-     * Samples the endpoint's receive budget for the active transfer epoch.
-     *
-     * @param hubMetadata optional grid-specific hub configuration
-     * @return receivable amount; never {@code null}
-     */
-    EnergyAmount canReceiveValue(@Nullable HubNode.HubMetadata hubMetadata);
-
-    /**
-     * Checks sender-side compatibility with a prospective receiver.
+     * Checks sender-side compatibility without simulating a transfer.
      *
      * @param receiveHandler prospective receiving backend
      * @param hubMetadata optional sender-grid hub configuration
      * @return whether this endpoint permits the pair
      */
-    boolean canExtract(IEnergyHandler receiveHandler, @Nullable HubNode.HubMetadata hubMetadata);
+    boolean canExtract(IEnergyHandler receiveHandler, @Nullable HubMetadata hubMetadata);
 
     /**
-     * Checks receiver-side compatibility with a prospective sender.
+     * Checks receiver-side compatibility without simulating a transfer.
      *
      * @param sendHandler prospective sending backend
      * @param hubMetadata optional receiver-grid hub configuration
      * @return whether this endpoint permits the pair
      */
-    boolean canReceive(IEnergyHandler sendHandler, @Nullable HubNode.HubMetadata hubMetadata);
+    boolean canReceive(IEnergyHandler sendHandler, @Nullable HubMetadata hubMetadata);
 
     /**
      * Resolves the endpoint's current transfer role.
@@ -151,7 +198,7 @@ public interface IEnergyHandler {
      * @param hubMetadata optional grid-specific hub configuration
      * @return current transfer role; never {@code null}
      */
-    EnergyType getType(@Nullable HubNode.HubMetadata hubMetadata);
+    EnergyType getType(@Nullable HubMetadata hubMetadata);
 
     /** Transfer roles exposed to the routing indexes. */
     enum EnergyType {

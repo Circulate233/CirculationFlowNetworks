@@ -1,14 +1,16 @@
 package com.circulation.circulation_networks.energy.handler;
 
+import com.circulation.circulation_networks.CFNConfig;
+
+import com.circulation.circulation_networks.api.hub.HubMetadata;
 import com.circulation.circulation_networks.CirculationFlowNetworks;
 import com.circulation.circulation_networks.api.EnergyAmount;
-import com.circulation.circulation_networks.api.EnergyAmounts;
+import com.circulation.circulation_networks.api.EnergyNumericType;
 import com.circulation.circulation_networks.api.HandlerTickResult;
 import com.circulation.circulation_networks.api.IEnergyHandler;
-import com.circulation.circulation_networks.manager.HandlerBindingPolicy;
-import com.circulation.circulation_networks.manager.HandlerInvalidationSink;
+import com.circulation.circulation_networks.api.HandlerBindingPolicy;
+import com.circulation.circulation_networks.api.HandlerInvalidationSink;
 import com.circulation.circulation_networks.manager.EnergyHandlerNotReadyException;
-import com.circulation.circulation_networks.network.nodes.HubNode;
 import com.circulation.circulation_networks.utils.EnergyAmountConversionUtils;
 import com.github.bsideup.jabel.Desugar;
 import mekanism.api.energy.IEnergizedItem;
@@ -32,7 +34,7 @@ import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.util.Objects;
 
-public class MEKHandler implements IEnergyHandler {
+public class MEKHandler implements IEnergyHandler.OnDemandCleanCheck {
 
     private static final HandlerBindingPolicy BINDING_POLICY = HandlerBindingPolicy.of(
         HandlerBindingPolicy.TickLifecycle.BEGIN_TICK,
@@ -53,43 +55,43 @@ public class MEKHandler implements IEnergyHandler {
     private static final double MAX_FE = Double.MAX_VALUE / FE_TO_MEK_RATIO;
     private static final BigInteger MAX_SCALED_DOUBLE_TRANSFER = BigDecimal.valueOf(MAX_FE).toBigInteger();
 
-    private final EnergyAmount maxReceive = EnergyAmount.obtain(MAX_SCALED_DOUBLE_TRANSFER);
-    private final EnergyAmount maxExtract = EnergyAmount.obtain(MAX_SCALED_DOUBLE_TRANSFER);
-    private final EnergyAmount needEnergy = EnergyAmount.obtain(0L);
+    private long needEnergy;
+    private double sampledEnergy, sampledCapacity;
+
+    private int sendState = ROLE_UNKNOWN;
+    private int receiveState = ROLE_UNKNOWN;
+    private int roleCheckOffset;
+    private int blockMode = MODE_UNKNOWN;
+    private double maxExtract = MAX_FE;
+    private double maxReceive = MAX_FE;
+    private long activeEpoch = Long.MIN_VALUE;
+    private long nextRoleCheckEpoch = Long.MIN_VALUE;
+    private boolean refreshPending;
+    private boolean refreshFailed;
+    private boolean sampled;
+    private boolean isItem;
+    private boolean creative;
+    private boolean supportsSend;
+    private boolean supportsReceive;
+    private boolean estimatedInput;
+    private EnergyType energyType = EnergyType.INVALID;
+    @Nullable
+    private TileEntity blockEntity;
+    @Nullable
+    private IEnergyWrapper ordinaryWrapper;
     @Nullable
     private IStrictEnergyOutputter send;
     @Nullable
     private IStrictEnergyAcceptor receive;
-    private boolean isItem;
-    private IEnergizedItem receiveItem;
-    private ItemStack stack = ItemStack.EMPTY;
-    private EnergyType energyType = EnergyType.INVALID;
-    private boolean creative;
-    @Nullable
-    private TileEntity blockEntity;
-    private long activeEpoch = Long.MIN_VALUE;
     @Nullable
     private EnumFacing sendFacing;
     @Nullable
     private EnumFacing receiveFacing;
-    private int sendState = ROLE_UNKNOWN;
-    private int receiveState = ROLE_UNKNOWN;
-    private int blockMode = MODE_UNKNOWN;
-    private boolean supportsSend;
-    private boolean supportsReceive;
-    private boolean refreshPending;
-    private boolean refreshFailed;
-    private int roleCheckOffset;
-    private long nextRoleCheckEpoch = Long.MIN_VALUE;
 
-    private static void clampToMaximum(EnergyAmount amount, BigInteger maximum) {
-        if (amount == null || !amount.isInitialized() || amount.isNegative()) {
-            return;
-        }
-        if (amount.asBigInteger().compareTo(maximum) > 0) {
-            amount.init(maximum);
-        }
-    }
+    @Nullable
+    private BigInteger bigNeedEnergy;
+    private IEnergizedItem receiveItem;
+    private ItemStack stack = ItemStack.EMPTY;
 
     private static EnergyType structuralType(boolean send, boolean receive) {
         if (send) {
@@ -151,8 +153,8 @@ public class MEKHandler implements IEnergyHandler {
         receive = tileEntity;
         energyType = EnergyType.STORAGE;
         double maxOutput = tileEntity.getMaxOutput();
-        setFromJoules(maxExtract, maxOutput);
-        setFromJoules(maxReceive, maxOutput);
+        maxExtract = fromJoules(maxOutput);
+        maxReceive = fromJoules(maxOutput);
     }
 
     private void prepareInductionPort(TileEntity tileEntity) {
@@ -170,8 +172,8 @@ public class MEKHandler implements IEnergyHandler {
         energyType = EnergyType.STORAGE;
         var matrixData = INDUCTION_PORT.structure(tileEntity);
         if (matrixData != null) {
-            setFromJoules(maxExtract, matrixData.getRemainingOutput());
-            setFromJoules(maxReceive, matrixData.getRemainingInput());
+            maxExtract = fromJoules(matrixData.getRemainingOutput());
+            maxReceive = fromJoules(matrixData.getRemainingInput());
         }
     }
 
@@ -183,17 +185,9 @@ public class MEKHandler implements IEnergyHandler {
         return "tile=" + tileEntity.getClass().getName() + ", pos=" + tileEntity.getPos() + ", layout=" + layoutName;
     }
 
-    private void prepareOrdinaryTransferLimits(TileEntity tileEntity) {
-        if (tileEntity instanceof IEnergyWrapper energyWrapper) {
-            double maxOutput = energyWrapper.getMaxOutput();
-            if (maxOutput != 0.0D) {
-                setFromJoules(maxExtract, maxOutput);
-                setFromJoules(maxReceive, maxOutput);
-                return;
-            }
-        }
-        maxExtract.init(MAX_SCALED_DOUBLE_TRANSFER);
-        maxReceive.init(MAX_SCALED_DOUBLE_TRANSFER);
+    private void prepareOrdinaryTransferLimits() {
+        double maxOutput = ordinaryWrapper == null ? 0.0D : ordinaryWrapper.getMaxOutput();
+        maxExtract = maxReceive = maxOutput == 0.0D ? MAX_FE : fromJoules(maxOutput);
     }
 
     private void prepareOrdinaryBlock(TileEntity tileEntity) {
@@ -222,23 +216,17 @@ public class MEKHandler implements IEnergyHandler {
         }
         energyType = structuralType(send != null, receive != null);
 
-        prepareOrdinaryTransferLimits(tileEntity);
+        ordinaryWrapper = tileEntity instanceof IEnergyWrapper wrapper ? wrapper : null;
+        prepareOrdinaryTransferLimits();
     }
 
-    private boolean refreshOrdinaryCached(TileEntity tileEntity) {
-        if (!(tileEntity instanceof IStrictEnergyStorage)) {
-            return false;
-        }
-        if (supportsSend && sendFacing != null && tileEntity instanceof IStrictEnergyOutputter outputter
-            && outputter.canOutputEnergy(sendFacing)) {
-            send = outputter;
-        }
-        if (supportsReceive && receiveFacing != null && tileEntity instanceof IStrictEnergyAcceptor acceptor
-            && acceptor.canReceiveEnergy(receiveFacing)) {
-            receive = acceptor;
-        }
-        prepareOrdinaryTransferLimits(tileEntity);
-        return (!supportsSend || send != null) && (!supportsReceive || receive != null);
+    private boolean refreshOrdinaryCached() {
+        // Interface identity lasts for the binding. Face permission and the
+        // wrapper's rate can change independently on every selected tick.
+        boolean output = !supportsSend || send != null && sendFacing != null && send.canOutputEnergy(sendFacing);
+        boolean input = !supportsReceive || receive != null && receiveFacing != null && receive.canReceiveEnergy(receiveFacing);
+        if (ordinaryWrapper != null) prepareOrdinaryTransferLimits();
+        return output && input;
     }
 
     private boolean rediscoverRequiredOrdinary(TileEntity tileEntity) {
@@ -287,6 +275,34 @@ public class MEKHandler implements IEnergyHandler {
     }
 
     @Override
+    public boolean hasReadOnlyLimits() { return true; }
+
+    @Override
+    public boolean isClean() {
+        if (isItem) return itemNeedLong() == 0;
+        sampled = false;
+        if (blockEntity == null || !ensureRefreshed()) return false;
+        boolean output = send != null && maxExtract >= 1.0D;
+        boolean input = receive != null && maxReceive >= 1.0D;
+        if (output && creative) return false;
+        if (!output && !input) return true;
+        IStrictEnergyStorage storage = (IStrictEnergyStorage) blockEntity;
+        double energy = storage.getEnergy();
+        if (!Double.isFinite(energy) || energy < 0.0D) return false;
+        boolean canSend = output && energy >= FE_TO_MEK_RATIO;
+        if (!canSend && !input) return true;
+        // Ordinary storage also supplies the width when no rated limit exists.
+        // Keep one snapshot for that choice and the first directional limit.
+        double capacity = input || blockMode == MODE_ORDINARY ? storage.getMaxEnergy() : 0;
+        if (!canSend && capacity > 0.0D && Double.isFinite(capacity)
+            && capacity - energy < FE_TO_MEK_RATIO) return true;
+        sampledCapacity = capacity;
+        sampledEnergy = energy;
+        sampled = true;
+        return false;
+    }
+
+    @Override
     public HandlerBindingPolicy bindingPolicy() {
         return BINDING_POLICY;
     }
@@ -324,13 +340,14 @@ public class MEKHandler implements IEnergyHandler {
             throw new IllegalArgumentException("Mekanism handler epoch must increase: previous " + activeEpoch + ", got " + epoch);
         }
         activeEpoch = epoch;
+        sampled = false;
         if (energyType == EnergyType.INVALID || refreshFailed) {
             send = null;
             receive = null;
             energyType = EnergyType.INVALID;
             creative = false;
-            maxReceive.setZero();
-            maxExtract.setZero();
+            maxReceive = 0.0D;
+            maxExtract = 0.0D;
             refreshPending = false;
             refreshFailed = false;
             return HandlerTickResult.RETRY_BINDING;
@@ -357,12 +374,14 @@ public class MEKHandler implements IEnergyHandler {
         EnergyType previous = energyType;
         for (EnumFacing facing : EnumFacing.VALUES) {
             if (findSend && ((IStrictEnergyOutputter) blockEntity).canOutputEnergy(facing)) {
+                send = (IStrictEnergyOutputter) blockEntity;
                 supportsSend = true;
                 sendFacing = facing;
                 sendState = ROLE_SUPPORTED;
                 findSend = false;
             }
             if (findReceive && ((IStrictEnergyAcceptor) blockEntity).canReceiveEnergy(facing)) {
+                receive = (IStrictEnergyAcceptor) blockEntity;
                 supportsReceive = true;
                 receiveFacing = facing;
                 receiveState = ROLE_SUPPORTED;
@@ -385,12 +404,21 @@ public class MEKHandler implements IEnergyHandler {
         }
         refreshPending = false;
         TileEntity boundBlockEntity = Objects.requireNonNull(blockEntity, "blockEntity");
+        if (blockMode == MODE_ORDINARY) {
+            try {
+                if (refreshOrdinaryCached() || rediscoverRequiredOrdinary(boundBlockEntity)) return true;
+            } catch (RuntimeException failure) {
+                invalidateFaces();
+                throw failure;
+            }
+            return invalidateFaces();
+        }
         send = null;
         receive = null;
         energyType = EnergyType.INVALID;
         creative = false;
-        maxReceive.setZero();
-        maxExtract.setZero();
+        maxReceive = 0.0D;
+        maxExtract = 0.0D;
         boolean valid;
         if (blockMode == MODE_ENERGY_CUBE && boundBlockEntity instanceof TileEntityEnergyCube energyCube) {
             prepareEnergyCube(energyCube);
@@ -398,11 +426,6 @@ public class MEKHandler implements IEnergyHandler {
         } else if (blockMode == MODE_INDUCTION_PORT && INDUCTION_PORT.isInstance(boundBlockEntity)) {
             prepareInductionPort(boundBlockEntity);
             valid = true;
-        } else if (blockMode == MODE_ORDINARY) {
-            valid = refreshOrdinaryCached(boundBlockEntity);
-            if (!valid) {
-                valid = rediscoverRequiredOrdinary(boundBlockEntity);
-            }
         } else {
             valid = false;
         }
@@ -410,8 +433,13 @@ public class MEKHandler implements IEnergyHandler {
             energyType = structuralType(supportsSend, supportsReceive);
             return true;
         }
+        return invalidateFaces();
+    }
+
+    private boolean invalidateFaces() {
         send = null;
         receive = null;
+        energyType = EnergyType.INVALID;
         refreshFailed = true;
         return false;
     }
@@ -423,15 +451,18 @@ public class MEKHandler implements IEnergyHandler {
 
     @Override
     public void unbindBlockEntity() {
+        sampled = false;
         nextRoleCheckEpoch = Long.MIN_VALUE;
+        estimatedInput = false;
         send = null;
         receive = null;
         energyType = EnergyType.INVALID;
         creative = false;
-        maxReceive.setZero();
-        maxExtract.setZero();
+        maxReceive = 0.0D;
+        maxExtract = 0.0D;
         activeEpoch = Long.MIN_VALUE;
         blockEntity = null;
+        ordinaryWrapper = null;
         sendFacing = null;
         receiveFacing = null;
         sendState = ROLE_UNKNOWN;
@@ -444,7 +475,7 @@ public class MEKHandler implements IEnergyHandler {
     }
 
     @Override
-    public void bindItem(ItemStack itemStack, @Nullable HubNode.HubMetadata hubMetadata) {
+    public void bindItem(ItemStack itemStack, @Nullable HubMetadata hubMetadata) {
         if (blockEntity != null || isItem) {
             throw new IllegalStateException("Mekanism handler is already bound");
         }
@@ -452,120 +483,273 @@ public class MEKHandler implements IEnergyHandler {
         receiveItem = (IEnergizedItem) itemStack.getItem();
         double i = receiveItem.getMaxTransfer(itemStack);
         double r = receiveItem.getMaxEnergy(itemStack) - receiveItem.getEnergy(itemStack);
-        setFromJoules(needEnergy, Math.max(0.0D, i == 0 ? r : Math.min(r, i)));
+        setItemNeed(fromJoules(i == 0 ? r : Math.min(r, i)));
         stack = itemStack;
         energyType = EnergyType.RECEIVE;
     }
 
     @Override
     public void unbindItem() {
-        maxReceive.setZero();
-        maxExtract.setZero();
+        maxReceive = 0.0D;
+        maxExtract = 0.0D;
         send = null;
         receive = null;
         receiveItem = null;
         energyType = EnergyType.INVALID;
         creative = false;
         isItem = false;
-        needEnergy.setZero();
+        needEnergy = 0L;
+        bigNeedEnergy = null;
         stack = ItemStack.EMPTY;
     }
 
     @Override
-    public EnergyAmount receiveEnergy(EnergyAmount maxReceive, @Nullable HubNode.HubMetadata hubMetadata) {
+    public EnergyNumericType getNumericType(@Nullable HubMetadata hubMetadata) {
         if (isItem) {
-            EnergyAmount accepted = EnergyAmount.obtain(needEnergy).min(maxReceive);
-            clampToMaximum(accepted, MAX_SCALED_DOUBLE_TRANSFER);
-            if (!accepted.isZero()) {
-                receiveItem.setEnergy(stack, receiveItem.getEnergy(stack) + toJoules(accepted));
-                needEnergy.subtract(accepted);
+            if (bigNeedEnergy != null) return EnergyNumericType.BIG;
+            return needEnergy <= Integer.MAX_VALUE ? EnergyNumericType.INT : EnergyNumericType.LONG;
+        }
+        if (!ensureRefreshed()) return EnergyNumericType.INT;
+        double limit = Math.max(send == null ? 0.0D : maxExtract, receive == null ? 0.0D : maxReceive);
+        if (blockMode == MODE_ORDINARY && limit >= (double) Integer.MAX_VALUE + 1.0D
+            && blockEntity instanceof IStrictEnergyStorage storage) {
+            // Ordinary strict storage has no finite transfer limit in its API. Capacity supplies
+            // a conservative bound without simulating either direction just to choose a type.
+            double capacity = sampled ? sampledCapacity : storage.getMaxEnergy();
+            if (Double.isFinite(capacity) && capacity > 0.0D) {
+                double stored = send == null ? 0.0D : sampled ? sampledEnergy : storage.getEnergy();
+                if (Double.isFinite(stored) && stored >= 0.0D) {
+                    limit = Math.min(limit, fromJoules(Math.max(capacity, stored)));
+                }
             }
+        }
+        if (limit < (double) Integer.MAX_VALUE + 1.0D) return EnergyNumericType.INT;
+        if (limit < 0x1.0p63) return EnergyNumericType.LONG;
+        return EnergyNumericType.BIG;
+    }
+
+    @Override
+    public int receiveInt(int maximum, @Nullable HubMetadata hubMetadata) {
+        return (int) receiveLong(maximum, hubMetadata);
+    }
+
+    @Override
+    public int extractInt(int maximum, @Nullable HubMetadata hubMetadata) {
+        return (int) extractLong(maximum, hubMetadata);
+    }
+
+    @Override
+    public int canExtractInt(@Nullable HubMetadata hubMetadata) {
+        return (int) Math.min(Integer.MAX_VALUE, canExtractLong(hubMetadata));
+    }
+
+    @Override
+    public int canReceiveInt(@Nullable HubMetadata hubMetadata) {
+        return (int) Math.min(Integer.MAX_VALUE, canReceiveLong(hubMetadata));
+    }
+
+    @Override
+    public long receiveLong(long maximum, @Nullable HubMetadata hubMetadata) {
+        sampled = false;
+        if (isItem) {
+            if (maximum <= 0L) return 0L;
+            double before = receiveItem.getEnergy(stack);
+            long requested = Math.min(maximum, Math.min(itemNeedLong(), (long) itemRoom(before)));
+            if (requested <= 0L) return 0L;
+            receiveItem.setEnergy(stack, before + toJoules(requested));
+            long accepted = Math.min(requested, (long) fromJoules(receiveItem.getEnergy(stack) - before));
+            subtractItemNeed(accepted);
             return accepted;
-        } else {
-            if (!ensureRefreshed() || receive == null) return EnergyAmounts.ZERO;
-            EnergyAmount receivable = EnergyAmount.obtain(maxReceive);
-            clampToMaximum(receivable, MAX_SCALED_DOUBLE_TRANSFER);
-            receivable.min(this.maxReceive);
-            if (receivable.isZero()) {
-                return receivable;
-            }
-            double requested = toJoules(receivable);
-            receivable.recycle();
-            return resultFromJoules(receive.acceptEnergy(receiveFacing, requested, false), requested, "acceptEnergy");
         }
+        if (!ensureRefreshed() || receive == null || maximum <= 0L) return 0L;
+        long requestedFe = Math.min(maximum, (long) maxReceive);
+        if (requestedFe == 0L) return 0L;
+        double requested = toJoules(requestedFe);
+        double accepted = resultFromJoules(receive.acceptEnergy(receiveFacing, requested, false), requested, "acceptEnergy");
+        return Math.min(requestedFe, (long) accepted);
     }
 
     @Override
-    public EnergyAmount extractEnergy(EnergyAmount maxExtract, @Nullable HubNode.HubMetadata hubMetadata) {
-        if (!ensureRefreshed() || send == null) return EnergyAmounts.ZERO;
-        EnergyAmount extractable = EnergyAmount.obtain(maxExtract);
-        clampToMaximum(extractable, MAX_SCALED_DOUBLE_TRANSFER);
-        extractable.min(this.maxExtract);
-        if (extractable.isZero() || creative) {
-            return extractable;
+    public long extractLong(long maximum, @Nullable HubMetadata hubMetadata) {
+        sampled = false;
+        if (!ensureRefreshed() || send == null || maximum <= 0L) return 0L;
+        long requestedFe = Math.min(maximum, (long) maxExtract);
+        if (requestedFe == 0L || creative) return requestedFe;
+        double requested = toJoules(requestedFe);
+        double extracted = resultFromJoules(send.pullEnergy(sendFacing, requested, false), requested, "pullEnergy");
+        return Math.min(requestedFe, (long) extracted);
+    }
+
+    @Override
+    public long canExtractLong(@Nullable HubMetadata hubMetadata) {
+        return (long) outputLimit();
+    }
+
+    @Override
+    public long canReceiveLong(@Nullable HubMetadata hubMetadata) {
+        return isItem ? Math.min(itemNeedLong(), (long) itemRoom(receiveItem.getEnergy(stack))) : (long) inputLimit();
+    }
+
+    @Override
+    public EnergyAmount receiveBig(EnergyAmount maximum, @Nullable HubMetadata hubMetadata) {
+        sampled = false;
+        if (maximum.compareTo(Long.MAX_VALUE) <= 0) {
+            return EnergyAmount.obtain(receiveLong(maximum.asLongClamped(), hubMetadata));
         }
-        double requested = toJoules(extractable);
-        extractable.recycle();
-        return resultFromJoules(send.pullEnergy(sendFacing, requested, false), requested, "pullEnergy");
-    }
-
-    @Override
-    public EnergyAmount canExtractValue(@Nullable HubNode.HubMetadata hubMetadata) {
-        if (!ensureRefreshed() || send == null) return EnergyAmounts.ZERO;
-        if (creative) return EnergyAmount.obtain(maxExtract);
-        double requested = toJoules(maxExtract);
-        return resultFromJoules(send.pullEnergy(sendFacing, requested, true), requested, "simulate pullEnergy");
-    }
-
-    @Override
-    public EnergyAmount canReceiveValue(@Nullable HubNode.HubMetadata hubMetadata) {
         if (isItem) {
-            return EnergyAmount.obtain(needEnergy);
+            if (bigNeedEnergy == null) return EnergyAmount.obtain(receiveLong(Long.MAX_VALUE, hubMetadata));
+            double before = receiveItem.getEnergy(stack);
+            BigInteger requested = boundedBigMaximum(maximum, itemRoom(before)).min(bigNeedEnergy);
+            if (requested.signum() == 0) return EnergyAmount.obtain(0);
+            receiveItem.setEnergy(stack, before + toJoules(requested.doubleValue()));
+            BigInteger accepted = positiveFeAsBigInteger(fromJoules(receiveItem.getEnergy(stack) - before)).min(requested);
+            setBigItemNeed(bigNeedEnergy.subtract(accepted));
+            return EnergyAmount.obtain(accepted);
+        }
+        if (!ensureRefreshed() || receive == null) return EnergyAmount.obtain(0L);
+        BigInteger requestedFe = boundedBigMaximum(maximum, maxReceive);
+        if (requestedFe.signum() == 0) return EnergyAmount.obtain(0L);
+        double requested = toJoules(requestedFe.doubleValue());
+        double accepted = resultFromJoules(receive.acceptEnergy(receiveFacing, requested, false), requested, "acceptEnergy");
+        return EnergyAmount.obtain(positiveFeAsBigInteger(accepted).min(requestedFe));
+    }
+
+    @Override
+    public EnergyAmount extractBig(EnergyAmount maximum, @Nullable HubMetadata hubMetadata) {
+        sampled = false;
+        if (maximum.compareTo(Long.MAX_VALUE) <= 0) {
+            return EnergyAmount.obtain(extractLong(maximum.asLongClamped(), hubMetadata));
+        }
+        if (!ensureRefreshed() || send == null) return EnergyAmount.obtain(0L);
+        BigInteger requestedFe = boundedBigMaximum(maximum, maxExtract);
+        if (requestedFe.signum() == 0 || creative) return EnergyAmount.obtain(requestedFe);
+        double requested = toJoules(requestedFe.doubleValue());
+        double extracted = resultFromJoules(send.pullEnergy(sendFacing, requested, false), requested, "pullEnergy");
+        return EnergyAmount.obtain(positiveFeAsBigInteger(extracted).min(requestedFe));
+    }
+
+    @Override
+    public EnergyAmount canExtractBig(@Nullable HubMetadata hubMetadata) {
+        return EnergyAmountConversionUtils.obtainFromDoubleFloor(outputLimit());
+    }
+
+    @Override
+    public EnergyAmount canReceiveBig(@Nullable HubMetadata hubMetadata) {
+        if (isItem) {
+            if (bigNeedEnergy == null) return EnergyAmount.obtain(canReceiveLong(hubMetadata));
+            return EnergyAmount.obtain(bigNeedEnergy.min(positiveFeAsBigInteger(itemRoom(receiveItem.getEnergy(stack)))));
+        }
+        return EnergyAmountConversionUtils.obtainFromDoubleFloor(inputLimit());
+    }
+
+    private double itemRoom(double stored) {
+        return fromJoules(receiveItem.getMaxEnergy(stack) - stored);
+    }
+
+    private double outputLimit() {
+        if (!ensureRefreshed() || send == null) return 0.0D;
+        if (creative) return maxExtract;
+        double stored = sampled ? sampledEnergy : ((IStrictEnergyStorage) blockEntity).getEnergy();
+        sampled = false;
+        return Math.min(maxExtract, Double.isFinite(stored) && stored >= 0.0D
+            ? fromJoules(stored) : CFNConfig.energyUnknownLimit);
+    }
+
+    private double inputLimit() {
+        estimatedInput = false;
+        if (!ensureRefreshed() || receive == null) return 0.0D;
+        IStrictEnergyStorage storage = (IStrictEnergyStorage) blockEntity;
+        double capacity = sampled ? sampledCapacity : storage.getMaxEnergy();
+        double stored = sampled ? sampledEnergy : storage.getEnergy();
+        sampled = false;
+        if (!(capacity > 0.0D) || !Double.isFinite(capacity) || !Double.isFinite(stored) || stored < 0.0D) {
+            estimatedInput = true;
+            return Math.min(maxReceive, CFNConfig.energyUnknownLimit);
+        }
+        return Math.min(maxReceive, fromJoules(capacity - stored));
+    }
+
+    @Override
+    public boolean hasUnmetReceiveDemand() { return !estimatedInput; }
+
+    private void setItemNeed(double amount) {
+        if (amount < 0x1.0p63) {
+            needEnergy = (long) amount;
+            bigNeedEnergy = null;
         } else {
-            if (!ensureRefreshed() || receive == null) return EnergyAmounts.ZERO;
-            double requested = toJoules(maxReceive);
-            return resultFromJoules(receive.acceptEnergy(receiveFacing, requested, true), requested,
-                "simulate acceptEnergy");
+            setBigItemNeed(positiveFeAsBigInteger(amount));
+        }
+    }
+
+    private void setBigItemNeed(BigInteger amount) {
+        if (amount.bitLength() <= 63) {
+            needEnergy = amount.longValue();
+            bigNeedEnergy = null;
+        } else {
+            needEnergy = 0L;
+            bigNeedEnergy = amount;
+        }
+    }
+
+    private long itemNeedLong() {
+        return bigNeedEnergy == null ? needEnergy : Long.MAX_VALUE;
+    }
+
+    private void subtractItemNeed(long amount) {
+        if (bigNeedEnergy == null) {
+            needEnergy -= amount;
+        } else {
+            setBigItemNeed(bigNeedEnergy.subtract(BigInteger.valueOf(amount)));
         }
     }
 
     @Override
-    public boolean canExtract(IEnergyHandler receiveHandler, @Nullable HubNode.HubMetadata hubMetadata) {
-        if (!ensureRefreshed()) return false;
-        if (creative) return true;
-        return send != null && send.pullEnergy(sendFacing, FE_TO_MEK_RATIO, true) >= FE_TO_MEK_RATIO;
+    public boolean canExtract(IEnergyHandler receiveHandler, @Nullable HubMetadata hubMetadata) {
+        return ensureRefreshed() && send != null;
     }
 
     @Override
-    public boolean canReceive(IEnergyHandler sendHandler, @Nullable HubNode.HubMetadata hubMetadata) {
-        if (isItem) return needEnergy.isPositive();
-        if (!ensureRefreshed()) return false;
-        return receive != null && receive.acceptEnergy(receiveFacing, FE_TO_MEK_RATIO, true) >= FE_TO_MEK_RATIO;
+    public boolean canReceive(IEnergyHandler sendHandler, @Nullable HubMetadata hubMetadata) {
+        return isItem ? itemNeedLong() > 0L : ensureRefreshed() && receive != null;
     }
 
     @Override
-    public EnergyType getType(@Nullable HubNode.HubMetadata hubMetadata) {
+    public EnergyType getType(@Nullable HubMetadata hubMetadata) {
         return energyType;
     }
 
-    private static void setFromJoules(EnergyAmount target, double joules) {
-        EnergyAmountConversionUtils.setFromDoubleFloor(target, joules / FE_TO_MEK_RATIO);
+    private static double fromJoules(double joules) {
+        double amount = joules / FE_TO_MEK_RATIO;
+        return amount > 0.0D ? amount : 0.0D;
     }
 
-    private static double toJoules(EnergyAmount amount) {
-        double joules = EnergyAmountConversionUtils.toDoubleClamped(amount) * FE_TO_MEK_RATIO;
+    private static BigInteger positiveFeAsBigInteger(double amount) {
+        if (amount < 0x1.0p63) return BigInteger.valueOf((long) amount);
+        if (amount == Double.POSITIVE_INFINITY) {
+            return BigDecimal.valueOf(Double.MAX_VALUE).toBigInteger().shiftLeft(8);
+        }
+        return amount == 0x1.0p63 ? BigInteger.ONE.shiftLeft(63) : BigDecimal.valueOf(amount).toBigInteger();
+    }
+
+    private static BigInteger boundedBigMaximum(EnergyAmount maximum, double limit) {
+        BigInteger requested = maximum.asBigInteger().min(MAX_SCALED_DOUBLE_TRANSFER);
+        return limit >= MAX_FE ? requested : requested.min(positiveFeAsBigInteger(limit));
+    }
+
+    private static double toJoules(double amount) {
+        double joules = amount * FE_TO_MEK_RATIO;
         if (!Double.isFinite(joules) || joules < 0.0D) {
             throw new IllegalArgumentException("Mekanism transfer request is not a finite non-negative value: " + joules);
         }
         return joules;
     }
 
-    private static EnergyAmount resultFromJoules(double transferred, double requested, String operation) {
+    private static double resultFromJoules(double transferred, double requested, String operation) {
         if (!Double.isFinite(transferred) || transferred < 0.0D || transferred > requested) {
             throw new IllegalStateException("Mekanism " + operation + " returned " + transferred
                 + " J for a " + requested + " J request");
         }
-        return EnergyAmountConversionUtils.obtainFromDoubleFloor(transferred / FE_TO_MEK_RATIO);
+        return transferred / FE_TO_MEK_RATIO;
     }
 
     private static InductionPortAccess resolveInductionPortAccess() {

@@ -44,7 +44,7 @@ public class MixinChunk {
     }
 
     @Inject(method = "removeTileEntity", at = @At(value = "INVOKE", target = "Lnet/minecraft/tileentity/TileEntity;invalidate()V", shift = At.Shift.AFTER))
-    private void removeTileEntity(BlockPos pos, CallbackInfo ci, @Local(name = "tileentity") TileEntity tileentity) {
+    private void removeTileEntity(BlockPos pos, CallbackInfo ci, @Local(ordinal = 0) TileEntity tileentity) {
         BlockEntityLifecycleHooks.postInvalidate(world, pos, tileentity);
     }
 

@@ -42,20 +42,25 @@ public final class UpdatePlayerChargingMode implements Packet<UpdatePlayerChargi
 
     @Override
     public IMessage onMessage(UpdatePlayerChargingMode message, MessageContext ctx) {
-        if (ctx.getServerHandler().player.openContainer instanceof ContainerHub containerHub) {
+        PacketTasks.serverWindow(ctx, ContainerHub.class, (player, containerHub) -> {
+            if (!PacketTasks.canUseHub(player, containerHub) || containerHub.node.getGrid() == null
+                || containerHub.chargingMode == null) return;
             switch (message.mode) {
                 case 0 -> {
-                    var cd = CHARGING_DEFINITIONS[message.bytes & 0x7F];
+                    int index = message.bytes;
+                    if (!PacketPayloads.validOrdinal(index, CHARGING_DEFINITIONS.length)) return;
+                    var cd = CHARGING_DEFINITIONS[index];
                     containerHub.chargingMode.setPreference(cd, !containerHub.chargingMode.getPreference(cd));
                 }
                 case 1 -> containerHub.chargingMode.setPrefs((byte) 0b00111111);
                 case 2 -> containerHub.chargingMode.setPrefs((byte) 0);
+                default -> { return; }
             }
             NetworkManager.INSTANCE.markGridDirty(containerHub.node.getGrid());
             if (!containerHub.node.getChannelId().equals(HubNode.EMPTY)) {
                 HubChannelManager.INSTANCE.markChargingDirty();
             }
-        }
+        });
         return null;
     }
 

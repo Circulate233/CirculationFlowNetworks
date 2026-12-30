@@ -1,6 +1,7 @@
 package com.circulation.circulation_networks.manager;
 
 import com.circulation.circulation_networks.api.EnergyAmount;
+import com.circulation.circulation_networks.api.IEnergyHandler;
 
 /**
  * Reports the physical result of a backend that commits accepted receive
@@ -8,7 +9,7 @@ import com.circulation.circulation_networks.api.EnergyAmount;
  * energy to both the receiver budget and the physical source escrow before
  * settling the epoch.
  */
-public interface DeferredReceiveCommit {
+public interface DeferredReceiveCommit extends IEnergyHandler {
 
     /**
      * True when zero demand is a normal, short-lived state and this backend needs
@@ -16,18 +17,6 @@ public interface DeferredReceiveCommit {
      */
     default boolean pollWhenFull() {
         return false;
-    }
-
-    /**
-     * Confirms an unmet receive budget after the physical commit has completed.
-     * A rejection can mean that another source filled the backend, and conservative
-     * integer refunds can also outlive fractional physical demand. Returning false
-     * suppresses the warning without changing the refunded budget or source escrow.
-     * The manager calls this at most once per observed account and epoch, only when
-     * its settled receive budget is still positive. The default preserves that verdict.
-     */
-    default boolean hasUnmetReceiveDemand() {
-        return true;
     }
 
     /**

@@ -1,12 +1,12 @@
 package com.circulation.circulation_networks.energy.handler;
 
+import com.circulation.circulation_networks.api.hub.HubMetadata;
 import com.circulation.circulation_networks.api.EnergyAmount;
-import com.circulation.circulation_networks.api.EnergyAmounts;
+import com.circulation.circulation_networks.api.EnergyNumericType;
 import com.circulation.circulation_networks.api.HandlerTickResult;
 import com.circulation.circulation_networks.api.IEnergyHandler;
-import com.circulation.circulation_networks.manager.HandlerBindingPolicy;
-import com.circulation.circulation_networks.manager.HandlerInvalidationSink;
-import com.circulation.circulation_networks.network.nodes.HubNode;
+import com.circulation.circulation_networks.api.HandlerBindingPolicy;
+import com.circulation.circulation_networks.api.HandlerInvalidationSink;
 import crazypants.enderio.base.machine.base.te.AbstractCapabilityGeneratorEntity;
 import crazypants.enderio.base.machine.base.te.AbstractCapabilityMachineEntity;
 import crazypants.enderio.base.machine.baselegacy.AbstractGeneratorEntity;
@@ -24,7 +24,7 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.Objects;
 
-public final class EIOHandler implements IEnergyHandler {
+public final class EIOHandler implements IEnergyHandler.OnDemandCleanCheck {
 
     private static final HandlerBindingPolicy ORDINARY_POLICY = HandlerBindingPolicy.of(
         HandlerBindingPolicy.TickLifecycle.BEGIN_TICK,
@@ -65,6 +65,7 @@ public final class EIOHandler implements IEnergyHandler {
     private boolean supportsReceive;
     private boolean refreshPending;
     private boolean refreshFailed;
+    private int sampledOutput = -1, sampledInput = -1;
     private long activeEpoch = Long.MIN_VALUE;
 
     public static boolean supports(TileEntity tileEntity) {
@@ -135,8 +136,9 @@ public final class EIOHandler implements IEnergyHandler {
     }
 
     private static boolean validLegacySend(ILegacyPoweredTile powered, @Nullable EnumFacing facing) {
-        return facing != null && powered.canConnectEnergy(facing)
-            && powered instanceof AbstractGeneratorEntity generator && generator.getMaxEnergySent() > 0;
+        // The bound role is already known. Legacy getMaxEnergySent() includes current charge,
+        // so an empty generator has no budget but still has a valid output face.
+        return facing != null && powered instanceof AbstractGeneratorEntity && powered.canConnectEnergy(facing);
     }
 
     private static boolean validLegacyReceive(ILegacyPoweredTile powered, @Nullable EnumFacing facing) {
@@ -183,8 +185,7 @@ public final class EIOHandler implements IEnergyHandler {
             if (supportsSend && supportsReceive && sendFacing == receiveFacing) {
                 EnumFacing facing = sendFacing;
                 boolean connected = facing != null && powered.canConnectEnergy(facing);
-                sendValid = connected && powered instanceof AbstractGeneratorEntity generator
-                    && generator.getMaxEnergySent() > 0;
+                sendValid = connected && powered instanceof AbstractGeneratorEntity;
                 receiveValid = connected && powered instanceof ILegacyPoweredTile.Receiver receiver
                     && receiver.getMaxEnergyRecieved(facing) > 0;
             } else {
@@ -254,6 +255,21 @@ public final class EIOHandler implements IEnergyHandler {
     }
 
     @Override
+    public boolean hasReadOnlyLimits() { return true; }
+
+    @Override
+    public boolean isClean() {
+        // A capacitor bank still needs to discover network and face changes.
+        // Its physical limits belong to the shared EIOBackendHandler.
+        if (capBank != null || blockEntity == null || !ensureRefreshed()) return false;
+        sampledInput = -1;
+        sampledOutput = supportsSend ? outputLimit() : 0;
+        if (sampledOutput > 0) return false;
+        sampledInput = supportsReceive ? inputLimit() : 0;
+        return sampledInput == 0;
+    }
+
+    @Override
     public HandlerBindingPolicy bindingPolicy() {
         return policy;
     }
@@ -292,6 +308,7 @@ public final class EIOHandler implements IEnergyHandler {
             throw new IllegalArgumentException("Ender IO epoch must increase: previous " + activeEpoch + ", got " + epoch);
         }
         activeEpoch = epoch;
+        sampledOutput = sampledInput = -1;
         if (capBank != null) {
             ICapBankNetwork network = capBank.getNetwork();
             IPowerStorage currentBackend = resolveCapBankStorage(capBank, network);
@@ -348,6 +365,7 @@ public final class EIOHandler implements IEnergyHandler {
 
     @Override
     public void unbindBlockEntity() {
+        sampledOutput = sampledInput = -1;
         blockEntity = null;
         invalidationSink = null;
         capBank = null;
@@ -372,7 +390,7 @@ public final class EIOHandler implements IEnergyHandler {
     }
 
     @Override
-    public void bindItem(ItemStack itemStack, @Nullable HubNode.HubMetadata hubMetadata) {
+    public void bindItem(ItemStack itemStack, @Nullable HubMetadata hubMetadata) {
         throw new UnsupportedOperationException("Ender IO does not support item energy bindings");
     }
 
@@ -386,88 +404,141 @@ public final class EIOHandler implements IEnergyHandler {
     }
 
     @Override
-    public EnergyAmount receiveEnergy(EnergyAmount maximum, @Nullable HubNode.HubMetadata metadata) {
+    public EnergyNumericType getNumericType(@Nullable HubMetadata metadata) {
+        return EnergyNumericType.INT;
+    }
+
+    @Override
+    public int receiveInt(int maximum, @Nullable HubMetadata metadata) {
         requireOrdinaryBackend();
-        if (!ensureRefreshed()) return EnergyAmounts.ZERO;
+        sampledOutput = sampledInput = -1;
+        if (!ensureRefreshed() || maximum <= 0) return 0;
         if (legacyReceive != null && receiveFacing != null) {
-            int accepted = legacyReceive.receiveEnergy(receiveFacing, clamp(maximum.asLongClamped()), false);
-            return accepted > 0 ? EnergyAmount.obtain(accepted) : EnergyAmounts.ZERO;
+            int accepted = legacyReceive.receiveEnergy(receiveFacing, maximum, false);
+            return Math.min(maximum, Math.max(0, accepted));
         }
         if (machineReceive != null) {
             int stored = machineReceive.getEnergyStored();
-            int accepted = clamp(maximum.asLongClamped(), (long) machineReceive.getMaxEnergyStored() - stored,
+            int accepted = clamp(maximum, (long) machineReceive.getMaxEnergyStored() - stored,
                 machineReceive.getMaxEnergyRecieved());
             if (accepted > 0) machineReceive.setEnergyStored(stored + accepted);
-            return accepted > 0 ? EnergyAmount.obtain(accepted) : EnergyAmounts.ZERO;
+            return accepted;
         }
-        return EnergyAmounts.ZERO;
+        return 0;
     }
 
     @Override
-    public EnergyAmount extractEnergy(EnergyAmount maximum, @Nullable HubNode.HubMetadata metadata) {
+    public int extractInt(int maximum, @Nullable HubMetadata metadata) {
         requireOrdinaryBackend();
-        if (!ensureRefreshed()) return EnergyAmounts.ZERO;
+        sampledOutput = sampledInput = -1;
+        if (!ensureRefreshed() || maximum <= 0) return 0;
         if (legacySend != null) {
             int output = ((AbstractGeneratorEntity) legacySend).getMaxEnergySent();
             int stored = legacySend.getEnergyStored();
-            int extracted = clamp(maximum.asLongClamped(), stored, output);
+            int extracted = clamp(maximum, stored, output);
             if (extracted > 0) legacySend.setEnergyStored(stored - extracted);
-            return extracted > 0 ? EnergyAmount.obtain(extracted) : EnergyAmounts.ZERO;
+            return extracted;
         }
         if (machineSend != null) {
             int stored = machineSend.getEnergyStored();
-            int extracted = clamp(maximum.asLongClamped(), stored, machineSend.getMaxUsage());
+            int extracted = clamp(maximum, stored, machineSend.getMaxUsage());
             if (extracted > 0) machineSend.setEnergyStored(stored - extracted);
-            return extracted > 0 ? EnergyAmount.obtain(extracted) : EnergyAmounts.ZERO;
+            return extracted;
         }
-        return EnergyAmounts.ZERO;
+        return 0;
     }
 
     @Override
-    public EnergyAmount canExtractValue(@Nullable HubNode.HubMetadata metadata) {
+    public int canExtractInt(@Nullable HubMetadata metadata) {
         requireOrdinaryBackend();
-        if (!ensureRefreshed()) return EnergyAmounts.ZERO;
-        if (legacySend != null) return EnergyAmount.obtain(clamp(Integer.MAX_VALUE, legacySend.getEnergyStored(),
-            ((AbstractGeneratorEntity) legacySend).getMaxEnergySent()));
+        if (!ensureRefreshed()) return 0;
+        if (sampledOutput < 0) return outputLimit();
+        int result = sampledOutput;
+        sampledOutput = -1;
+        return result;
+    }
+
+    private int outputLimit() {
+        if (legacySend != null) return clamp(Integer.MAX_VALUE, legacySend.getEnergyStored(),
+            ((AbstractGeneratorEntity) legacySend).getMaxEnergySent());
         if (machineSend != null)
-            return EnergyAmount.obtain(clamp(Integer.MAX_VALUE, machineSend.getEnergyStored(), machineSend.getMaxUsage()));
-        return EnergyAmounts.ZERO;
+            return clamp(Integer.MAX_VALUE, machineSend.getEnergyStored(), machineSend.getMaxUsage());
+        return 0;
     }
 
     @Override
-    public EnergyAmount canReceiveValue(@Nullable HubNode.HubMetadata metadata) {
+    public int canReceiveInt(@Nullable HubMetadata metadata) {
         requireOrdinaryBackend();
-        if (!ensureRefreshed()) return EnergyAmounts.ZERO;
+        if (!ensureRefreshed()) return 0;
+        if (sampledInput < 0) return inputLimit();
+        int result = sampledInput;
+        sampledInput = -1;
+        return result;
+    }
+
+    private int inputLimit() {
         if (legacyReceive != null && receiveFacing != null) {
-            return EnergyAmount.obtain(Math.max(0, legacyReceive.receiveEnergy(receiveFacing, Integer.MAX_VALUE, true)));
+            return clamp(Integer.MAX_VALUE,
+                (long) legacyReceive.getMaxEnergyStored() - legacyReceive.getEnergyStored(),
+                legacyReceive.getMaxEnergyRecieved(receiveFacing));
         }
-        if (machineReceive != null) return EnergyAmount.obtain(clamp(Integer.MAX_VALUE,
-            machineReceive.getMaxEnergyStored() - machineReceive.getEnergyStored(), machineReceive.getMaxEnergyRecieved()));
-        return EnergyAmounts.ZERO;
+        if (machineReceive != null) return clamp(Integer.MAX_VALUE,
+            (long) machineReceive.getMaxEnergyStored() - machineReceive.getEnergyStored(), machineReceive.getMaxEnergyRecieved());
+        return 0;
     }
 
     @Override
-    public boolean canExtract(IEnergyHandler receiver, @Nullable HubNode.HubMetadata metadata) {
-        EnergyAmount value = canExtractValue(metadata);
-        try {
-            return value.isPositive();
-        } finally {
-            value.recycle();
-        }
+    public long receiveLong(long maximum, @Nullable HubMetadata metadata) {
+        return receiveInt(clamp(maximum), metadata);
     }
 
     @Override
-    public boolean canReceive(IEnergyHandler sender, @Nullable HubNode.HubMetadata metadata) {
-        EnergyAmount value = canReceiveValue(metadata);
-        try {
-            return value.isPositive();
-        } finally {
-            value.recycle();
-        }
+    public long extractLong(long maximum, @Nullable HubMetadata metadata) {
+        return extractInt(clamp(maximum), metadata);
     }
 
     @Override
-    public EnergyType getType(@Nullable HubNode.HubMetadata metadata) {
+    public long canExtractLong(@Nullable HubMetadata metadata) {
+        return canExtractInt(metadata);
+    }
+
+    @Override
+    public long canReceiveLong(@Nullable HubMetadata metadata) {
+        return canReceiveInt(metadata);
+    }
+
+    @Override
+    public EnergyAmount receiveBig(EnergyAmount maximum, @Nullable HubMetadata metadata) {
+        return EnergyAmount.obtain(receiveInt(maximum.intValue(), metadata));
+    }
+
+    @Override
+    public EnergyAmount extractBig(EnergyAmount maximum, @Nullable HubMetadata metadata) {
+        return EnergyAmount.obtain(extractInt(maximum.intValue(), metadata));
+    }
+
+    @Override
+    public EnergyAmount canExtractBig(@Nullable HubMetadata metadata) {
+        return EnergyAmount.obtain(canExtractInt(metadata));
+    }
+
+    @Override
+    public EnergyAmount canReceiveBig(@Nullable HubMetadata metadata) {
+        return EnergyAmount.obtain(canReceiveInt(metadata));
+    }
+
+    @Override
+    public boolean canExtract(IEnergyHandler receiver, @Nullable HubMetadata metadata) {
+        return canExtractInt(metadata) > 0;
+    }
+
+    @Override
+    public boolean canReceive(IEnergyHandler sender, @Nullable HubMetadata metadata) {
+        return canReceiveInt(metadata) > 0;
+    }
+
+    @Override
+    public EnergyType getType(@Nullable HubMetadata metadata) {
         return energyType;
     }
 }

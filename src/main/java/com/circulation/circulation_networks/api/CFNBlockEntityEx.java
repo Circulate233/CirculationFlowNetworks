@@ -6,8 +6,6 @@ import net.minecraft.world.World;
 
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.Nullable;
-import com.circulation.circulation_networks.manager.HandlerInvalidationSink;
-import com.circulation.circulation_networks.manager.EnergyMachineManager;
 import java.util.Objects;
 
 @ApiStatus.NonExtendable
@@ -99,23 +97,6 @@ public interface CFNBlockEntityEx {
      * Binds a handler to this native block entity without exposing the platform block-entity type.
      */
     void cfn_bindEnergyHandler(IEnergyHandler handler, HandlerInvalidationSink invalidationSink);
-
-    /**
-     * Returns the manager-owned handler runtime currently attached to this block entity.
-     */
-    @Nullable
-    EnergyMachineManager.MachineHandlerRuntime cfn_getMachineHandlerRuntime();
-
-    /**
-     * Installs a newly bound runtime. Installing over an existing runtime is an invariant violation.
-     */
-    void cfn_installMachineHandlerRuntime(EnergyMachineManager.MachineHandlerRuntime runtime);
-
-    /**
-     * Removes and returns the currently attached runtime.
-     */
-    @Nullable
-    EnergyMachineManager.MachineHandlerRuntime cfn_removeMachineHandlerRuntime();
 
     /**
      * Returns the persistent transfer priority assigned to this machine.

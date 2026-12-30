@@ -7,7 +7,6 @@ import io.netty.buffer.ByteBuf;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.longs.LongCollection;
 import it.unimi.dsi.fastutil.longs.LongList;
-import net.minecraft.client.Minecraft;
 import net.minecraftforge.fml.common.network.simpleimpl.IMessage;
 import net.minecraftforge.fml.common.network.simpleimpl.MessageContext;
 import org.jetbrains.annotations.Nullable;
@@ -99,15 +98,17 @@ public final class EnergyWarningRendering implements Packet<EnergyWarningRenderi
 
     @Override
     public @Nullable IMessage onMessage(EnergyWarningRendering message, MessageContext ctx) {
-        if (!CFNConfig.NODE.rendering.energyWarningIcons || message.positions == null) {
-            return null;
-        }
-        Minecraft.getMinecraft().addScheduledTask(() -> EnergyWarningRenderingHandler.INSTANCE.applySnapshot(
-            message.dimensionKey,
-            message.sessionGeneration,
-            message.revision,
-            message.positions
-        ));
+        if (!CFNConfig.NODE.rendering.energyWarningIcons || message.positions == null) return null;
+        PacketTasks.client(ctx, player -> Client.apply(message));
         return null;
+    }
+
+    private static final class Client {
+        static void apply(EnergyWarningRendering message) {
+            if (CFNConfig.NODE.rendering.energyWarningIcons && message.positions != null) {
+                EnergyWarningRenderingHandler.INSTANCE.applySnapshot(message.dimensionKey, message.sessionGeneration,
+                    message.revision, message.positions);
+            }
+        }
     }
 }

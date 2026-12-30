@@ -10,6 +10,7 @@ import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
 import it.unimi.dsi.fastutil.objects.ReferenceSet;
+import it.unimi.dsi.fastutil.objects.ReferenceSets;
 import org.jetbrains.annotations.Nullable;
 import java.util.Collections;
 import java.util.Map;
@@ -19,8 +20,11 @@ public class HubChannel implements IHubChannel {
 
     private final UUID channelId;
     private final ReferenceSet<IGrid> grids = new ReferenceOpenHashSet<>();
+    private final ReferenceSet<IGrid> gridView = ReferenceSets.unmodifiable(grids);
     private final Object2ObjectMap<UUID, HubPermissionLevel> explicitPermissions = new Object2ObjectOpenHashMap<>();
     private final Object2ObjectMap<UUID, ChargingPreference> chargingPreferences = new Object2ObjectOpenHashMap<>();
+    private final Map<UUID, HubPermissionLevel> permissionView = Collections.unmodifiableMap(explicitPermissions);
+    private final Map<UUID, ChargingPreference> chargingView = Collections.unmodifiableMap(chargingPreferences);
     private String name;
     private PermissionMode permissionMode;
     @Nullable
@@ -39,7 +43,11 @@ public class HubChannel implements IHubChannel {
     }
 
     public ReferenceSet<IGrid> getGrids() {
-        return grids;
+        return gridView;
+    }
+
+    public void clearGrids() {
+        grids.clear();
     }
 
     public String getName() {
@@ -75,7 +83,7 @@ public class HubChannel implements IHubChannel {
 
     @Override
     public Map<UUID, HubPermissionLevel> getExplicitPermissions() {
-        return Collections.unmodifiableMap(explicitPermissions);
+        return permissionView;
     }
 
     @Override
@@ -133,7 +141,7 @@ public class HubChannel implements IHubChannel {
     }
 
     public Map<UUID, ChargingPreference> getChargingPreferences() {
-        return Collections.unmodifiableMap(chargingPreferences);
+        return chargingView;
     }
 
     public void setChargingPreference(UUID playerId, ChargingPreference preference) {

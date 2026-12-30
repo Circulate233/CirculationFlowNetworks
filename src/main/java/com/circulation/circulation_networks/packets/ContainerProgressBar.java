@@ -3,7 +3,6 @@ package com.circulation.circulation_networks.packets;
 import com.circulation.circulation_networks.container.CFNBaseContainer;
 import com.circulation.circulation_networks.utils.Packet;
 import io.netty.buffer.ByteBuf;
-import net.minecraft.client.Minecraft;
 import net.minecraftforge.fml.common.network.simpleimpl.IMessage;
 import net.minecraftforge.fml.common.network.simpleimpl.MessageContext;
 
@@ -35,17 +34,14 @@ public class ContainerProgressBar implements Packet<ContainerProgressBar> {
     @Override
     public IMessage onMessage(ContainerProgressBar message, MessageContext ctx) {
         switch (ctx.side) {
-            case SERVER -> {
-                if (ctx.getServerHandler().player.openContainer instanceof CFNBaseContainer c) {
-                    c.init();
+            case SERVER -> PacketTasks.serverWindow(ctx, CFNBaseContainer.class, (player, container) -> {
+                if (PacketTasks.canUseContainer(player, container)) container.init();
+            });
+            case CLIENT -> PacketTasks.client(ctx, player -> {
+                if (player.openContainer instanceof CFNBaseContainer container) {
+                    container.updateFullProgressBar(message.id, message.value);
                 }
-            }
-            case CLIENT -> {
-                var c = Minecraft.getMinecraft().player.openContainer;
-                if (c instanceof CFNBaseContainer cc) {
-                    cc.updateFullProgressBar(message.id, message.value);
-                }
-            }
+            });
         }
         return null;
     }

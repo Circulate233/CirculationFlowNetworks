@@ -7,7 +7,6 @@ import com.circulation.circulation_networks.api.node.NodeContext;
 import com.circulation.circulation_networks.manager.NetworkManager;
 import com.circulation.circulation_networks.network.nodes.NodeFactory;
 import com.circulation.circulation_networks.tiles.BaseTileEntity;
-import com.circulation.circulation_networks.utils.ChunkCoordUtils;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.World;
 import net.minecraftforge.fml.relauncher.Side;
@@ -79,7 +78,7 @@ public abstract class BaseNodeTileEntity<N extends INode> extends BaseTileEntity
 
     protected void onInvalidate() {
         if (node != null) {
-            NetworkManager.INSTANCE.removeNode(node.getDimensionId(), node.getPos());
+            NetworkManager.INSTANCE.removeNode(node);
         }
     }
 
@@ -104,11 +103,11 @@ public abstract class BaseNodeTileEntity<N extends INode> extends BaseTileEntity
         } else {
             if (!nodeType.matches(node)) {
                 if (existingNode != null) {
-                    NetworkManager.INSTANCE.removeNode(existingNode.getDimensionId(), existingNode.getPos());
+                    NetworkManager.INSTANCE.removeNode(existingNode);
                 }
                 node = NodeFactory.createNode(nodeType, createNodeContext());
             } else if (existingNode != null && existingNode != node) {
-                NetworkManager.INSTANCE.removeNode(existingNode.getDimensionId(), existingNode.getPos());
+                NetworkManager.INSTANCE.removeNode(existingNode);
             }
         }
         onNodeBound(node);

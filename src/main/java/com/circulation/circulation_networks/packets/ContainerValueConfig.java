@@ -3,7 +3,6 @@ package com.circulation.circulation_networks.packets;
 import com.circulation.circulation_networks.container.CFNBaseContainer;
 import com.circulation.circulation_networks.utils.Packet;
 import io.netty.buffer.ByteBuf;
-import net.minecraft.client.Minecraft;
 import net.minecraftforge.fml.common.network.simpleimpl.IMessage;
 import net.minecraftforge.fml.common.network.simpleimpl.MessageContext;
 
@@ -73,8 +72,8 @@ public class ContainerValueConfig implements Packet<ContainerValueConfig> {
                     output.write(buffer, 0, written);
                     continue;
                 }
-                if (inflater.needsDictionary() || inflater.needsInput()) {
-                    break;
+                if (!inflater.finished()) {
+                    throw new IllegalArgumentException("Incomplete compressed container sync payload");
                 }
             }
             return output.toByteArray();
@@ -91,8 +90,11 @@ public class ContainerValueConfig implements Packet<ContainerValueConfig> {
     public void fromBytes(ByteBuf buf) {
         this.Name = buf.readShort();
         this.Type = buf.readByte();
+        if (Type != TYPE_BYTES && Type != TYPE_STRING) {
+            throw new IllegalArgumentException("Invalid container sync type: " + Type);
+        }
         boolean compressed = buf.readBoolean();
-        int length = buf.readInt();
+        int length = PacketPayloads.readCount(buf, Byte.BYTES, "container payload bytes");
         byte[] payload = new byte[length];
         buf.readBytes(payload);
         byte[] decoded = compressed ? inflate(payload) : payload;
@@ -130,14 +132,15 @@ public class ContainerValueConfig implements Packet<ContainerValueConfig> {
 
     @Override
     public IMessage onMessage(ContainerValueConfig message, MessageContext ctx) {
-        var c = Minecraft.getMinecraft().player.openContainer;
-        if (c instanceof CFNBaseContainer cc) {
-            if (message.Type == TYPE_BYTES) {
-                cc.bytesSync(message.Name, message.BytesValue);
-            } else {
-                cc.stringSync(message.Name, message.StringValue);
+        PacketTasks.client(ctx, player -> {
+            if (player.openContainer instanceof CFNBaseContainer container) {
+                if (message.Type == TYPE_BYTES) {
+                    container.bytesSync(message.Name, message.BytesValue);
+                } else {
+                    container.stringSync(message.Name, message.StringValue);
+                }
             }
-        }
+        });
         return null;
     }
 }

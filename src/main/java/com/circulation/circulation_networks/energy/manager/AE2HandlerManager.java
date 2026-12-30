@@ -10,7 +10,6 @@ import com.circulation.circulation_networks.energy.handler.AE2Handler;
 import com.circulation.circulation_networks.manager.MappedEnergyHandlerProvider;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectMap;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
-import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
 import it.unimi.dsi.fastutil.objects.ReferenceSet;
 import net.minecraft.item.ItemStack;
 import net.minecraft.tileentity.TileEntity;
@@ -20,8 +19,7 @@ public final class AE2HandlerManager implements IEnergyHandlerManager, MappedEne
 
     public static final AE2HandlerManager INSTANCE = new AE2HandlerManager();
 
-    private final Reference2ObjectMap<IEnergyGrid, BackendLease> grids = new Reference2ObjectOpenHashMap<>();
-    private final Reference2ObjectMap<IEnergyHandler, BackendLease> backends = new Reference2ObjectOpenHashMap<>();
+    private final Reference2ObjectMap<IEnergyGrid, AE2BackendHandler> grids = new Reference2ObjectOpenHashMap<>();
 
     private AE2HandlerManager() {
     }
@@ -43,49 +41,41 @@ public final class AE2HandlerManager implements IEnergyHandlerManager, MappedEne
         AE2Handler endpoint = requireEndpoint(boundHandler);
         IEnergyGrid identity = endpoint.backendIdentity();
         ReferenceSet<IEnergyGrid> connectedGrids = endpoint.componentGrids();
-        BackendLease lease = findExactComponent(connectedGrids);
-        if (lease == null) {
-            lease = new BackendLease(new AE2BackendHandler(identity), connectedGrids);
-            backends.put(lease.backend, lease);
-            for (IEnergyGrid grid : connectedGrids) {
-                grids.put(grid, lease);
-            }
+        if (!connectedGrids.contains(identity)) {
+            throw new IllegalStateException("AE2 endpoint does not belong to its energy component");
         }
-        if (lease.references == Integer.MAX_VALUE) {
-            throw new IllegalStateException("AE2 shared-backend reference count exhausted");
+        AE2BackendHandler backend = grids.get(identity);
+        if (backend == null || !ownsComponent(backend, connectedGrids)) {
+            backend = new AE2BackendHandler(identity, connectedGrids);
+            for (int i = 0, n = backend.gridCount(); i < n; ++i) grids.put(backend.gridAt(i), backend);
         }
-        lease.references++;
-        return lease.backend;
+        backend.retainEndpoint();
+        return backend;
+    }
+
+    private boolean ownsComponent(AE2BackendHandler backend, ReferenceSet<IEnergyGrid> component) {
+        if (backend.gridCount() != component.size()) return false;
+        for (int i = 0, n = backend.gridCount(); i < n; ++i) {
+            IEnergyGrid grid = backend.gridAt(i);
+            // A component can lose only some of its grids while the old endpoints are still retiring.
+            if (!component.contains(grid) || grids.get(grid) != backend) return false;
+        }
+        return true;
     }
 
     @Override
     public void releaseSharedBackend(IEnergyHandler boundHandler, IEnergyHandler sharedBackend) {
         requireEndpoint(boundHandler);
-        BackendLease lease = backends.get(sharedBackend);
-        if (lease == null || lease.references <= 0) {
-            throw new IllegalStateException("AE2 shared backend lease is inconsistent");
+        if (!(sharedBackend instanceof AE2BackendHandler backend)) {
+            throw new IllegalStateException("Unknown AE2 shared backend");
         }
-        lease.references--;
-        if (lease.references == 0) {
-            backends.remove(sharedBackend);
-            removeGridMappings(lease);
-            lease.backend.close();
+        if (backend.releaseEndpoint()) {
+            for (int i = 0, n = backend.gridCount(); i < n; ++i) {
+                IEnergyGrid identity = backend.gridAt(i);
+                if (grids.get(identity) == backend) grids.remove(identity);
+            }
+            backend.close();
         }
-    }
-
-    private void removeGridMappings(BackendLease retired) {
-        // A newer component may already have claimed some of these identities.
-        for (var identity : retired.grids) {
-            if (grids.get(identity) == retired) grids.remove(identity);
-        }
-    }
-
-    private BackendLease findExactComponent(ReferenceSet<IEnergyGrid> component) {
-        if (component.isEmpty()) {
-            throw new IllegalStateException("AE2 endpoint has an empty energy-grid component");
-        }
-        BackendLease candidate = grids.get(component.iterator().next());
-        return candidate != null && candidate.matches(component) ? candidate : null;
     }
 
     @Override
@@ -126,20 +116,5 @@ public final class AE2HandlerManager implements IEnergyHandlerManager, MappedEne
     @Override
     public double getMultiplying() {
         return 2.0D;
-    }
-
-    private static final class BackendLease {
-        private final AE2BackendHandler backend;
-        private final ReferenceOpenHashSet<IEnergyGrid> grids;
-        private int references;
-
-        private BackendLease(AE2BackendHandler backend, ReferenceSet<IEnergyGrid> grids) {
-            this.backend = backend;
-            this.grids = new ReferenceOpenHashSet<>(grids);
-        }
-
-        private boolean matches(ReferenceSet<IEnergyGrid> candidate) {
-            return grids.size() == candidate.size() && grids.containsAll(candidate);
-        }
     }
 }

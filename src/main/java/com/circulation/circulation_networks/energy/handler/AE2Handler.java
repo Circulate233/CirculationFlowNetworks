@@ -1,5 +1,6 @@
 package com.circulation.circulation_networks.energy.handler;
 
+import com.circulation.circulation_networks.api.hub.HubMetadata;
 import appeng.api.networking.IGrid;
 import appeng.api.networking.IGridNode;
 import appeng.api.networking.energy.IEnergyGrid;
@@ -8,12 +9,12 @@ import appeng.tile.grid.AENetworkPowerTile;
 import appeng.tile.networking.TileController;
 import appeng.tile.networking.TileEnergyAcceptor;
 import com.circulation.circulation_networks.api.EnergyAmount;
+import com.circulation.circulation_networks.api.EnergyNumericType;
 import com.circulation.circulation_networks.api.HandlerTickResult;
 import com.circulation.circulation_networks.api.IEnergyHandler;
 import com.circulation.circulation_networks.manager.EnergyHandlerNotReadyException;
-import com.circulation.circulation_networks.manager.HandlerBindingPolicy;
-import com.circulation.circulation_networks.manager.HandlerInvalidationSink;
-import com.circulation.circulation_networks.network.nodes.HubNode;
+import com.circulation.circulation_networks.api.HandlerBindingPolicy;
+import com.circulation.circulation_networks.api.HandlerInvalidationSink;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
 import it.unimi.dsi.fastutil.objects.ReferenceSet;
@@ -154,7 +155,7 @@ public final class AE2Handler implements IEnergyHandler {
     }
 
     @Override
-    public void bindItem(ItemStack itemStack, @Nullable HubNode.HubMetadata hubMetadata) {
+    public void bindItem(ItemStack itemStack, @Nullable HubMetadata hubMetadata) {
         throw new UnsupportedOperationException("AE2 does not support item energy bindings");
     }
 
@@ -164,37 +165,82 @@ public final class AE2Handler implements IEnergyHandler {
     }
 
     @Override
-    public EnergyAmount receiveEnergy(EnergyAmount maxReceive, @Nullable HubNode.HubMetadata hubMetadata) {
+    public EnergyNumericType getNumericType(@Nullable HubMetadata hubMetadata) {
+        return EnergyNumericType.BIG;
+    }
+
+    @Override
+    public int canExtractInt(@Nullable HubMetadata hubMetadata) {
         throw endpointTransferCall();
     }
 
     @Override
-    public EnergyAmount extractEnergy(EnergyAmount maxExtract, @Nullable HubNode.HubMetadata hubMetadata) {
+    public int canReceiveInt(@Nullable HubMetadata hubMetadata) {
         throw endpointTransferCall();
     }
 
     @Override
-    public EnergyAmount canExtractValue(@Nullable HubNode.HubMetadata hubMetadata) {
+    public int extractInt(int maximum, @Nullable HubMetadata hubMetadata) {
         throw endpointTransferCall();
     }
 
     @Override
-    public EnergyAmount canReceiveValue(@Nullable HubNode.HubMetadata hubMetadata) {
+    public int receiveInt(int maximum, @Nullable HubMetadata hubMetadata) {
         throw endpointTransferCall();
     }
 
     @Override
-    public boolean canExtract(IEnergyHandler receiveHandler, @Nullable HubNode.HubMetadata hubMetadata) {
+    public long canExtractLong(@Nullable HubMetadata hubMetadata) {
+        throw endpointTransferCall();
+    }
+
+    @Override
+    public long canReceiveLong(@Nullable HubMetadata hubMetadata) {
+        throw endpointTransferCall();
+    }
+
+    @Override
+    public long extractLong(long maximum, @Nullable HubMetadata hubMetadata) {
+        throw endpointTransferCall();
+    }
+
+    @Override
+    public long receiveLong(long maximum, @Nullable HubMetadata hubMetadata) {
+        throw endpointTransferCall();
+    }
+
+    @Override
+    public EnergyAmount canExtractBig(@Nullable HubMetadata hubMetadata) {
+        throw endpointTransferCall();
+    }
+
+    @Override
+    public EnergyAmount canReceiveBig(@Nullable HubMetadata hubMetadata) {
+        throw endpointTransferCall();
+    }
+
+    @Override
+    public EnergyAmount extractBig(EnergyAmount maximum, @Nullable HubMetadata hubMetadata) {
+        throw endpointTransferCall();
+    }
+
+    @Override
+    public EnergyAmount receiveBig(EnergyAmount maximum, @Nullable HubMetadata hubMetadata) {
+        throw endpointTransferCall();
+    }
+
+    @Override
+    public boolean canExtract(IEnergyHandler receiveHandler, @Nullable HubMetadata hubMetadata) {
         return false;
     }
 
     @Override
-    public boolean canReceive(IEnergyHandler sendHandler, @Nullable HubNode.HubMetadata hubMetadata) {
+    public boolean canReceive(IEnergyHandler sendHandler, @Nullable HubMetadata hubMetadata) {
         return true;
     }
 
     @Override
-    public EnergyType getType(@Nullable HubNode.HubMetadata hubMetadata) {
+    public EnergyType getType(@Nullable HubMetadata hubMetadata) {
         return EnergyType.RECEIVE;
     }
 }

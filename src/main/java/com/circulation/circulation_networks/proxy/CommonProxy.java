@@ -13,6 +13,8 @@ import com.circulation.circulation_networks.events.BlockEntityLifeCycleEvent;
 import com.circulation.circulation_networks.handlers.NodePlacementValidationHandler;
 import com.circulation.circulation_networks.handlers.NodeRescanHandler;
 import com.circulation.circulation_networks.handlers.LongDistanceRelayInteractionHandler;
+import com.circulation.circulation_networks.manager.ChargingManager;
+import com.circulation.circulation_networks.manager.CirculationShielderManager;
 import com.circulation.circulation_networks.manager.DatPersistenceScheduler;
 import com.circulation.circulation_networks.manager.EnergyMachineManager;
 import com.circulation.circulation_networks.manager.EnergyTypeOverrideManager;
@@ -64,6 +66,7 @@ import net.minecraft.tileentity.TileEntity;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.EnumHand;
 import net.minecraft.world.World;
+import net.minecraft.world.WorldServer;
 import net.minecraftforge.common.DimensionManager;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.RegistryEvent;
@@ -80,7 +83,6 @@ import net.minecraftforge.fml.common.network.NetworkRegistry;
 import net.minecraftforge.fml.relauncher.Side;
 import org.jetbrains.annotations.Nullable;
 
-import java.util.List;
 import java.util.UUID;
 
 import static com.circulation.circulation_networks.CirculationFlowNetworks.NET_CHANNEL;
@@ -180,6 +182,7 @@ public class CommonProxy implements IGuiHandler {
 
     @SubscribeEvent
     public void onServerTick(TickEvent.ServerTickEvent event) {
+        if (CirculationFlowNetworks.isStopping()) return;
         if (event.phase == TickEvent.Phase.START) {
             EnergyMachineManager.INSTANCE.onServerTick();
         } else {
@@ -194,7 +197,23 @@ public class CommonProxy implements IGuiHandler {
 
     @SubscribeEvent
     public void onChunkLoad(ChunkEvent.Load event) {
-        if (event.getWorld().isRemote) {
+        if (event.getWorld().isRemote || CirculationFlowNetworks.isStopping()) {
+            return;
+        }
+        if (event.getWorld() instanceof WorldServer world && !world.isCallingFromMinecraftThread()) {
+            world.addScheduledTask(() -> {
+                if (DimensionManager.getWorld(world.provider.getDimension()) == world
+                    && world.getChunkProvider().getLoadedChunk(event.getChunk().x, event.getChunk().z) == event.getChunk()) {
+                    onChunkLoad(event);
+                }
+            });
+            return;
+        }
+        if (NetworkManager.INSTANCE.deferringMutations()) {
+            NetworkManager.INSTANCE.deferMutation(() -> {
+                if (event.getWorld().getChunkProvider().getLoadedChunk(
+                    event.getChunk().x, event.getChunk().z) == event.getChunk()) onChunkLoad(event);
+            });
             return;
         }
         EnergyMachineManager.INSTANCE.markChunkLoaded(
@@ -210,10 +229,20 @@ public class CommonProxy implements IGuiHandler {
             return;
         }
         World world = event.getWorld();
-        for (TileEntity blockEntity : event.getChunk().getTileEntityMap().values()) {
-            if (!(blockEntity instanceof INodeBlockEntity<?> nodeBlockEntity)) {
-                continue;
-            }
+        // Validation may add another tile to the same chunk.
+        var tiles = event.getChunk().getTileEntityMap();
+        ObjectArrayList<TileEntity> nodes = null;
+        for (TileEntity tile : tiles.values()) {
+            if (!(tile instanceof INodeBlockEntity<?>)) continue;
+            if (nodes == null) nodes = new ObjectArrayList<>(2);
+            nodes.add(tile);
+        }
+        if (nodes == null) return;
+        final Object[] candidates = nodes.elements();
+        for (int i = 0, n = nodes.size(); i < n; ++i) {
+            TileEntity blockEntity = (TileEntity) candidates[i];
+            if (tiles.get(blockEntity.getPos()) != blockEntity || blockEntity.isInvalid()) continue;
+            INodeBlockEntity<?> nodeBlockEntity = (INodeBlockEntity<?>) blockEntity;
             nodeBlockEntity.syncNodeAfterNetworkInit();
             BlockEntityLifecycleHooks.dispatchValidate(
                 new BlockEntityLifeCycleEvent.Validate(world, blockEntity.getPos(), blockEntity)
@@ -223,7 +252,22 @@ public class CommonProxy implements IGuiHandler {
 
     @SubscribeEvent
     public void onChunkUnload(ChunkEvent.Unload event) {
-        if (event.getWorld().isRemote) {
+        if (event.getWorld().isRemote || CirculationFlowNetworks.isStopping()) {
+            return;
+        }
+        if (event.getWorld() instanceof WorldServer world && !world.isCallingFromMinecraftThread()) {
+            world.addScheduledTask(() -> {
+                if (DimensionManager.getWorld(world.provider.getDimension()) != world) return;
+                var current = world.getChunkProvider().getLoadedChunk(event.getChunk().x, event.getChunk().z);
+                if (current == null || current == event.getChunk()) onChunkUnload(event);
+            });
+            return;
+        }
+        if (NetworkManager.INSTANCE.deferringMutations()) {
+            NetworkManager.INSTANCE.deferMutation(() -> {
+                var current = event.getWorld().getChunkProvider().getLoadedChunk(event.getChunk().x, event.getChunk().z);
+                if (current == null || current == event.getChunk()) onChunkUnload(event);
+            });
             return;
         }
         EnergyMachineManager.INSTANCE.markChunkUnloaded(
@@ -242,11 +286,15 @@ public class CommonProxy implements IGuiHandler {
         if (world == null || world.isRemote) {
             return;
         }
-        List<TileEntity> loadedTileEntities = new ObjectArrayList<>(world.loadedTileEntityList);
-        for (TileEntity blockEntity : loadedTileEntities) {
-            if (!(blockEntity instanceof BaseNodeTileEntity<?> nodeBlockEntity)) {
-                continue;
-            }
+        ObjectArrayList<BaseNodeTileEntity<?>> nodes = new ObjectArrayList<>();
+        for (TileEntity blockEntity : world.loadedTileEntityList) {
+            if (blockEntity instanceof BaseNodeTileEntity<?> node) nodes.add(node);
+        }
+        final Object[] candidates = nodes.elements();
+        for (int i = 0, n = nodes.size(); i < n; ++i) {
+            BaseNodeTileEntity<?> nodeBlockEntity = (BaseNodeTileEntity<?>) candidates[i];
+            TileEntity blockEntity = nodeBlockEntity;
+            if (blockEntity.isInvalid() || blockEntity.getWorld() != world) continue;
             nodeBlockEntity.syncNodeAfterNetworkInit();
             BlockEntityLifecycleHooks.dispatchValidate(new BlockEntityLifeCycleEvent.Validate(world, blockEntity.getPos(), blockEntity));
         }
@@ -261,27 +309,50 @@ public class CommonProxy implements IGuiHandler {
 
     @SubscribeEvent
     public void onWorldLoad(WorldEvent.Load event) {
-        if (!event.getWorld().isRemote && event.getWorld().provider.getDimension() == 0) {
+        World world = event.getWorld();
+        if (world.isRemote || CirculationFlowNetworks.isStopping()) return;
+        if (world instanceof WorldServer serverWorld && !serverWorld.isCallingFromMinecraftThread()) {
+            serverWorld.addScheduledTask(() -> {
+                if (DimensionManager.getWorld(world.provider.getDimension()) == world) onWorldLoad(event);
+            });
+            return;
+        }
+        if (NetworkManager.INSTANCE.deferringMutations()) {
+            NetworkManager.INSTANCE.deferMutation(() -> {
+                if (DimensionManager.getWorld(world.provider.getDimension()) == world) onWorldLoad(event);
+            });
+            return;
+        }
+        if (world.provider.getDimension() == 0) {
             EnergyTypeOverrideManager.get();
             HubChannelManager.INSTANCE.load();
         }
-        if (!event.getWorld().isRemote && NetworkManager.INSTANCE.isInit()) {
-            revalidateLoadedNodeBlockEntities(event.getWorld());
-        }
+        if (NetworkManager.INSTANCE.isInit()) revalidateLoadedNodeBlockEntities(world);
     }
 
     @SubscribeEvent
     public void onWorldUnload(WorldEvent.Unload event) {
-        if (!event.getWorld().isRemote) {
-            EnergyMachineManager.INSTANCE.clearDimensionChunkResidency(
-                event.getWorld().provider.getDimension()
-            );
+        World world = event.getWorld();
+        if (world.isRemote || CirculationFlowNetworks.isStopping()) return;
+        if (world instanceof WorldServer serverWorld && !serverWorld.isCallingFromMinecraftThread()) {
+            serverWorld.addScheduledTask(() -> onWorldUnload(event));
+            return;
         }
+        if (NetworkManager.INSTANCE.deferringMutations()) {
+            NetworkManager.INSTANCE.deferMutation(() -> onWorldUnload(event));
+            return;
+        }
+        int dimension = world.provider.getDimension();
+        World current = DimensionManager.getWorld(dimension);
+        if (current != null && current != world) return;
+        CirculationShielderManager.INSTANCE.clearDimension(dimension);
+        EnergyMachineManager.INSTANCE.clearDimensionChunkResidency(dimension);
     }
 
     @SubscribeEvent
     public void onPlayerChangedDimension(PlayerEvent.PlayerChangedDimensionEvent event) {
         if (event.player instanceof EntityPlayerMP player) {
+            NodeNetworkRendering.removePlayer(player);
             NET_CHANNEL.sendTo(RenderingClear.INSTANCE, player);
             NET_CHANNEL.sendTo(new ConfigOverrideRendering(player.dimension), player);
             NET_CHANNEL.sendTo(new PocketNodeRendering(player), player);
@@ -299,6 +370,10 @@ public class CommonProxy implements IGuiHandler {
 
     @SubscribeEvent
     public void onPlayerLoggedOut(PlayerEvent.PlayerLoggedOutEvent event) {
+        if (event.player instanceof EntityPlayerMP player) {
+            NodeNetworkRendering.removePlayer(player);
+            ChargingManager.INSTANCE.onPlayerLogout(player);
+        }
         HubChannelManager.INSTANCE.markOnlinePlayersDirty();
     }
 

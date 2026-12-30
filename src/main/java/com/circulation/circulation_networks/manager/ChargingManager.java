@@ -1,7 +1,8 @@
 package com.circulation.circulation_networks.manager;
 
+import com.circulation.circulation_networks.api.hub.HubMetadata;
 import com.circulation.circulation_networks.CirculationFlowNetworks;
-import com.circulation.circulation_networks.api.EnergyAmount;
+import com.circulation.circulation_networks.api.IEnergyHandlerManager;
 import com.circulation.circulation_networks.api.IGrid;
 import com.circulation.circulation_networks.api.hub.HubPermissionLevel;
 import com.circulation.circulation_networks.api.node.IChargingNode;
@@ -12,6 +13,7 @@ import com.circulation.circulation_networks.network.nodes.HubNode;
 import com.circulation.circulation_networks.utils.ChunkCoordUtils;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.ints.IntArrays;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
@@ -21,8 +23,7 @@ import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
-import it.unimi.dsi.fastutil.objects.Reference2ObjectMap;
-import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ObjectArrays;
 import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
 import it.unimi.dsi.fastutil.objects.ReferenceSet;
 import it.unimi.dsi.fastutil.objects.ReferenceSets;
@@ -36,15 +37,19 @@ import net.minecraftforge.fml.common.Optional;
 import net.minecraft.server.MinecraftServer;
 
 import org.jetbrains.annotations.Nullable;
-import java.util.Collection;
+import java.util.Arrays;
+import java.util.Comparator;
 import java.util.List;
 import java.util.UUID;
 
-import static com.circulation.circulation_networks.manager.EnergyMachineManager.transferEnergy;
+import static com.circulation.circulation_networks.manager.EnergyScheduler.transferEnergy;
 
 public final class ChargingManager {
 
     public static final ChargingManager INSTANCE = new ChargingManager();
+
+    /** Built-in managers that fully reset their item handlers on unbind. */
+    public interface ReusableItemManager extends IEnergyHandlerManager {}
 
     private static final class Accessories {
         private static final boolean LOADED = Loader.isModLoaded("baubles");
@@ -61,64 +66,41 @@ public final class ChargingManager {
     private final Int2ObjectMap<Object2ObjectMap<IChargingNode, LongSet>> nodeScope = new Int2ObjectOpenHashMap<>();
     private final ReferenceSet<IHubNode> dimensionalHubs = new ReferenceOpenHashSet<>();
     private final Int2ObjectMap<ReferenceSet<IHubNode>> wideAreaHubs = new Int2ObjectOpenHashMap<>();
-    private final Reference2ObjectMap<IGrid, ObjectArrayList<EnergyTransferParticipant>> tickChargeTargetsByGrid = new Reference2ObjectOpenHashMap<>();
-    private final ObjectArrayList<IGrid> activeChargeTargetGrids = new ObjectArrayList<>();
-    private final ObjectArrayList<EnergyTransferParticipant> channelTargetsScratch = new ObjectArrayList<>();
-    private final Object2ObjectMap<UUID, PlayerChargeState> playerStates = new Object2ObjectOpenHashMap<>();
+    private static final Comparator<Object> BY_GRID = (left, right) ->
+        Integer.compare(((ChargeTargets) left).gridOrder, ((ChargeTargets) right).gridOrder);
+    private final ObjectArrayList<RoutingGroup> activeChargingGroups = new ObjectArrayList<>();
+    private Object[] chargeOrderScratch = ObjectArrays.EMPTY_ARRAY;
+    private int[] gridOffsets = IntArrays.EMPTY_ARRAY;
+    private final Object2ObjectOpenHashMap<UUID, PlayerChargeState> playerStates = new Object2ObjectOpenHashMap<>();
     private final ObjectArrayList<PlayerChargeState> activePlayerStates = new ObjectArrayList<>();
     private final ObjectOpenHashSet<UUID> onlinePlayerIdsScratch = new ObjectOpenHashSet<>();
-    private final ObjectArrayList<EnergyTransferParticipant> chargeTargetsScratch = new ObjectArrayList<>();
-    private final ObjectArrayList<ObjectArrayList<EnergyTransferParticipant>> chargeTargetLists = new ObjectArrayList<>();
     private long onlinePlayersVersion = Long.MIN_VALUE;
 
     @Optional.Method(modid = "baubles")
-    private static void collectAccessory(Collection<EnergyTransferParticipant> invs,
-                                         EntityPlayer player,
-                                         IGrid grid,
-                                         @Nullable HubNode.HubMetadata hubMetadata) {
-        var h = BaublesApi.getBaublesHandler(player);
-        for (var i = 0; i < h.getSlots(); i++) {
-            var stack = h.getStackInSlot(i);
-            var handler = EnergyHandlerRuntime.bindItem(stack, hubMetadata);
-            if (handler == null) continue;
-            var participant = EnergyTransferParticipant.obtain(handler, grid, hubMetadata);
-            if (canReceiveMore(participant)) {
-                invs.add(participant);
-                continue;
-            }
-            participant.recycle();
+    private static void collectAccessory(ChargeTargets targets, EntityPlayer player, int base) {
+        var accessories = BaublesApi.getBaublesHandler(player);
+        for (int i = 0, n = accessories.getSlots(); i < n; ++i) {
+            targets.collect(base + i, accessories.getStackInSlot(i));
         }
     }
 
-    private static void collectChargeablesForGrid(IGrid grid,
-                                                  EntityPlayer player,
-                                                  PlayerChargeState state,
-                                                  Collection<EnergyTransferParticipant> result) {
-        byte preferences = resolveChargingPreferenceMask(grid, player);
-        if (preferences == 0) {
-            return;
-        }
-
-        HubNode.HubMetadata hubMetadata = getHubMetadata(grid);
-
+    private static void collectChargeablesForGrid(EntityPlayer player, PlayerChargeState state,
+                                                    ChargeTargets targets, byte preferences) {
+        int slots = state.inventory.size();
         if ((preferences & CHARGE_PREF_INVENTORY) != 0) {
-            collectFromSlots(result, state.inventory, 9, state.inventory.size(), grid, hubMetadata);
+            for (int i = 9; i < slots; ++i) targets.collect(i, state.inventory.get(i));
         }
-        if ((preferences & CHARGE_PREF_OFF_HAND) != 0) {
-            collectFromStack(result, player.getHeldItemOffhand(), grid, hubMetadata);
-        }
+        if ((preferences & CHARGE_PREF_OFF_HAND) != 0) targets.collect(slots, player.getHeldItemOffhand());
         if ((preferences & CHARGE_PREF_HOTBAR) != 0) {
-            collectFromSlots(result, state.inventory, 0, 9, grid, hubMetadata);
-        } else {
-            if ((preferences & CHARGE_PREF_MAIN_HAND) != 0) {
-                collectFromStack(result, player.getHeldItemMainhand(), grid, hubMetadata);
-            }
+            for (int i = 0, n = Math.min(9, slots); i < n; ++i) targets.collect(i, state.inventory.get(i));
+        } else if ((preferences & CHARGE_PREF_MAIN_HAND) != 0) {
+            targets.collect(player.inventory.currentItem, player.getHeldItemMainhand());
         }
         if ((preferences & CHARGE_PREF_ARMOR) != 0) {
-            collectFromSlots(result, state.armor, 0, state.armor.size(), grid, hubMetadata);
+            for (int i = 0, n = state.armor.size(); i < n; ++i) targets.collect(slots + 1 + i, state.armor.get(i));
         }
         if ((preferences & CHARGE_PREF_ACCESSORY) != 0 && Accessories.LOADED) {
-            collectAccessory(result, player, grid, hubMetadata);
+            collectAccessory(targets, player, slots + 1 + state.armor.size());
         }
     }
 
@@ -142,95 +124,63 @@ public final class ChargingManager {
         return hubNode.getChargingPreference(player.getUniqueID()).toByte();
     }
 
-    private static void collectFromSlots(Collection<EnergyTransferParticipant> result,
-                                         List<ItemStack> items,
-                                         int startIndex, int endIndex,
-                                         IGrid grid,
-                                         @Nullable HubNode.HubMetadata hubMetadata) {
-        for (int i = startIndex; i < endIndex; i++) {
-            if (i >= items.size()) break;
-            collectFromStack(result, items.get(i), grid, hubMetadata);
+    void queueTargets(IGrid grid, ChargeTargets target) {
+        GridParticipantIndex index = GridParticipantIndex.of(grid);
+        RoutingGroup group = index.group;
+        ObjectArrayList<ChargeTargets> targets = group.chargeTargets;
+        if (targets == null) group.chargeTargets = targets = new ObjectArrayList<>(1);
+        target.gridOrder = index.groupIndex;
+        if (targets.isEmpty()) {
+            activeChargingGroups.add(group);
+        } else if (targets.get(targets.size() - 1).gridOrder > target.gridOrder) {
+            group.needsChargeOrdering = true;
         }
+        targets.add(target);
     }
 
-    private static void collectFromStack(Collection<EnergyTransferParticipant> result,
-                                         ItemStack stack,
-                                         IGrid grid,
-                                         @Nullable HubNode.HubMetadata hubMetadata) {
-        var handler = EnergyHandlerRuntime.bindItem(stack, hubMetadata);
-        if (handler == null) {
-            return;
-        }
-        var participant = EnergyTransferParticipant.obtain(handler, grid, hubMetadata);
-        if (canReceiveMore(participant)) {
-            result.add(participant);
-            return;
-        }
-
-        participant.recycle();
-    }
-
-    private static boolean canReceiveMore(EnergyTransferParticipant participant) {
-        EnergyAmount amount = participant.canReceiveValue();
-        try {
-            return amount.isPositive();
-        } finally {
-            amount.recycle();
-        }
-    }
-
-    private void transferEnergyToTargets(long epoch) {
-        for (int index = 0, size = activeChargeTargetGrids.size(); index < size; index++) {
-            IGrid grid = activeChargeTargetGrids.get(index);
+    void transferEnergyToTargets(long epoch) {
+        Object[] groups = activeChargingGroups.elements();
+        for (int i = 0, n = activeChargingGroups.size(); i < n; ++i) {
+            RoutingGroup group = (RoutingGroup) groups[i];
+            if (group.routingEpoch() != epoch || !group.beginChargingEpoch(epoch)) continue;
             try {
-                transferEnergyForGrid(grid, epoch);
+                ObjectArrayList<ChargeTargets> targets = group.chargeTargets;
+                if (group.needsChargeOrdering) orderByGrid(targets, group.gridCount());
+                long startNanos = System.nanoTime();
+                transferEnergy(group.send(), targets, EnergyMachineManager.Status.EXTRACT, epoch);
+                transferEnergy(group.storage(), targets, EnergyMachineManager.Status.EXTRACT, epoch);
+                EnergyMachineManager.recordDistributedChannelTickTimeNanos(group, System.nanoTime() - startNanos);
             } catch (RuntimeException exception) {
-                CirculationFlowNetworks.LOGGER.error("Charging transfer failed for grid {}", grid.getId(), exception);
+                CirculationFlowNetworks.LOGGER.error("Charging transfer failed for group containing grid {}",
+                    group.gridAt(0).getId(), exception);
             }
         }
     }
 
-    private void transferEnergyForGrid(IGrid grid, long epoch) {
-        UUID channelId = grid.getParticipantIndex().channelId();
-        if (channelId != null) {
-            transferEnergyForChannel(channelId, epoch);
-            return;
-        }
-        ObjectArrayList<EnergyTransferParticipant> chargingTargets = tickChargeTargetsByGrid.get(grid);
-        if (chargingTargets == null || chargingTargets.isEmpty() || !grid.getParticipantIndex().isRoutingActive()
-            || grid.getParticipantIndex().send().isEmpty() && grid.getParticipantIndex().storage().isEmpty()) {
-            return;
-        }
-        long startNanos = System.nanoTime();
-        transferEnergy(grid.getParticipantIndex().send(), chargingTargets, EnergyMachineManager.Status.EXTRACT, epoch);
-        transferEnergy(grid.getParticipantIndex().storage(), chargingTargets, EnergyMachineManager.Status.EXTRACT, epoch);
-        EnergyMachineManager.recordGridTickTimeNanos(grid, System.nanoTime() - startNanos);
-    }
-
-    private void transferEnergyForChannel(UUID channelId, long epoch) {
-        ChannelParticipantIndex.ChannelEntry channel = ChannelParticipantIndex.INSTANCE.channel(channelId);
-        if (channel == null) {
-            throw new IllegalStateException("Charging grid references an unindexed channel " + channelId);
-        }
-        if (!channel.beginChargingEpoch(epoch)) {
-            return;
-        }
-        channelTargetsScratch.clear();
-        for (int gridIndex = 0, gridCount = channel.gridCount(); gridIndex < gridCount; gridIndex++) {
-            IGrid channelGrid = channel.gridAt(gridIndex);
-            ObjectArrayList<EnergyTransferParticipant> targets = tickChargeTargetsByGrid.get(channelGrid);
-            if (targets != null) {
-                channelTargetsScratch.addAll(targets);
+    // A stable sort preserves player order within a grid. A single grid or ordered input needs no copy.
+    private void orderByGrid(ObjectArrayList<ChargeTargets> targets, int gridCount) {
+        int size = targets.size();
+        Object[] data = targets.elements();
+        if (chargeOrderScratch.length < size) chargeOrderScratch = ObjectArrays.grow(chargeOrderScratch, size, 0);
+        System.arraycopy(data, 0, chargeOrderScratch, 0, size);
+        try {
+            if (gridCount > size) {
+                // A few players may be on a channel with thousands of inactive grids.
+                ObjectArrays.mergeSort(data, 0, size, BY_GRID, chargeOrderScratch);
+            } else {
+                // Dense channel. Count offsets instead of comparing every pair of sorted runs.
+                if (gridOffsets.length < gridCount) gridOffsets = IntArrays.grow(gridOffsets, gridCount, 0);
+                Arrays.fill(gridOffsets, 0, gridCount, 0);
+                for (int i = 0; i < size; ++i) ++gridOffsets[((ChargeTargets) data[i]).gridOrder];
+                for (int i = 1; i < gridCount; ++i) gridOffsets[i] += gridOffsets[i - 1];
+                for (int i = size - 1; i >= 0; --i) {
+                    ChargeTargets target = (ChargeTargets) chargeOrderScratch[i];
+                    data[--gridOffsets[target.gridOrder]] = target;
+                }
             }
+        } finally {
+            Arrays.fill(chargeOrderScratch, 0, size, null);
         }
-        if (channelTargetsScratch.isEmpty() || !channel.isRoutingActive() || channel.routingEpoch() != epoch
-            || channel.send().isEmpty() && channel.storage().isEmpty()) {
-            return;
-        }
-        long startNanos = System.nanoTime();
-        transferEnergy(channel.send(), channelTargetsScratch, EnergyMachineManager.Status.EXTRACT, epoch);
-        transferEnergy(channel.storage(), channelTargetsScratch, EnergyMachineManager.Status.EXTRACT, epoch);
-        EnergyMachineManager.recordDistributedChannelTickTimeNanos(channel, System.nanoTime() - startNanos);
     }
 
     static ChargingPluginScope getChargingPluginScope(IHubNode hub) {
@@ -242,7 +192,7 @@ public final class ChargingManager {
     }
 
     @Nullable
-    private static HubNode.HubMetadata getHubMetadata(@Nullable IGrid grid) {
+    private static HubMetadata getHubMetadata(@Nullable IGrid grid) {
         if (grid == null) {
             return null;
         }
@@ -252,7 +202,6 @@ public final class ChargingManager {
 
     void onServerTick(MinecraftServer server, long epoch) {
         var players = server.getPlayerList().getPlayers();
-        prepareChargeTargetScratch();
         long version = HubChannelManager.INSTANCE.getOnlinePlayersVersion();
         if (onlinePlayersVersion != version || activePlayerStates.size() != players.size()) {
             refreshPlayerStates(server, version);
@@ -280,7 +229,6 @@ public final class ChargingManager {
             for (int i = 0; i < activePlayerStates.size(); i++) {
                 activePlayerStates.get(i).clear();
             }
-            channelTargetsScratch.clear();
         }
     }
 
@@ -308,23 +256,21 @@ public final class ChargingManager {
         for (IHubNode hub : dimensionalHubs) {
             IGrid grid = hub.getGrid();
             if (grid != null && grid.getHubNode() == hub && hub.isActive()) {
-                collectDimensionalChargeTargetsForGrid(grid, hub);
+                collectDimensionalChargeTargetsForGrid(grid);
             }
         }
     }
 
-    private void collectDimensionalChargeTargetsForGrid(IGrid grid, IHubNode hub) {
+    private void collectDimensionalChargeTargetsForGrid(IGrid grid) {
         if (!canSupplyCharge(grid)) {
             return;
         }
-        for (int index = 0; index < activePlayerStates.size(); index++) {
-            PlayerChargeState state = activePlayerStates.get(index);
-            var player = state.player;
-            if (state.reachableGrids.contains(grid)
-                || hub.getPermissionLevel(player.getUniqueID()) == HubPermissionLevel.NONE) {
-                continue;
-            }
-            collectGridChargeTargets(grid, player, state);
+        Object[] players = activePlayerStates.elements();
+        for (int i = 0, n = activePlayerStates.size(); i < n; ++i) {
+            PlayerChargeState state = (PlayerChargeState) players[i];
+            if (state.reachableGrids.contains(grid)) continue;
+            // collectGridChargeTargets checks the current hub's permissions before inspecting any slots.
+            collectGridChargeTargets(grid, state.player, state);
         }
     }
 
@@ -368,57 +314,31 @@ public final class ChargingManager {
     }
 
     private static boolean canSupplyCharge(IGrid grid) {
-        var participants = grid.getParticipantIndex();
-        UUID channelId = participants.channelId();
-        if (channelId != null) {
-            var channel = ChannelParticipantIndex.INSTANCE.channel(channelId);
-            return channel != null && channel.isRoutingActive()
-                && (!channel.send().isEmpty() || !channel.storage().isEmpty());
-        }
-        return participants.isRoutingActive()
-            && (!participants.send().isEmpty() || !participants.storage().isEmpty());
+        RoutingGroup group = GridParticipantIndex.of(grid).group;
+        return group.isRoutingActive() && (!group.send().isEmpty() || !group.storage().isEmpty());
     }
 
     private void collectGridChargeTargets(IGrid grid, EntityPlayer player, PlayerChargeState state) {
-        try {
-            collectChargeablesForGrid(grid, player, state, chargeTargetsScratch);
-            if (!chargeTargetsScratch.isEmpty()) {
-                getChargeTargets(grid).addAll(chargeTargetsScratch);
-                chargeTargetsScratch.clear();
-            }
-        } finally {
-            for (int i = 0; i < chargeTargetsScratch.size(); i++) {
-                chargeTargetsScratch.get(i).recycle();
-            }
-            chargeTargetsScratch.clear();
-        }
+        byte preferences = resolveChargingPreferenceMask(grid, player);
+        if (preferences == 0) return;
+        ChargeTargets targets = state.nextTargets();
+        targets.metadata = getHubMetadata(grid);
+        collectChargeablesForGrid(player, state, targets, preferences);
+        if (targets.count > 0) queueTargets(grid, targets);
     }
 
-    private void prepareChargeTargetScratch() {
-        if (!activeChargeTargetGrids.isEmpty()) {
-            recycleChargeTargets();
+    void recycleChargeTargets() {
+        Object[] groups = activeChargingGroups.elements();
+        for (int i = 0, n = activeChargingGroups.size(); i < n; ++i) {
+            RoutingGroup group = (RoutingGroup) groups[i];
+            group.chargeTargets.clear();
+            group.needsChargeOrdering = false;
         }
-    }
-
-    private void recycleChargeTargets() {
-        for (int index = 0, size = activeChargeTargetGrids.size(); index < size; index++) {
-            IGrid grid = activeChargeTargetGrids.get(index);
-            ObjectArrayList<EnergyTransferParticipant> targets = tickChargeTargetsByGrid.get(grid);
-            if (targets == null) {
-                continue;
-            }
-            for (int i = 0; i < targets.size(); i++) {
-                targets.get(i).recycle();
-            }
-            targets.clear();
-            chargeTargetLists.add(targets);
-        }
-        tickChargeTargetsByGrid.clear();
-        activeChargeTargetGrids.clear();
+        activeChargingGroups.clear();
     }
 
     private void releaseOfflinePlayerStates() {
-        for (var iterator = playerStates.object2ObjectEntrySet().iterator(); iterator.hasNext(); ) {
+        for (var iterator = playerStates.object2ObjectEntrySet().fastIterator(); iterator.hasNext(); ) {
             var entry = iterator.next();
             if (onlinePlayerIdsScratch.contains(entry.getKey())) {
                 continue;
@@ -426,17 +346,6 @@ public final class ChargingManager {
             entry.getValue().clearAndRelease();
             iterator.remove();
         }
-    }
-
-    private ObjectArrayList<EnergyTransferParticipant> getChargeTargets(IGrid grid) {
-        ObjectArrayList<EnergyTransferParticipant> targets = tickChargeTargetsByGrid.get(grid);
-        if (targets == null) {
-            targets = chargeTargetLists.isEmpty() ? new ObjectArrayList<>()
-                : chargeTargetLists.remove(chargeTargetLists.size() - 1);
-            tickChargeTargetsByGrid.put(grid, targets);
-            activeChargeTargetGrids.add(grid);
-        }
-        return targets;
     }
 
     public void addNode(INode node) {
@@ -559,13 +468,24 @@ public final class ChargingManager {
         }
     }
 
-    void initGrid(Collection<NetworkManager.GridEntry> entries) {
-        for (var entry : entries) {
-            if (entry.grid().getNodes().isEmpty()) continue;
-            for (INode node : entry.grid().getNodes()) {
-                addNode(node);
-            }
+    void initGrid(ObjectArrayList<IGrid> loaded) {
+        Object[] grids = loaded.elements();
+        for (int i = 0, n = loaded.size(); i < n; ++i) {
+            for (INode node : ((IGrid) grids[i]).getNodes()) addNode(node);
         }
+    }
+
+    public void onPlayerLogout(EntityPlayer player) {
+        if (NetworkManager.INSTANCE.deferringMutations()) {
+            NetworkManager.INSTANCE.deferMutation(() -> onPlayerLogout(player));
+            return;
+        }
+        PlayerChargeState state = playerStates.get(player.getUniqueID());
+        if (state == null || state.player != player) return;
+        playerStates.remove(state.playerId);
+        activePlayerStates.remove(state);
+        state.clearAndRelease();
+        onlinePlayersVersion = Long.MIN_VALUE;
     }
 
     public void onServerStop() {
@@ -574,15 +494,13 @@ public final class ChargingManager {
         wideAreaHubs.clear();
         dimensionalHubs.clear();
         recycleChargeTargets();
-        tickChargeTargetsByGrid.clear();
-        channelTargetsScratch.clear();
+        chargeOrderScratch = ObjectArrays.EMPTY_ARRAY;
+        gridOffsets = IntArrays.EMPTY_ARRAY;
         for (PlayerChargeState state : playerStates.values()) {
             state.clearAndRelease();
         }
         playerStates.clear();
         activePlayerStates.clear();
-        chargeTargetLists.clear();
-        chargeTargetsScratch.clear();
         onlinePlayerIdsScratch.clear();
         onlinePlayersVersion = Long.MIN_VALUE;
     }
@@ -598,6 +516,15 @@ public final class ChargingManager {
         List<ItemStack> armor;
         final ReferenceSet<IGrid> reachableGrids = new ReferenceOpenHashSet<>();
 
+        // Each participating grid has a separate binding array, even for the same stack.
+        private final ObjectArrayList<ChargeTargets> targets = new ObjectArrayList<>();
+        private int used;
+
+        ChargeTargets nextTargets() {
+            if (used == targets.size()) targets.add(new ChargeTargets());
+            return targets.get(used++);
+        }
+
         PlayerChargeState(EntityPlayer player) {
             prepare(player);
         }
@@ -610,11 +537,15 @@ public final class ChargingManager {
         }
 
         void clear() {
+            Object[] buffers = targets.elements();
+            for (int i = 0; i < used; ++i) ((ChargeTargets) buffers[i]).release();
+            used = 0;
             reachableGrids.clear();
         }
 
         void clearAndRelease() {
             clear();
+            targets.clear();
             inventory = null;
             armor = null;
             playerId = null;

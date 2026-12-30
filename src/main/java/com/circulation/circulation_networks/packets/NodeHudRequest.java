@@ -1,9 +1,9 @@
 package com.circulation.circulation_networks.packets;
 
+import com.circulation.circulation_networks.api.IInteraction;
 import com.circulation.circulation_networks.CirculationFlowNetworks;
 import com.circulation.circulation_networks.api.API;
 import com.circulation.circulation_networks.api.node.INode;
-import com.circulation.circulation_networks.manager.EnergyMachineManager;
 import com.circulation.circulation_networks.manager.PocketNodeManager;
 import com.circulation.circulation_networks.registry.PocketNodeItems;
 import com.circulation.circulation_networks.utils.Packet;
@@ -54,13 +54,15 @@ public final class NodeHudRequest implements Packet<NodeHudRequest> {
 
     @Override
     public @Nullable IMessage onMessage(NodeHudRequest message, MessageContext ctx) {
-        EntityPlayerMP sender = ctx.getServerHandler().player;
+        PacketTasks.server(ctx, sender -> respond(sender, BlockPos.fromLong(message.posLong)));
+        return null;
+    }
 
-        BlockPos pos = BlockPos.fromLong(message.posLong);
-        if (sender.getDistanceSq(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5) > 64 * 64) return null;
+    private static void respond(EntityPlayerMP sender, BlockPos pos) {
+        if (!PacketTasks.isNear(sender, pos, 64 * 64)) return;
 
         INode node = API.getNodeAt(sender.world, pos);
-        if (node == null) return null;
+        if (node == null || node.getDimensionId() != sender.dimension || !node.isActive()) return;
 
         String displayName = resolveDisplayName(sender, pos, node);
 
@@ -71,7 +73,7 @@ public final class NodeHudRequest implements Packet<NodeHudRequest> {
 
         if (node.getGrid() != null) {
             nodeCount = node.getGrid().getNodes().size();
-            EnergyMachineManager.Interaction interaction =
+            IInteraction interaction =
                 node.getGrid().getInteraction();
             if (interaction != null) {
                 input = interaction.getInputString();
@@ -84,6 +86,5 @@ public final class NodeHudRequest implements Packet<NodeHudRequest> {
             new NodeHudData(pos, displayName, input, output, interactionTimeMicros, nodeCount),
             sender
         );
-        return null;
     }
 }

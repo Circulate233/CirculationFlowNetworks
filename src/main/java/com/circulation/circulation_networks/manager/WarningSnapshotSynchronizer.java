@@ -1,5 +1,6 @@
 package com.circulation.circulation_networks.manager;
 
+import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.longs.LongCollection;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongSet;
@@ -22,7 +23,7 @@ final class WarningSnapshotSynchronizer {
     private final long rangeSyncIntervalTicks;
     private final LongSupplier nanoTime;
     private final Object2ObjectMap<UUID, PlayerState> players = new Object2ObjectOpenHashMap<>();
-    private final LongOpenHashSet desiredVisible = new LongOpenHashSet();
+    private final LongArrayList desiredVisible = new LongArrayList();
 
     WarningSnapshotSynchronizer(long rangeSyncIntervalTicks) {
         this(rangeSyncIntervalTicks, System::nanoTime);
@@ -44,19 +45,19 @@ final class WarningSnapshotSynchronizer {
      * @param playerId stable player identity
      * @param dimensionKey canonical, collision-free identity of the player's current dimension
      * @param tick monotonically increasing server tick
-     * @param globalPositions complete warning set for the dimension
+     * @param candidates unique positions covering every potentially visible warning
      * @param isVisible position visibility predicate for this player
      * @param sink complete-snapshot receiver
      */
     void synchronize(UUID playerId,
-                        String dimensionKey,
+                     String dimensionKey,
                      long tick,
-                     LongSet globalPositions,
+                     LongCollection candidates,
                      LongPredicate isVisible,
                      SnapshotSink sink) {
         Objects.requireNonNull(playerId, "playerId");
         Objects.requireNonNull(dimensionKey, "dimensionKey");
-        Objects.requireNonNull(globalPositions, "globalPositions");
+        Objects.requireNonNull(candidates, "candidates");
         Objects.requireNonNull(isVisible, "isVisible");
         Objects.requireNonNull(sink, "sink");
 
@@ -69,12 +70,24 @@ final class WarningSnapshotSynchronizer {
         }
 
         desiredVisible.clear();
-        for (long position : globalPositions) {
-            if (isVisible.test(position)) {
+        boolean visibleChanged = false;
+        if (candidates instanceof LongArrayList list) {
+            long[] data = list.elements();
+            for (int i = 0, n = list.size(); i < n; ++i) {
+                long position = data[i];
+                if (!isVisible.test(position)) continue;
                 desiredVisible.add(position);
+                if (!visibleChanged && !dimension.visiblePositions.contains(position)) visibleChanged = true;
+            }
+        } else {
+            for (var iterator = candidates.iterator(); iterator.hasNext(); ) {
+                long position = iterator.nextLong();
+                if (!isVisible.test(position)) continue;
+                desiredVisible.add(position);
+                if (!visibleChanged && !dimension.visiblePositions.contains(position)) visibleChanged = true;
             }
         }
-        boolean visibleChanged = !dimension.visiblePositions.equals(desiredVisible);
+        visibleChanged |= desiredVisible.size() != dimension.visiblePositions.size();
         long now = desiredVisible.isEmpty() ? 0L : nanoTime.getAsLong();
         // Client expiry follows client ticks, independently of a slow server's tick rate.
         boolean refreshDue = !desiredVisible.isEmpty()
@@ -112,6 +125,7 @@ final class WarningSnapshotSynchronizer {
     void clear() {
         players.clear();
         desiredVisible.clear();
+        desiredVisible.trim();
     }
 
     /**

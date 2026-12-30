@@ -1,7 +1,7 @@
 package com.circulation.circulation_networks.energy.manager;
 
 import com.circulation.circulation_networks.api.IEnergyHandler;
-import com.circulation.circulation_networks.api.IEnergyHandlerManager;
+import com.circulation.circulation_networks.manager.ChargingManager.ReusableItemManager;
 import com.circulation.circulation_networks.CirculationFlowNetworks;
 import com.circulation.circulation_networks.energy.handler.EUHandler;
 import com.circulation.circulation_networks.manager.EnergyMachineManager;
@@ -11,27 +11,25 @@ import ic2.api.energy.event.EnergyTileUnloadEvent;
 import ic2.api.energy.tile.IEnergyTile;
 import ic2.api.item.ElectricItem;
 import ic2.core.block.wiring.TileEntityCable;
+import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Reference2LongOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
 import net.minecraft.item.ItemStack;
 import net.minecraft.tileentity.TileEntity;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.WorldServer;
+import net.minecraftforge.common.DimensionManager;
+import net.minecraftforge.event.world.WorldEvent;
 import net.minecraftforge.fml.common.eventhandler.EventPriority;
 import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
 
-public final class EUHandlerManager implements IEnergyHandlerManager {
+public final class EUHandlerManager implements ReusableItemManager {
 
     public static final EUHandlerManager INSTANCE = new EUHandlerManager();
 
-    private final Reference2LongOpenHashMap<IEnergyTile> lifecycleGenerations = new Reference2LongOpenHashMap<>();
-    private final Reference2ObjectOpenHashMap<IEnergyTile, EnergyTilePosition> boundPositions =
-        new Reference2ObjectOpenHashMap<>();
-    private long lifecycleGeneration;
+    private final Reference2ObjectOpenHashMap<WorldServer, WorldTiles> worlds = new Reference2ObjectOpenHashMap<>();
 
-    private EUHandlerManager() {
-        lifecycleGenerations.defaultReturnValue(Long.MIN_VALUE);
-    }
+    private EUHandlerManager() {}
 
     @Override
     public boolean isAvailable(TileEntity tileEntity) {
@@ -75,145 +73,114 @@ public final class EUHandlerManager implements IEnergyHandlerManager {
 
     @SubscribeEvent(priority = EventPriority.LOWEST)
     public void onEnergyTileLoad(EnergyTileLoadEvent event) {
-        if (!(event.getWorld() instanceof WorldServer server)) return;
-        IEnergyTile energyTile = event.tile;
-        long generation = nextLifecycleGeneration(energyTile);
-        queueLoad(server, energyTile, generation);
+        if (event.getWorld() instanceof WorldServer world) submit(world, event.tile, true);
     }
 
     @SubscribeEvent(priority = EventPriority.LOWEST)
     public void onEnergyTileUnload(EnergyTileUnloadEvent event) {
-        if (!(event.getWorld() instanceof WorldServer server)) return;
-        IEnergyTile energyTile = event.tile;
-        long generation = nextLifecycleGeneration(energyTile);
-        EnergyTilePosition invalidatedPosition = removeBoundPosition(energyTile);
-        if (invalidatedPosition == null) {
-            invalidatedPosition = resolvePosition(server, energyTile);
+        if (event.getWorld() instanceof WorldServer world) submit(world, event.tile, false);
+    }
+
+    @SubscribeEvent
+    public void onWorldUnload(WorldEvent.Unload event) {
+        if (event.getWorld() instanceof WorldServer world) {
+            synchronized (worlds) {
+                worlds.remove(world);
+            }
         }
-        queueUnload(server, energyTile, invalidatedPosition, generation);
     }
 
-    synchronized long nextLifecycleGeneration(IEnergyTile energyTile) {
-        if (lifecycleGeneration == Long.MAX_VALUE) {
-            throw new IllegalStateException("IC2 lifecycle generation exhausted");
+    // Only event stamps cross the thread boundary. Neither IC2 lookups nor the position
+    // index can be accessed from a mod's background event thread.
+    private void submit(WorldServer world, IEnergyTile tile, boolean load) {
+        if (tile instanceof TileEntityCable) return;
+        final WorldTiles index;
+        final long stamp;
+        synchronized (worlds) {
+            if (CirculationFlowNetworks.isStopping()) return;
+            index = worlds.computeIfAbsent(world, ignored -> new WorldTiles());
+            stamp = ++index.generation;
+            index.pending.put(tile, stamp);
         }
-        long generation = ++lifecycleGeneration;
-        lifecycleGenerations.put(energyTile, generation);
-        return generation;
-    }
-
-    synchronized EnergyTilePosition removeBoundPosition(IEnergyTile energyTile) {
-        return boundPositions.remove(energyTile);
-    }
-
-    synchronized boolean trackBoundPosition(IEnergyTile energyTile,
-                                            EnergyTilePosition position,
-                                            long generation) {
-        if (lifecycleGenerations.getLong(energyTile) != generation) {
-            return false;
+        if (world.isCallingFromMinecraftThread()) {
+            apply(world, index, tile, stamp, load, false);
+        } else {
+            world.addScheduledTask(() -> apply(world, index, tile, stamp, load, true));
         }
-        boundPositions.put(energyTile, position);
-        return true;
     }
 
-    private void queueLoad(WorldServer eventWorld, IEnergyTile energyTile, long generation) {
+    private void apply(WorldServer world, WorldTiles index, IEnergyTile tile, long stamp,
+                       boolean load, boolean scheduled) {
+        synchronized (worlds) {
+            if (worlds.get(world) != index || index.pending.getLong(tile) != stamp) return;
+        }
         try {
-            if (energyTile instanceof TileEntityCable) {
-                return;
+            if (CirculationFlowNetworks.isStopping()) return;
+            if (scheduled && DimensionManager.getWorld(world.provider.getDimension()) != world) return;
+            BlockPos position;
+            if (!load && index.positions.containsKey(tile)) {
+                position = BlockPos.fromLong(index.positions.getLong(tile));
+            } else {
+                if (EnergyNet.instance.getWorld(tile) != world) return;
+                position = EnergyNet.instance.getPos(tile);
+                if (position == null) return;
             }
-            EnergyTilePosition position = resolvePosition(eventWorld, energyTile);
-            if (position == null || !trackBoundPosition(energyTile, position, generation)) {
-                return;
+            // Resolving a modded position can itself post a more recent lifecycle event.
+            synchronized (worlds) {
+                if (worlds.get(world) != index || index.pending.getLong(tile) != stamp) return;
             }
-            EnergyMachineManager.INSTANCE.onBlockPositionReady(eventWorld, position.blockPosition());
-        } catch (RuntimeException exception) {
-            CirculationFlowNetworks.LOGGER.error("Failed to queue IC2 energy tile load generation {}", generation,
-                exception);
+            long packed = position.toLong();
+            if (load) {
+                if (index.positions.containsKey(tile) && index.positions.getLong(tile) != packed) {
+                    long previous = index.positions.getLong(tile);
+                    if (index.release(tile, previous)) {
+                        EnergyMachineManager.INSTANCE.onManagerUnavailableAtPosition(
+                            world, BlockPos.fromLong(previous), this);
+                    }
+                }
+                index.track(tile, packed);
+                EnergyMachineManager.INSTANCE.onBlockPositionReady(world, position);
+            } else if (index.release(tile, packed)) {
+                EnergyMachineManager.INSTANCE.onManagerUnavailableAtPosition(world, position, this);
+            }
+        } catch (RuntimeException failure) {
+            CirculationFlowNetworks.LOGGER.error("Failed to process IC2 energy tile {} generation {}",
+                load ? "load" : "unload", stamp, failure);
+        } finally {
+            synchronized (worlds) {
+                if (index.pending.getLong(tile) == stamp) index.pending.removeLong(tile);
+                if (index.pending.isEmpty() && index.positions.isEmpty() && worlds.get(world) == index) {
+                    worlds.remove(world);
+                }
+            }
         }
     }
 
-    private void queueUnload(WorldServer eventWorld,
-                             IEnergyTile energyTile,
-                             EnergyTilePosition invalidatedPosition,
-                             long generation) {
-        try {
-            if (claimManagerRemoval(energyTile, invalidatedPosition, generation)) {
-                EnergyMachineManager.INSTANCE.onManagerUnavailableAtPosition(
-                    eventWorld, invalidatedPosition.blockPosition(), this
-                );
+    public void onServerStop() {
+        synchronized (worlds) {
+            worlds.clear();
+        }
+    }
+
+    /** A loaded world owns one reverse index. Several IC2 subtiles may occupy the same block. */
+    private static final class WorldTiles {
+        final Reference2LongOpenHashMap<IEnergyTile> pending = new Reference2LongOpenHashMap<>();
+        final Reference2LongOpenHashMap<IEnergyTile> positions = new Reference2LongOpenHashMap<>();
+        final Long2IntOpenHashMap occupants = new Long2IntOpenHashMap();
+        long generation;
+
+        void track(IEnergyTile tile, long packed) {
+            if (positions.containsKey(tile)) return;
+            positions.put(tile, packed);
+            occupants.addTo(packed, 1);
+        }
+
+        boolean release(IEnergyTile tile, long packed) {
+            if (positions.containsKey(tile)) {
+                positions.removeLong(tile);
+                if (occupants.addTo(packed, -1) == 1) occupants.remove(packed);
             }
-        } catch (RuntimeException exception) {
-            CirculationFlowNetworks.LOGGER.error("Failed to queue IC2 energy tile unload generation {}", generation,
-                exception);
-        }
-    }
-
-    synchronized boolean claimManagerRemoval(IEnergyTile energyTile,
-                                             EnergyTilePosition invalidatedPosition,
-                                             long generation) {
-        if (lifecycleGenerations.getLong(energyTile) != generation) {
-            return false;
-        }
-        lifecycleGenerations.removeLong(energyTile);
-        return invalidatedPosition != null && !hasBoundPosition(invalidatedPosition);
-    }
-
-    public synchronized void onServerStop() {
-        lifecycleGenerations.clear();
-        boundPositions.clear();
-        lifecycleGeneration = 0L;
-    }
-
-    private boolean hasBoundPosition(EnergyTilePosition position) {
-        if (position == null) {
-            return false;
-        }
-        for (EnergyTilePosition boundPosition : boundPositions.values()) {
-            if (boundPosition.equals(position)) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private static EnergyTilePosition resolvePosition(WorldServer eventWorld, IEnergyTile energyTile) {
-        if (EnergyNet.instance.getWorld(energyTile) != eventWorld) {
-            return null;
-        }
-        BlockPos position = EnergyNet.instance.getPos(energyTile);
-        return position == null
-            ? null
-            : new EnergyTilePosition(eventWorld.provider.getDimension(), position.toLong());
-    }
-
-    static final class EnergyTilePosition {
-        private final int dimensionId;
-        private final long packedPosition;
-
-        EnergyTilePosition(int dimensionId, long packedPosition) {
-            this.dimensionId = dimensionId;
-            this.packedPosition = packedPosition;
-        }
-
-        BlockPos blockPosition() {
-            return BlockPos.fromLong(packedPosition);
-        }
-
-        @Override
-        public boolean equals(Object other) {
-            if (this == other) {
-                return true;
-            }
-            if (!(other instanceof EnergyTilePosition position)) {
-                return false;
-            }
-            return dimensionId == position.dimensionId && packedPosition == position.packedPosition;
-        }
-
-        @Override
-        public int hashCode() {
-            int result = Integer.hashCode(dimensionId);
-            return 31 * result + Long.hashCode(packedPosition);
+            return !occupants.containsKey(packed);
         }
     }
 }

@@ -1,13 +1,13 @@
 package com.circulation.circulation_networks.energy.manager;
 
 import com.circulation.circulation_networks.api.IEnergyHandler;
-import com.circulation.circulation_networks.api.IEnergyHandlerManager;
+import com.circulation.circulation_networks.manager.ChargingManager.ReusableItemManager;
 import com.circulation.circulation_networks.energy.handler.FEHandler;
 import net.minecraft.item.ItemStack;
 import net.minecraft.tileentity.TileEntity;
 import net.minecraftforge.energy.CapabilityEnergy;
 
-public final class FEHandlerManager implements IEnergyHandlerManager {
+public final class FEHandlerManager implements ReusableItemManager {
 
     @Override
     public boolean isAvailable(TileEntity tileEntity) {

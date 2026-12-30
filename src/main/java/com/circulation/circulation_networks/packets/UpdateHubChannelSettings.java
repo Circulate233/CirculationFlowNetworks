@@ -11,6 +11,7 @@ import org.jetbrains.annotations.Nullable;
 
 public final class UpdateHubChannelSettings implements Packet<UpdateHubChannelSettings> {
 
+    private static final PermissionMode[] PERMISSION_MODES = PermissionMode.values();
     private String name;
     private byte permissionModeId;
 
@@ -37,11 +38,12 @@ public final class UpdateHubChannelSettings implements Packet<UpdateHubChannelSe
     @Override
     public @Nullable IMessage onMessage(UpdateHubChannelSettings message, MessageContext ctx) {
         HubChannelAction.schedule(ctx, (player, hub) -> {
+            if (!PacketPayloads.validOrdinal(message.permissionModeId, PERMISSION_MODES.length)) return;
             HubChannelManager.INSTANCE.updateChannelSettings(
                 hub,
                 player.getUniqueID(),
                 message.name,
-                PermissionMode.fromId(message.permissionModeId),
+                PERMISSION_MODES[message.permissionModeId],
                 HubChannelManager.hasChannelManagementOverride(player)
             );
         });

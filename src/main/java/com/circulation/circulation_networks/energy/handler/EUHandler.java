@@ -1,13 +1,12 @@
 package com.circulation.circulation_networks.energy.handler;
 
+import com.circulation.circulation_networks.api.hub.HubMetadata;
 import com.circulation.circulation_networks.api.EnergyAmount;
-import com.circulation.circulation_networks.api.EnergyAmounts;
+import com.circulation.circulation_networks.api.EnergyNumericType;
 import com.circulation.circulation_networks.api.HandlerTickResult;
 import com.circulation.circulation_networks.api.IEnergyHandler;
-import com.circulation.circulation_networks.manager.HandlerBindingPolicy;
-import com.circulation.circulation_networks.manager.HandlerInvalidationSink;
-import com.circulation.circulation_networks.network.nodes.HubNode;
-import com.circulation.circulation_networks.utils.EnergyAmountConversionUtils;
+import com.circulation.circulation_networks.api.HandlerBindingPolicy;
+import com.circulation.circulation_networks.api.HandlerInvalidationSink;
 import ic2.api.energy.EnergyNet;
 import ic2.api.energy.tile.IEnergySink;
 import ic2.api.energy.tile.IEnergySource;
@@ -26,7 +25,7 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.Objects;
 
-public class EUHandler implements IEnergyHandler {
+public class EUHandler implements IEnergyHandler.OnDemandCleanCheck {
     private static final long MAX_EXACT_FE_TRANSFER = 1L << 52;
     private static final double MAX_EU_TRANSFER = Long.MAX_VALUE / 4.0D;
     private static final HandlerBindingPolicy BINDING_POLICY = HandlerBindingPolicy.of(
@@ -36,7 +35,7 @@ public class EUHandler implements IEnergyHandler {
         HandlerBindingPolicy.PairMatching.NONE
     );
 
-    private EnergyType energyType;
+    private EnergyType energyType = EnergyType.INVALID;
     // Budget backoff can skip the exact periodic tick; refresh on the next eligible callback.
     private long lastRoleRefreshEpoch = Long.MIN_VALUE;
     @Nullable
@@ -53,18 +52,13 @@ public class EUHandler implements IEnergyHandler {
     @Nullable
     private TileEntity blockEntity;
     private long activeEpoch = Long.MIN_VALUE;
+    private long sampledOutput = -1, sampledInput = -1;
+    private double sampledMaxCharge;
 
-    static EnergyAmount positiveFeAmountFromEu(double valueEu) {
-        if (!(valueEu > 0.0D)) {
-            return EnergyAmount.obtain(0L);
-        }
-        if (!Double.isFinite(valueEu)) {
-            return EnergyAmount.obtain(Long.MAX_VALUE);
-        }
-        if (valueEu >= MAX_EU_TRANSFER) {
-            return EnergyAmount.obtain(Long.MAX_VALUE);
-        }
-        return EnergyAmountConversionUtils.obtainFromDoubleFloor(valueEu * 4.0D);
+    static long positiveFeFromEu(double valueEu) {
+        if (!(valueEu > 0.0D)) return 0L;
+        if (valueEu >= MAX_EU_TRANSFER) return Long.MAX_VALUE;
+        return (long) (valueEu * 4.0D);
     }
 
     private void clearTickState() {
@@ -178,6 +172,33 @@ public class EUHandler implements IEnergyHandler {
     }
 
     @Override
+    public boolean hasReadOnlyLimits() { return true; }
+
+    @Override
+    public boolean isClean() {
+        sampledOutput = sampledInput = -1;
+        if (isItem) {
+            sampledMaxCharge = ElectricItem.manager.getMaxCharge(itemStack);
+            double charge = ElectricItem.manager.getCharge(itemStack);
+            if (!Double.isFinite(sampledMaxCharge) || !Double.isFinite(charge)) return false;
+            sampledInput = positiveFeFromEu(sampledMaxCharge - charge);
+            return sampledInput == 0;
+        }
+        if (send == null && receive == null) return false;
+        if (send != null) {
+            double offer = send.getOfferedEnergy();
+            if (!Double.isFinite(offer)) return false;
+            sampledOutput = positiveFeFromEu(offer);
+            if (sampledOutput > 0) return false;
+        }
+        if (receive == null) return true;
+        double demand = receive.getDemandedEnergy();
+        if (!Double.isFinite(demand)) return false;
+        sampledInput = positiveFeFromEu(demand);
+        return sampledInput == 0;
+    }
+
+    @Override
     public HandlerBindingPolicy bindingPolicy() {
         return BINDING_POLICY;
     }
@@ -205,6 +226,7 @@ public class EUHandler implements IEnergyHandler {
             throw new IllegalArgumentException("EU handler epoch must increase: previous " + activeEpoch + ", got " + epoch);
         }
         activeEpoch = epoch;
+        sampledOutput = sampledInput = -1;
         if (lastRoleRefreshEpoch == Long.MIN_VALUE || epoch - lastRoleRefreshEpoch >= 20L) {
             lastRoleRefreshEpoch = epoch;
             EnergyType previous = energyType;
@@ -222,6 +244,7 @@ public class EUHandler implements IEnergyHandler {
 
     @Override
     public void unbindBlockEntity() {
+        sampledOutput = sampledInput = -1;
         lastRoleRefreshEpoch = Long.MIN_VALUE;
         clearTickState();
         cachedTile = null;
@@ -230,7 +253,7 @@ public class EUHandler implements IEnergyHandler {
     }
 
     @Override
-    public void bindItem(ItemStack itemStack, @Nullable HubNode.HubMetadata hubMetadata) {
+    public void bindItem(ItemStack itemStack, @Nullable HubMetadata hubMetadata) {
         if (blockEntity != null || isItem) {
             throw new IllegalStateException("EU handler is already bound");
         }
@@ -241,6 +264,7 @@ public class EUHandler implements IEnergyHandler {
 
     @Override
     public void unbindItem() {
+        sampledOutput = sampledInput = -1;
         this.energyType = EnergyType.INVALID;
         this.send = null;
         this.receive = null;
@@ -249,52 +273,114 @@ public class EUHandler implements IEnergyHandler {
     }
 
     @Override
-    public EnergyAmount receiveEnergy(EnergyAmount maxReceive, @Nullable HubNode.HubMetadata hubMetadata) {
-        if (!isItem && receive == null) return EnergyAmounts.ZERO;
-        long requestedFe = Math.max(0L, Math.min(MAX_EXACT_FE_TRANSFER, maxReceive.asLongClamped()));
-        if (requestedFe == 0L) return EnergyAmounts.ZERO;
+    public EnergyNumericType getNumericType(@Nullable HubMetadata hubMetadata) {
+        if (isItem) {
+            double maximumCharge = sampledInput >= 0 ? sampledMaxCharge : ElectricItem.manager.getMaxCharge(itemStack);
+            if (Double.isFinite(maximumCharge) && maximumCharge >= 0.0D
+                && positiveFeFromEu(maximumCharge) <= Integer.MAX_VALUE) {
+                return EnergyNumericType.INT;
+            }
+        }
+        // IC2 block source and sink interfaces do not expose a rated capacity.
+        return EnergyNumericType.LONG;
+    }
+
+    @Override
+    public int receiveInt(int maximum, @Nullable HubMetadata hubMetadata) {
+        return (int) receiveLong(maximum, hubMetadata);
+    }
+
+    @Override
+    public int extractInt(int maximum, @Nullable HubMetadata hubMetadata) {
+        return (int) extractLong(maximum, hubMetadata);
+    }
+
+    @Override
+    public int canReceiveInt(@Nullable HubMetadata hubMetadata) {
+        return (int) Math.min(Integer.MAX_VALUE, canReceiveLong(hubMetadata));
+    }
+
+    @Override
+    public int canExtractInt(@Nullable HubMetadata hubMetadata) {
+        return (int) Math.min(Integer.MAX_VALUE, canExtractLong(hubMetadata));
+    }
+
+    @Override
+    public long receiveLong(long maximum, @Nullable HubMetadata hubMetadata) {
+        sampledOutput = sampledInput = -1;
+        if (!isItem && receive == null) return 0L;
+        long requestedFe = Math.max(0L, Math.min(MAX_EXACT_FE_TRANSFER, maximum));
+        if (!isItem) requestedFe = Math.min(requestedFe, positiveFeFromEu(receive.getDemandedEnergy()));
+        if (requestedFe == 0L) return 0L;
         double requestedEu = requestedFe / 4.0D;
         double acceptedEu = isItem
             ? ElectricItem.manager.charge(itemStack, requestedEu, Integer.MAX_VALUE, false, false)
             : requestedEu - receive.injectEnergy(receiveFacing, requestedEu, 0);
-        if (!(acceptedEu > 0.0D)) return EnergyAmounts.ZERO;
-        return positiveFeAmountFromEu(Math.min(requestedEu, acceptedEu));
+        return Math.min(requestedFe, positiveFeFromEu(Math.min(requestedEu, acceptedEu)));
     }
 
     @Override
-    public EnergyAmount extractEnergy(EnergyAmount maxExtract, @Nullable HubNode.HubMetadata hubMetadata) {
-        if (send == null) return EnergyAmounts.ZERO;
-        long requestedFe = Math.max(0L, Math.min(MAX_EXACT_FE_TRANSFER, maxExtract.asLongClamped()));
-        if (requestedFe == 0L) return EnergyAmounts.ZERO;
+    public long extractLong(long maximum, @Nullable HubMetadata hubMetadata) {
+        sampledOutput = sampledInput = -1;
+        if (send == null) return 0L;
+        // IC2 drawEnergy has no return value. Its live offer is the last safe bound.
+        long requestedFe = Math.min(positiveFeFromEu(send.getOfferedEnergy()), Math.min(MAX_EXACT_FE_TRANSFER, maximum));
+        if (requestedFe <= 0L) return 0L;
         send.drawEnergy(requestedFe / 4.0D);
-        return EnergyAmount.obtain(requestedFe);
+        return requestedFe;
     }
 
     @Override
-    public EnergyAmount canExtractValue(@Nullable HubNode.HubMetadata hubMetadata) {
-        if (send == null) return EnergyAmounts.ZERO;
-        return positiveFeAmountFromEu(send.getOfferedEnergy());
-    }
-
-    @Override
-    public EnergyAmount canReceiveValue(@Nullable HubNode.HubMetadata hubMetadata) {
-        if (isItem) {
-            return positiveFeAmountFromEu(
-                ElectricItem.manager.charge(itemStack, Double.MAX_VALUE, Integer.MAX_VALUE, false, true)
-            );
-        } else {
-            if (receive == null) return EnergyAmounts.ZERO;
-            return positiveFeAmountFromEu(receive.getDemandedEnergy());
+    public long canExtractLong(@Nullable HubMetadata hubMetadata) {
+        if (sampledOutput >= 0) {
+            long result = sampledOutput;
+            sampledOutput = -1;
+            return result;
         }
+        return send == null ? 0L : positiveFeFromEu(send.getOfferedEnergy());
     }
 
     @Override
-    public boolean canExtract(IEnergyHandler receiveHandler, @Nullable HubNode.HubMetadata hubMetadata) {
+    public long canReceiveLong(@Nullable HubMetadata hubMetadata) {
+        if (sampledInput >= 0) {
+            long result = sampledInput;
+            sampledInput = -1;
+            return result;
+        }
+        if (isItem) {
+            return positiveFeFromEu(ElectricItem.manager.getMaxCharge(itemStack)
+                - ElectricItem.manager.getCharge(itemStack));
+        }
+        return receive == null ? 0L : positiveFeFromEu(receive.getDemandedEnergy());
+    }
+
+    @Override
+    public EnergyAmount receiveBig(EnergyAmount maximum, @Nullable HubMetadata hubMetadata) {
+        return EnergyAmount.obtain(receiveLong(maximum.asLongClamped(), hubMetadata));
+    }
+
+    @Override
+    public EnergyAmount extractBig(EnergyAmount maximum, @Nullable HubMetadata hubMetadata) {
+        return EnergyAmount.obtain(extractLong(maximum.asLongClamped(), hubMetadata));
+    }
+
+    @Override
+    public EnergyAmount canExtractBig(@Nullable HubMetadata hubMetadata) {
+        return EnergyAmount.obtain(canExtractLong(hubMetadata));
+    }
+
+    @Override
+    public EnergyAmount canReceiveBig(@Nullable HubMetadata hubMetadata) {
+        return EnergyAmount.obtain(canReceiveLong(hubMetadata));
+    }
+
+    @Override
+    public boolean canExtract(IEnergyHandler receiveHandler, @Nullable HubMetadata hubMetadata) {
         return send != null && send.getOfferedEnergy() > 0;
     }
 
     @Override
-    public boolean canReceive(IEnergyHandler sendHandler, @Nullable HubNode.HubMetadata hubMetadata) {
+    public boolean canReceive(IEnergyHandler sendHandler, @Nullable HubMetadata hubMetadata) {
         if (isItem) {
             return ElectricItem.manager.getMaxCharge(itemStack) > 0;
         } else {
@@ -303,7 +389,7 @@ public class EUHandler implements IEnergyHandler {
     }
 
     @Override
-    public EnergyType getType(@Nullable HubNode.HubMetadata hubMetadata) {
+    public EnergyType getType(@Nullable HubMetadata hubMetadata) {
         return energyType;
     }
 }

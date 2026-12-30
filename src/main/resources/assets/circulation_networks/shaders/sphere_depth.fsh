@@ -1,31 +1,38 @@
 #version 150
 
 uniform sampler2D u_DepthTexture;
-uniform vec2 u_ScreenSize;
-uniform float u_Near;
-uniform float u_Far;
-uniform vec4 u_SphereColor;
-uniform vec4 u_IntersectionColor;
-uniform float u_IntersectionWidth;
+uniform float u_DepthScale;
+
+noperspective in float edgeDistance;
+flat in float kind;
 
 out vec4 fragColor;
 
-float linearizeDepth(float d) {
-    float z_ndc = d * 2.0 - 1.0;
-    return (2.0 * u_Near * u_Far) / (u_Far + u_Near - z_ndc * (u_Far - u_Near));
-}
-
 void main() {
-    vec2 screenUV = gl_FragCoord.xy / u_ScreenSize;
-    float sceneDepth = texture(u_DepthTexture, screenUV).r;
+    float scene = texelFetch(u_DepthTexture, ivec2(gl_FragCoord.xy), 0).r;
+    float gap = scene - gl_FragCoord.z;
+    float band = u_DepthScale * gl_FragCoord.w * gl_FragCoord.w;
 
-    float sceneLinear = linearizeDepth(sceneDepth);
-    float fragLinear = linearizeDepth(gl_FragCoord.z);
+    // The seam is the zero set of an interpolated distance. Evaluate derivatives before branching.
+    vec2 gradient = vec2(dFdx(edgeDistance), dFdy(edgeDistance));
+    // Bound the stroke on edge-on triangles so distant seams cannot light up the silhouette.
+    float gradientSq = min(dot(gradient, gradient), 0.08 * 0.08);
+    vec3 fill = kind == 0.0 ? vec3(0.0, 0.08, 0.16)
+              : kind == 1.0 ? vec3(0.08, 0.04, 0.16) : vec3(0.0, 0.1, 0.02);
+    // Most fragments need just the premultiplied fill, outside the 1.5-pixel antialiasing band.
+    if (gap > band && edgeDistance * edgeDistance >= 2.25 * gradientSq) {
+        fragColor = vec4(fill, 0.2);
+        return;
+    }
 
-    float diff = abs(sceneLinear - fragLinear);
+    vec3 wire = kind == 0.0 ? vec3(0.4, 0.8, 1.0)
+              : kind == 1.0 ? vec3(0.8, 0.6, 1.0) : vec3(0.4, 1.0, 0.4);
+    if (gap <= band) {
+        fragColor = vec4(min(wire * 1.3, vec3(1.0)), 1.0);
+        return;
+    }
 
-    float halfWidth = u_IntersectionWidth;
-    float intersection = 1.0 - smoothstep(halfWidth, u_IntersectionWidth, diff);
-
-    fragColor = mix(u_SphereColor, u_IntersectionColor, intersection);
+    float pixels = edgeDistance * inversesqrt(max(gradientSq, 1e-14));
+    float wireAlpha = 0.8 * clamp(1.5 - pixels, 0.0, 1.0);
+    fragColor = mix(vec4(fill, 0.2), vec4(wire, 1.0), wireAlpha);
 }

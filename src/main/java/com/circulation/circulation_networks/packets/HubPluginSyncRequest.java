@@ -5,7 +5,6 @@ import com.circulation.circulation_networks.network.nodes.HubPluginSyncSupport;
 import com.circulation.circulation_networks.tiles.nodes.TileEntityHub;
 import com.circulation.circulation_networks.utils.Packet;
 import io.netty.buffer.ByteBuf;
-import net.minecraft.entity.player.EntityPlayerMP;
 import net.minecraft.util.math.BlockPos;
 import net.minecraftforge.fml.common.network.simpleimpl.IMessage;
 import net.minecraftforge.fml.common.network.simpleimpl.MessageContext;
@@ -34,20 +33,17 @@ public final class HubPluginSyncRequest implements Packet<HubPluginSyncRequest> 
 
     @Override
     public @Nullable IMessage onMessage(HubPluginSyncRequest message, MessageContext ctx) {
-        EntityPlayerMP sender = ctx.getServerHandler().player;
-        BlockPos pos = BlockPos.fromLong(message.posLong);
-        if (sender.getDistanceSq(pos.getX() + 0.5D, pos.getY() + 0.5D, pos.getZ() + 0.5D) > 64 * 64) {
-            return null;
-        }
-
-        if (!(sender.world.getTileEntity(pos) instanceof TileEntityHub hub)) {
-            return null;
-        }
-
-        CirculationFlowNetworks.sendToPlayer(
-            new HubPluginSyncData(pos, HubPluginSyncSupport.snapshotPlugins(hub.getPlugins(), hub.getPlugins().getSlots())),
-            sender
-        );
+        PacketTasks.server(ctx, sender -> {
+            BlockPos pos = BlockPos.fromLong(message.posLong);
+            if (!PacketTasks.isNear(sender, pos, 64 * 64)
+                || !(sender.world.getTileEntity(pos) instanceof TileEntityHub hub) || hub.isInvalid()) {
+                return;
+            }
+            CirculationFlowNetworks.sendToPlayer(
+                new HubPluginSyncData(pos, HubPluginSyncSupport.snapshotPlugins(hub.getPlugins(), hub.getPlugins().getSlots())),
+                sender
+            );
+        });
         return null;
     }
 }

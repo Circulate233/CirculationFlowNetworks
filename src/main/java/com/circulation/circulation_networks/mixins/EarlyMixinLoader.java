@@ -9,7 +9,7 @@ import java.util.List;
 import java.util.Map;
 
 @IFMLLoadingPlugin.MCVersion("1.12.2")
-@IFMLLoadingPlugin.TransformerExclusions("com.circulation.circulation_networks.mixins")
+@IFMLLoadingPlugin.TransformerExclusions("com.circulation.circulation_networks.mixins.EarlyMixinLoader")
 public class EarlyMixinLoader implements IFMLLoadingPlugin, IEarlyMixinLoader {
 
     @Override

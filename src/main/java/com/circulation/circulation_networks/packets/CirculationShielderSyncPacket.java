@@ -40,14 +40,14 @@ public class CirculationShielderSyncPacket implements Packet<CirculationShielder
 
     @Override
     public @Nullable IMessage onMessage(CirculationShielderSyncPacket message, MessageContext ctx) {
-        if (ctx.getServerHandler().player.openContainer instanceof ContainerCirculationShielder c) {
-            var te = c.te;
-            if (te != null) {
+        PacketTasks.serverWindow(ctx, ContainerCirculationShielder.class, (player, container) -> {
+            var te = container.te;
+            if (PacketTasks.canUseContainer(player, container)) {
                 te.setScope(clampScope(message.scope));
                 te.setRedstoneMode(message.redstoneMode);
                 te.markDirty();
             }
-        }
+        });
         return null;
     }
 }

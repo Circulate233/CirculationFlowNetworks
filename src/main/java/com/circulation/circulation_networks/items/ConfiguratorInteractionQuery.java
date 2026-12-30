@@ -1,9 +1,9 @@
 package com.circulation.circulation_networks.items;
 
+import com.circulation.circulation_networks.api.IInteraction;
 import com.circulation.circulation_networks.api.EnergyAmount;
 import com.circulation.circulation_networks.api.EnergyAmounts;
 import com.circulation.circulation_networks.api.IGrid;
-import com.circulation.circulation_networks.manager.EnergyMachineManager;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 
@@ -21,7 +21,7 @@ final class ConfiguratorInteractionQuery {
     private ConfiguratorInteractionQuery() {
     }
 
-    static MachineSnapshot snapshotMachine(EnergyMachineManager.Interaction interaction) {
+    static MachineSnapshot snapshotMachine(IInteraction interaction) {
         Objects.requireNonNull(interaction, "interaction");
         EnergyAmount input = interaction.getInput();
         try {
@@ -38,7 +38,7 @@ final class ConfiguratorInteractionQuery {
         ObjectArrayList<RankedInteraction> inputs = new ObjectArrayList<>(RANKING_LIMIT);
         ObjectArrayList<RankedInteraction> outputs = new ObjectArrayList<>(RANKING_LIMIT);
         try {
-            for (Long2ObjectMap.Entry<EnergyMachineManager.Interaction> entry
+            for (Long2ObjectMap.Entry<IInteraction> entry
                 : grid.getMachineInteractions().long2ObjectEntrySet()) {
                 if (!positionFilter.test(entry.getLongKey())) {
                     continue;

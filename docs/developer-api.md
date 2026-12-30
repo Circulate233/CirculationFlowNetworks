@@ -4,10 +4,9 @@
 
 环流网络（Circulation Flow Networks）模组提供了一套完整的 API 供其他模组集成自定义能源体系、扩展节点类型和查询网络状态。
 
-本分支仅支持 Minecraft 1.12.2，源码位于 src 目录。使用仓库根目录的 Gradle Wrapper 构建。版本号来自当前提交上的发布 tag，开发构建使用最近可达的发布 tag 加提交短 hash。在以下文档中，1.12.2 版本的类名（如
-`TileEntity`、`World`、`NBTTagCompound`）在 1.20+ 版本中分别对应 `BlockEntity`、`Level`、`CompoundTag`。
+本文只适用于 Minecraft Forge 1.12.2。使用仓库根目录的 Gradle Wrapper 构建。公开接口位于 `com.circulation.circulation_networks.api` 及其子包。世界状态查询和修改应在对应游戏主线程执行。
 
-**包路径**：`com.circulation.circulation_networks.api`
+**升级提示**　旧能源处理器需要按[数值接口迁移](#数值接口迁移)重新编译。`HandlerBindingPolicy` 和 `HandlerInvalidationSink` 已移至 `api` 包。中枢数据类型移至 `api.hub`，交互统计改用 [IInteraction](#iinteraction)。
 
 ---
 
@@ -37,7 +36,10 @@
     - [ICirculationShielderBlockEntity](#icirculationshielderblockentity)
 - [能量系统](#能量系统)
     - [IEnergyHandler](#ienergyhandler)
+        - [数值接口迁移](#数值接口迁移)
+        - [绑定和生命周期](#绑定和生命周期)
     - [IEnergyHandlerManager](#ienergyhandlermanager)
+        - [并行准备](#并行准备)
     - [EnergyAmount](#energyamount)
     - [EnergyAmounts](#energyamounts)
     - [ConstantEnergyAmount](#constantenergyamount)
@@ -54,20 +56,21 @@
     - [ServerTickMachine](#servertickmachine)
 - [网格接口](#网格接口)
     - [IGrid](#igrid)
+    - [IInteraction](#iinteraction)
 
 ---
 
 ## 快速开始
 
-```
+```java
 import com.circulation.circulation_networks.api.API;
 import com.circulation.circulation_networks.api.IEnergyHandler;
 import com.circulation.circulation_networks.api.IEnergyHandlerManager;
 import com.circulation.circulation_networks.api.node.INode;
+import it.unimi.dsi.fastutil.objects.ReferenceSet;
 
 // 注册自定义能源处理器
 // 1.12.2：在 init 阶段调用，postInit 锁定前完成注册
-// 1.20.1 / 1.21.1：在模组构造与通用注册阶段调用，FMLLoadCompleteEvent 锁定前完成注册
 API.registerEnergyHandler(myEnergyHandlerManager);
 
 // 查询方块实体的能量处理器管理器
@@ -96,46 +99,48 @@ ReferenceSet<INode> allNodes = API.getAllNodes();
 
 | 方法签名                                                                                               | 说明                        |
 |----------------------------------------------------------------------------------------------------|---------------------------|
-| `@Nullable INode getNodeAt(@Nonnull World world, @Nonnull BlockPos pos)`                           | 根据坐标获取节点。可以获取到未被加载区块内的节点。 |
-| `@Nonnull ReferenceSet<INode> getAllNodes()`                                                       | 返回当前所有处于活跃状态的节点。          |
-| `@Nonnull Collection<IGrid> getAllGrids()`                                                         | 返回当前所有处于可用状态的网格。          |
-| `@Nonnull ReferenceSet<INode> getNodesCoveringPos(@Nonnull World world, @Nonnull BlockPos pos)`    | 获取链接范围覆盖指定位置所在区块的所有节点。    |
-| `@Nonnull ReferenceSet<INode> getNodesCoveringChunk(@Nonnull World world, int chunkX, int chunkZ)` | 获取链接范围覆盖指定区块的所有节点。        |
-| `@Nonnull ReferenceSet<INode> getNodesInChunk(@Nonnull World world, int chunkX, int chunkZ)`       | 返回位于指定区块内的所有活跃节点。         |
+| `@Nullable INode getNodeAt(@NotNull World world, @NotNull BlockPos pos)`                           | 根据坐标获取节点。可以获取到未被加载区块内的节点。 |
+| `@NotNull ReferenceSet<INode> getAllNodes()`                                                       | 返回当前所有处于活跃状态的节点。          |
+| `@NotNull Collection<IGrid> getAllGrids()`                                                         | 返回当前所有处于可用状态的网格。          |
+| `@NotNull ReferenceSet<INode> getNodesCoveringPos(@NotNull World world, @NotNull BlockPos pos)`    | 获取链接范围覆盖指定位置所在区块的所有节点。    |
+| `@NotNull ReferenceSet<INode> getNodesCoveringChunk(@NotNull World world, int chunkX, int chunkZ)` | 获取链接范围覆盖指定区块的所有节点。        |
+| `@NotNull ReferenceSet<INode> getNodesInChunk(@NotNull World world, int chunkX, int chunkZ)`       | 返回位于指定区块内的所有活跃节点。         |
 
 ### 能量供应节点
 
 | 方法签名                                                                                                               | 说明                                                   |
 |--------------------------------------------------------------------------------------------------------------------|------------------------------------------------------|
-| `@Nonnull ReferenceSet<IEnergySupplyNode> getEnergyNodes(@Nonnull World world, @Nonnull BlockPos pos)`             | 返回供能范围覆盖指定位置所在区块的所有能量供应节点。                           |
-| `@Nonnull ReferenceSet<IEnergySupplyNode> getEnergyNodes(@Nonnull World world, int chunkX, int chunkZ)`            | 返回供能范围覆盖指定区块的所有能量供应节点。                               |
-| `@Deprecated @Nonnull ReferenceSet<IEnergySupplyNode> getEnergyNodes(@Nonnull World world, @Nonnull ChunkPos pos)` | **已弃用**。使用 chunk 坐标或 `BlockPos` 重载代替。                |
-| `@Nonnull Set<TileEntity> getMachinesSuppliedBy(@Nonnull IEnergySupplyNode node)`                                  | 返回指定能量供应节点当前所链接的所有设备。返回集可能包含同时拥有 `IMachineNode` 的实体。 |
+| `@NotNull ReferenceSet<IEnergySupplyNode> getEnergyNodes(@NotNull World world, @NotNull BlockPos pos)`             | 返回供能范围覆盖指定位置所在区块的所有能量供应节点。                           |
+| `@NotNull ReferenceSet<IEnergySupplyNode> getEnergyNodes(@NotNull World world, int chunkX, int chunkZ)`            | 返回供能范围覆盖指定区块的所有能量供应节点。                               |
+| `@Deprecated @NotNull ReferenceSet<IEnergySupplyNode> getEnergyNodes(@NotNull World world, @NotNull ChunkPos pos)` | **已弃用**。使用 chunk 坐标或 `BlockPos` 重载代替。                |
+| `@NotNull Set<CFNBlockEntityEx> getMachinesSuppliedBy(@NotNull IEnergySupplyNode node)`                                  | 返回指定能量供应节点当前所链接的所有设备。返回集可能包含同时拥有 `IMachineNode` 的实体。 |
 
 ### 中枢频道
 
 | 方法签名                                                                    | 说明                                            |
 |-------------------------------------------------------------------------|-----------------------------------------------|
-| `@Nonnull ReferenceSet<IGrid> getChannelGrids(@Nonnull UUID channelId)` | 返回指定频道 UUID 所关联的所有网格。中枢节点通过相同频道 UUID 跨网格共享能量。 |
+| `@NotNull ReferenceSet<IGrid> getChannelGrids(@NotNull UUID channelId)` | 返回频道中活动网格的实时视图，频道不存在时返回空集合。请勿修改集合。 |
 
 ### 能量类型判断
 
 | 方法签名                                                                                | 说明                                                      |
 |-------------------------------------------------------------------------------------|---------------------------------------------------------|
-| `boolean isEnergyBlacklisted(@Nonnull TileEntity blockEntity)`                      | 判断方块实体是否位于能源全局黑名单中。黑名单实体不会被任何节点识别为能源容器。                 |
-| `boolean isSupplyBlacklisted(@Nonnull TileEntity blockEntity)`                      | 判断方块实体是否位于供应节点黑名单中。黑名单实体只能由覆写了 `isBlacklisted` 的专用节点连接。 |
-| `boolean isEnergyItem(@Nonnull ItemStack stack)`                                    | 判断物品堆是否为受能量处理器管理的能源物品。                                  |
-| `boolean isEnergyTileEntity(@Nonnull TileEntity blockEntity)`                       | 判断方块实体是否为受能量处理器管理的能源容器。                                 |
-| `@Nullable IEnergyHandlerManager getEnergyManager(@Nonnull TileEntity blockEntity)` | 获取适用于指定方块实体的能量处理器管理器，无匹配时返回 `null`。                     |
-| `@Nullable IEnergyHandlerManager getEnergyManager(@Nonnull ItemStack stack)`        | 获取适用于指定物品堆的能量处理器管理器，无匹配时返回 `null`。                      |
+| `boolean isEnergyBlacklisted(@NotNull TileEntity blockEntity)`                      | 判断方块实体是否位于能源全局黑名单中。黑名单实体不会被任何节点识别为能源容器。                 |
+| `boolean isSupplyBlacklisted(@NotNull TileEntity blockEntity)`                      | 判断方块实体是否位于供应节点黑名单中。黑名单实体只能由覆写了 `isBlacklisted` 的专用节点连接。 |
+| `boolean isEnergyItem(@NotNull ItemStack stack)`                                    | 判断物品堆是否为受能量处理器管理的能源物品。                                  |
+| `boolean isEnergyTileEntity(@NotNull TileEntity blockEntity)`                       | 判断方块实体是否为受能量处理器管理的能源容器。                                 |
+| `@Nullable IEnergyHandlerManager getEnergyManager(@NotNull TileEntity blockEntity)` | 获取适用于指定方块实体的能量处理器管理器，无匹配时返回 `null`。                     |
+| `@Nullable IEnergyHandlerManager getEnergyManager(@NotNull ItemStack stack)`        | 获取适用于指定物品堆的能量处理器管理器，无匹配时返回 `null`。                      |
 
 ### 注册
 
 | 方法签名                                                                                                                                    | 说明                                                            |
 |-----------------------------------------------------------------------------------------------------------------------------------------|---------------------------------------------------------------|
-| `void registerEnergyHandler(@Nonnull IEnergyHandlerManager manager)`                                                                    | 注册自定义的能量管理器。必须在 `RegistryEnergyHandler.lock()` 前完成；1.12.2 对应 `postInit` 前，1.20.1 / 1.21.1 对应 `FMLLoadCompleteEvent` 前。 |
-| `void registerNodeType(@Nonnull NodeType<? extends INode> nodeType, @Nonnull NodeDeserializer function, @Nullable NodeCreator creator)` | 注册自定义节点类型及其 NBT 反序列化函数和运行时创建函数。可在世界中创建的节点类型应提供 `NodeCreator`。 |
-| `void registerPocketNodeItem(@Nonnull NodeType<? extends INode> nodeType, @Nonnull Item item)`                                          | 注册节点类型到口袋节点物品的映射。仅允许口袋节点形态的类型应注册此映射。                          |
+| `void registerEnergyHandler(IEnergyHandlerManager manager)` | 在 Forge `init` 期间注册，`postInit` 锁定。 |
+| `registerParallelWhitelist(Class<?>)`、`registerParallelWhitelistBase(Class<?>)` | 并行白名单，分别匹配精确类型和包含派生类型的规则。 |
+| `registerParallelBlacklist(Class<?>)`、`registerParallelBlacklistBase(Class<?>)` | 并行黑名单，优先于全部白名单。 |
+| `void registerNodeType(@NotNull NodeType<? extends INode> nodeType, @NotNull NodeDeserializer function, @NotNull NodeCreator creator)` | 注册自定义节点类型及其 NBT 反序列化函数和运行时创建函数。可在世界中创建的节点类型应提供 `NodeCreator`。 |
+| `void registerPocketNodeItem(@NotNull NodeType<? extends INode> nodeType, @NotNull Item item)`                                          | 注册节点类型到口袋节点物品的映射。仅允许口袋节点形态的类型应注册此映射。                          |
 
 ---
 
@@ -149,13 +154,13 @@ ReferenceSet<INode> allNodes = API.getAllNodes();
 
 | 方法                                | 返回类型                   | 说明              |
 |-----------------------------------|------------------------|-----------------|
-| `getPos()`                        | `@Nonnull BlockPos`    | 节点的方块坐标         |
-| `getVec3d()`                      | `@Nonnull Vec3d`       | 节点的精确向量坐标       |
-| `getWorld()`                      | `@Nonnull World`       | 节点所在的世界         |
+| `getPos()`                        | `@NotNull BlockPos`    | 节点的方块坐标         |
+| `getVec3d()`                      | `@NotNull Vec3d`       | 节点的精确向量坐标       |
+| `getWorld()`                      | `@NotNull World`       | 节点所在的世界         |
 | `getDimensionId()`                | `int`                  | 默认实现：获取世界的维度 ID |
-| `getSerializedDimensionKey()`     | `@Nonnull String`      | 默认实现：获取序列化的维度键  |
-| `getNodeType()`                   | `@Nonnull NodeType<?>` | 节点类型标识          |
-| `getVisualId()`                   | `@Nonnull String`      | 视觉标识（通常为注册表 ID） |
+| `getSerializedDimensionKey()`     | `@NotNull String`      | 默认实现：获取序列化的维度键  |
+| `getNodeType()`                   | `@NotNull NodeType<?>` | 节点类型标识          |
+| `getVisualId()`                   | `@NotNull String`      | 视觉标识（通常为注册表 ID） |
 | `serialize()`                     | `NBTTagCompound`       | 将节点序列化为 NBT     |
 | `isActive()`                      | `boolean`              | 节点是否处于活跃状态      |
 | `setActive(boolean)`              | `void`                 | 设置节点活跃状态        |
@@ -232,11 +237,11 @@ ReferenceSet<INode> allNodes = API.getAllNodes();
 | `getHubData()`                                        | `HubMetadata`                   | 获取中枢元数据                       |
 | `hasPluginCapability(HubPluginCapability<?>)`         | `boolean`                       | 默认实现：检查是否拥有指定插件能力             |
 | `getPluginCapabilityData(HubPluginCapability<T>)`     | `T`                             | 默认实现：获取插件能力数据                 |
-| `getChannelId()`                                      | `@Nonnull UUID`                 | 频道 UUID                       |
-| `setChannelId(@Nonnull UUID)`                         | `void`                          | 设置频道 UUID                     |
-| `getChannelName()`                                    | `@Nonnull String`               | 频道名称                          |
-| `setChannelName(@Nonnull String)`                     | `void`                          | 设置频道名称                        |
-| `getChargingPreference(UUID)`                         | `@Nonnull ChargingPreference`   | 获取指定玩家的充能偏好                   |
+| `getChannelId()`                                      | `@NotNull UUID`                 | 频道 UUID                       |
+| `setChannelId(@NotNull UUID)`                         | `void`                          | 设置频道 UUID                     |
+| `getChannelName()`                                    | `@NotNull String`               | 频道名称                          |
+| `setChannelName(@NotNull String)`                     | `void`                          | 设置频道名称                        |
+| `getChargingPreference(UUID)`                         | `@NotNull ChargingPreference`   | 获取指定玩家的充能偏好                   |
 | `setChargingPreference(UUID, ChargingPreference)`     | `void`                          | 设置玩家充能偏好                      |
 | `getChargingState(UUID, ChargingDefinition)`          | `boolean`                       | 获取指定玩家某充能槽位的开关状态              |
 | `setChargingState(UUID, ChargingDefinition, boolean)` | `void`                          | 设置充能槽位状态                      |
@@ -348,7 +353,7 @@ ReferenceSet<INode> allNodes = API.getAllNodes();
 | 方法                   | 返回类型             | 说明                                       |
 |----------------------|------------------|------------------------------------------|
 | `getNode()`          | `IMachineNode`   | 获取关联的机器节点（覆写返回类型）                        |
-| `getEnergyHandler()` | `IEnergyHandler` | 返回此方块实体持有的能量处理器；实现类必须重写 `recycle()` 为空操作 |
+| `getEnergyHandler()` | `IEnergyHandler` | 返回方块实体长期持有的处理器。同一绑定期间返回相同实例，资源在 `unbindBlockEntity()` 中释放。 |
 
 ---
 
@@ -385,177 +390,123 @@ ReferenceSet<INode> allNodes = API.getAllNodes();
 
 ### IEnergyHandler
 
-`com.circulation.circulation_networks.api.IEnergyHandler`
+本分支的 Forge 1.12.2 能源处理器需要重新编译。注册时会检查 `getEnergyHandlerClass()` 声明的类，并列出缺少的具体方法。旧数值接口没有自动包装桥接。
 
-能量处理器接口，封装了对具体能源系统（如 FE、EU 等）的能量提取与注入操作。实例通过对象池管理以减少 GC 压力。
+[可编译的发电机、处理器和管理器示例](../src/test/java/com/circulation/circulation_networks/registry/ExampleEnergyHandlerTest.java)演示了数值模式选择、设备停用时跳过本轮工作，以及换绑后如何读取新设备的标记。
 
-**生命周期方法**：
+#### 数值接口迁移
 
-| 方法                                 | 返回类型                              | 说明                                   |
-|------------------------------------|-----------------------------------|--------------------------------------|
-| `release(TileEntity, HubMetadata)` | `static @Nullable IEnergyHandler` | 从对象池获取方块实体用处理器；若池为空则新建               |
-| `release(ItemStack, HubMetadata)`  | `static @Nullable IEnergyHandler` | 从对象池获取物品用处理器；若池为空则新建                 |
-| `init(TileEntity, HubMetadata)`    | `IEnergyHandler`                  | 以方块实体初始化处理器状态，并返回 `this`             |
-| `init(ItemStack, HubMetadata)`     | `IEnergyHandler`                  | 以物品堆初始化处理器状态，并返回 `this`              |
-| `clear()`                          | `void`                            | 仅清空处理器内部状态；该生命周期重置不再依赖 `HubMetadata` |
-| `recycle()`                        | `void`                            | 调用 `clear()` 后将处理器实例回收至对象池           |
+每套数值类型都必须实现四个方法。表中 `m` 表示可空的 `api.hub.HubMetadata`，最大请求量和返回值均使用首列类型，数值单位为网络内部的 FE。
 
-**能量操作方法**：
+| 类型 | 提取上界 | 接收上界 | 实际提取 | 实际接收 |
+|---|---|---|---|---|
+| `int` | `canExtractInt(m)` | `canReceiveInt(m)` | `extractInt(maximum, m)` | `receiveInt(maximum, m)` |
+| `long` | `canExtractLong(m)` | `canReceiveLong(m)` | `extractLong(maximum, m)` | `receiveLong(maximum, m)` |
+| `EnergyAmount` | `canExtractBig(m)` | `canReceiveBig(m)` | `extractBig(maximum, m)` | `receiveBig(maximum, m)` |
 
-| 方法                                         | 返回类型           | 说明                   |
-|--------------------------------------------|----------------|----------------------|
-| `receiveEnergy(EnergyAmount, HubMetadata)` | `EnergyAmount` | 向容器注入能量，并返回实际成功注入的数量 |
-| `extractEnergy(EnergyAmount, HubMetadata)` | `EnergyAmount` | 从容器提取能量，并返回实际成功提取的数量 |
-| `canExtractValue(HubMetadata)`             | `EnergyAmount` | 返回当前可提取的能量数量         |
-| `canReceiveValue(HubMetadata)`             | `EnergyAmount` | 返回当前可接收的能量数量         |
-| `canExtract(IEnergyHandler, HubMetadata)`  | `boolean`      | 是否可从此处理器提取（用于兼容性检查）  |
-| `canReceive(IEnergyHandler, HubMetadata)`  | `boolean`      | 是否可向此处理器注入（用于兼容性检查）  |
-| `getType(HubMetadata)`                     | `EnergyType`   | 处理器的能量类型             |
+把原来的 `canExtractValue`、`canReceiveValue` 迁移到两列上界查询方法，把 `extractEnergy`、`receiveEnergy` 迁移到两列实际方法。在 `getNumericType(m)` 中返回 `EnergyNumericType.INT`、`LONG` 或 `BIG`。调度器在本轮首次查询时确定类型，范围要覆盖本轮经单位转换后可能出现的预算和单次收发量。固定范围设备可返回固定类型。
 
-**内部枚举 `EnergyType`**：
+```java
+public EnergyNumericType getNumericType(HubMetadata m) {
+    return generator.stored <= Integer.MAX_VALUE ? EnergyNumericType.INT : EnergyNumericType.LONG;
+}
 
-| 值         | 说明        |
-|-----------|-----------|
-| `SEND`    | 仅输出能量     |
-| `RECEIVE` | 仅接收能量     |
-| `STORAGE` | 可双向传输（储能） |
-| `INVALID` | 无效状态      |
+public boolean hasReadOnlyLimits() { return true; }
+public long canExtractLong(HubMetadata m) { return generator.stored; }
 
----
+public long extractLong(long maximum, HubMetadata m) {
+    long actual = Math.min(generator.stored, Math.max(0L, maximum));
+    generator.stored -= actual;
+    if (actual > 0) generator.markDirty();
+    return actual;
+}
+```
+
+- 两端分别使用自己声明的数值路径。以 LONG 发电机和 INT 用电器为例，调度器取双方可传额度的较小值，再分别调用 `extractLong` 和 `receiveInt`。九种组合都遵循同一原则。
+- 仅当全部数值查询都只读储量、空余容量或额定限额时，才让 `hasReadOnlyLimits()` 返回 `true`。这些方法返回非负上界，不能调用模拟收发。预读结果可能不被使用。布尔配对方法只检查双方能否配对。
+- 默认值为 `false`。此时调度器跳过处理器的数值上界查询，采用 `EnergyUnknownLimit` 限制真实请求，默认每个物理账户每方向每 Tick 65,536 FE。返回只读上界与设备能否在工作线程准备各自独立。
+- 实际收发返回 `[0, maximum]` 中的数量。正数只扣除实际成交量。普通队列中，双方都有余额时可继续向同一端收发。预算归零或真实返回 0 时，本轮该方向停止，其他网格和入口也会看到同一个耗尽状态。拒绝某个配对不会耗尽该方向。未接收的电留在来源账户，后续优先抵扣。
+- 若设备限制每 Tick 累计收发量，请在只读上界和真实收发中考虑当轮剩余额度。普通队列没有额外的正数成交次数限制。预算为 100 FE、每次最多接收 35 FE 的设备可以在一轮内依次接收 35、35、30 FE。
+- 初始化无法确认角色时可以模拟探测。仍不确定的方向延迟复查。普通传输、物品充能和缺电告警都不能调用模拟收发。
+- 缺电提示只考虑结算后仍有未满足只读需求的账户。若只读上界来自估算，或结算时设备已从其他来源充满，可以让 `hasUnmetReceiveDemand()` 返回 `false`。它默认返回 `true`，只在主线程为被观察账户确认提示，不影响收发和退款。未声明只读上界的处理器不会因为兜底额度触发提示。
+- BIG 方法的 `maximum` 由调用方持有。处理器不能保存、修改或回收它。返回独立结果或不可变常量，调用方负责回收可变结果。
+- 同一物理后端在多个网格中共用一份预算。切换数值类型保留已有预留。延迟接收按最终实际接受量统计，拒收量从最后一笔开始依次退回来源。
+- 只接受一定大小的能量包时，请返回真实接收量。普通即时接收端拒绝不足额输入后，调度器可以从下一轮起按优先级把多个来源合为一次输入。调用仍受本轮上界限制，已接受的量按来源依次结算。需要区分提供方时，使用显式配对策略。
+- FE 固定使用 INT。Ender IO 按单次物理收发的 int 上限调度。MMCE 按上限使用 INT 或 LONG。IC2 按 1 EU 等于 4 FE 换算，Mekanism 按 2.5 J 等于 1 FE 换算。AE2 使用 `PowerUnits` 换算后选择范围。
+
+#### 手动标记洁净
+
+`IEnergyHandler.isClean()` 默认返回 `false`，标准 FE 也始终返回 `false`。如果处理器已经确信本轮对所有中枢、所有收发方向都没有工作，可以覆盖此方法。例如，外部设备在关闭时调用 `setClean(true)`，恢复供电或配置变化时调用 `setClean(false)`。
+
+```java
+private volatile boolean clean;
+
+public void setClean(boolean value) { clean = value; }
+
+@Override
+public boolean isClean() { return clean; }
+```
+
+- 标记由处理器维护。调度器在可运行的绑定上每轮检查一次，早于 `beginServerTick`。`STATIC` 也支持检查。返回 `true` 后，本轮跳过开始和结束回调、数值查询、配对、收发、充能和缺电告警。已有暂存量、绑定和优先级保留，不增加退避时间。下一轮重新检查。请在设备事件中解除标记，避免依赖已跳过的回调来唤醒设备。
+- 一个映射入口返回 `true` 只停用该入口。共享后端返回 `true` 会跳过全部入口。物品每次绑定完成后检查，跳过时仍执行解绑。能力失效、重绑和资源释放照常处理。请在解绑时重置自有状态。
+- 若判断依赖当前容量，物理后端可以实现 `IEnergyHandler.OnDemandCleanCheck`。调度器先处理生命周期和映射，在第一次需要读取时检查，可发生在预读中。同一账户跨网至多判断一次，已开始的回调仍配对结束。首次访问时存在已提取的暂存量，调度器会略过本轮的按需判断，优先分配这笔电。需要连暂存量一起冻结的处理器应使用普通的手动标记。映射入口与物品仍按普通时机检查。
+- 洁净状态不会触发零额度退避。依靠容量来判断的设备可以在下一轮恢复，也可能比退避期间读取更频繁。建议复用同一轮的容量读数，实际变更前仍遵循设备的限额和并发规则。
+- `isClean()` 必须只读，禁用模拟和真实收发。被列入并行白名单时，它与其他准备回调一样可能在工作线程执行。请仅在所有方向确实不可用时返回 `true`。储能设备充满后仍可能输出，放空后仍可能接收。机器判定抛出运行时异常时隔离本轮，下一轮可再次检查。
+
+#### 绑定和生命周期
+
+`bindingPolicy()` 必须返回稳定的 `api.HandlerBindingPolicy`。`DEFAULT` 适合角色固定、没有后端映射、无需逐 Tick 刷新和特殊配对的设备。`HandlerBindingPolicy.of(...)` 按顺序接受以下四个参数。
+
+| 策略 | 取值和含义 |
+|---|---|
+| `TickLifecycle` | `STATIC`、`BEGIN_TICK`、`BEGIN_END_TICK`。最后一种在成功开始后由服务端主线程调用结束回调。节流中的机器可能跳过一轮。 |
+| `RoleScope` | `FIXED`、`RUNTIME_DYNAMIC`、`ENDPOINT_DYNAMIC`。通过 `getType(m)` 返回当前角色 `SEND`、`RECEIVE`、`STORAGE` 或 `INVALID`。 |
+| `MappingScope` | `NONE`、`RUNTIME_DYNAMIC`、`SHARED_BACKEND`。有映射的管理器实现现有 `MappedEnergyHandlerProvider` 契约。指向同一物理储能的入口必须返回同一个后端对象。 |
+| `PairMatching` | 任一方要求 `REQUIRED` 时，双方的 `canExtract(other, m)` 和 `canReceive(other, m)` 都要放行。其他情况用 `NONE`。 |
+
+通过 `bindBlockEntity(tile, sink)` 绑定，在 `unbindBlockEntity()` 中释放监听器和引用。`beginServerTick(epoch)` 返回 `UNCHANGED`、`STATE_CHANGED`、`RETRY_BINDING` 或 `SUSPEND_UNTIL_REBIND`。角色或映射变更时返回 `STATE_CHANGED`。需要成对结束的处理器在 `endServerTick(epoch)` 完成提交。
+
+`api.HandlerInvalidationSink` 只对应一次绑定。调用 `invalidate()` 请求重试绑定，`backendChanged()` 请求刷新映射或角色，`suspendUntilRebind()` 暂停至外部重新绑定。允许从其他线程发出通知。服务端合并重复通知，忽略旧绑定代次的事件。
+
+物品实现 `bindItem(stack, m)` 和 `unbindItem()`。同一物品堆在不同网格可能同时持有独立的中枢元数据，每次都要检查当前需求。解绑时释放物品和元数据，绑定失败也要允许清理。外部调用 `IEnergyHandler.release(stack, m)` 后，如果返回非空结果，需要在 `finally` 中调用 `unbindItem()`。
 
 ### IEnergyHandlerManager
 
-`com.circulation.circulation_networks.api.IEnergyHandlerManager implements Comparable<IEnergyHandlerManager>`
+在 Forge `init` 阶段调用 `API.registerEnergyHandler(new Manager())`。管理器按 `getPriority()` **从大到小**检查，同优先级保持注册顺序。玩家设置的机器优先级单独决定能源分配顺序。
 
-能量处理器管理器接口。每种能源体系（FE、EU 等）需实现此接口并通过 `API.registerEnergyHandler()` 注册。管理器通过优先级排序来决定应用顺序。
+| 方法 | 契约 |
+|---|---|
+| `isAvailable(TileEntity)`、`isAvailable(ItemStack)` | 探测设备或物品，不修改其状态。不支持的类型返回 false。 |
+| `getEnergyHandlerClass()` | 声明完整实现生命周期和数值接口的处理器类。 |
+| `newBlockEntityInstance()`、`newItemInstance()` | 为支持的类型返回独立、未绑定的实例。 |
+| `getUnit()`、`getMultiplying()` | 显示单位和换算系数，默认分别为 `FE` 和 `1`。 |
 
-| 方法                         | 返回类型                              | 说明                  |
-|----------------------------|-----------------------------------|---------------------|
-| `isAvailable(TileEntity)`  | `boolean`                         | 判断方块实体是否由此管理器处理     |
-| `isAvailable(ItemStack)`   | `boolean`                         | 判断物品堆是否由此管理器处理      |
-| `getEnergyHandlerClass()`  | `Class<? extends IEnergyHandler>` | 返回关联的处理器实现类         |
-| `getPriority()`            | `int`                             | 管理器优先级，数值越小优先级越高    |
-| `newBlockEntityInstance()` | `IEnergyHandler`                  | 为方块实体场景创建新的处理器实例    |
-| `newItemInstance()`        | `IEnergyHandler`                  | 为物品场景创建新的处理器实例      |
-| `getUnit()`                | `String`                          | 默认返回 `"FE"`。能量单位名称。 |
-| `getMultiplying()`         | `double`                          | 默认返回 `1`。能量值的乘数系数。  |
+#### 并行准备
 
-**自定义能量系统集成示例**：
+世界、网格、背包和玩家 API 由游戏主线程调用。命中并行白名单的机器可能在工作线程刷新能力、重新选面、检查角色、确定数值类型和读取容量与限额。登记者负责确认完整调用链的线程安全。工作线程不能阻塞等待服务端主线程。实际能源收发、物品充能、拓扑变更和延迟结算都在服务端主线程执行。
 
-```
-public class MyEnergyManager implements IEnergyHandlerManager {
+在 `postInit` 锁定前注册规则。Java 和配置文件的规则合并，**任意黑名单命中均优先**。默认精确匹配运行时类，带 `Base` 的方法和配置后缀 `@base` 同时匹配子类或接口实现。两个名单初始为空，缺失或无法解析的配置项静默忽略。异常不会自动修改名单。
 
-    @Override
-    public boolean isAvailable(TileEntity tile) {
-        return tile.hasCapability(MY_ENERGY_CAP, null);
-    }
-
-    @Override
-    public boolean isAvailable(ItemStack stack) {
-        return stack.hasCapability(MY_ENERGY_CAP, null);
-    }
-
-    @Override
-    public Class<? extends IEnergyHandler> getEnergyHandlerClass() {
-        return MyEnergyHandler.class;
-    }
-
-    @Override
-    public int getPriority() {
-        return 100; // 数值越小优先级越高
-    }
-
-    @Override
-    public IEnergyHandler newBlockEntityInstance() {
-        return new MyEnergyHandler();
-    }
-
-    @Override
-    public IEnergyHandler newItemInstance() {
-        return new MyEnergyHandler();
-    }
-
-    @Override
-    public String getUnit() {
-        return "MJ";
-    }
-}
-
-// 注册
-API.registerEnergyHandler(new MyEnergyManager());
+```java
+API.registerParallelWhitelist(SafeTile.class);
+API.registerParallelWhitelistBase(SafeFamily.class);
+API.registerParallelBlacklist(UnsafeTile.class);
+API.registerParallelBlacklistBase(UnsafeFamily.class);
 ```
 
----
+请只登记已验证的类。共享后端的全部入口必须具备资格，归属不确定时保留在主线程。主线程先处理专属任务，再协助领取其余批次。自动模式根据实际耗时选择串行或并行。即使同一台机器始终在白名单内，不同轮次的准备回调也可能分配到不同线程，整批工作也可能只在主线程执行。调度器不会为计时重放回调。处理器不得依赖特定工作线程、参与线程数或同批其他回调的执行进度。详见[服务端能源准备配置](README_zh.md#服务端能源准备)。
 
 ### EnergyAmount
 
-`com.circulation.circulation_networks.api.EnergyAmount`
+`api.EnergyAmount` 是可变数值。可表示时使用 long，超出范围后提升至 `BigInteger`。公开入口和 BIG 路径使用有界的线程本地缓存，普通 INT 和 LONG 收发直接使用原生数值。
 
-可变的能量数值对象。内部以 `long` 存储，当溢出时自动升级为 `BigInteger`。通过对象池管理以减少 GC 压力，使用完毕后应调用
-`recycle()` 归还。
-
-**获取实例**：
-
-| 方法                     | 返回类型                  | 说明                        |
-|------------------------|-----------------------|---------------------------|
-| `obtain(long)`         | `static EnergyAmount` | 从对象池获取值为 `long` 的实例       |
-| `obtain(BigInteger)`   | `static EnergyAmount` | 从对象池获取值为 `BigInteger` 的实例 |
-| `obtain(String)`       | `static EnergyAmount` | 从字符串数值解析                  |
-| `obtain(EnergyAmount)` | `static EnergyAmount` | 复制另一个实例的值                 |
-
-**算术运算**（就地修改并返回 `this`）：
-
-| 方法              | 重载                                 | 说明 |
-|-----------------|------------------------------------|----|
-| `add(...)`      | `long` / `EnergyAmount` / `double` | 加法 |
-| `subtract(...)` | `long` / `EnergyAmount` / `double` | 减法 |
-| `multiply(...)` | `long` / `EnergyAmount` / `double` | 乘法 |
-| `divide(...)`   | `long` / `EnergyAmount` / `double` | 除法 |
-
-**比较方法**：
-
-| 方法                                | 说明                     |
-|-----------------------------------|------------------------|
-| `compareTo(long)`                 | 与 `long` 值比较           |
-| `compareTo(EnergyAmount)`         | 与另一个 `EnergyAmount` 比较 |
-| `min(EnergyAmount, EnergyAmount)` | 返回较小值（静态方法）            |
-| `max(EnergyAmount, EnergyAmount)` | 返回较大值（静态方法）            |
-
-**状态查询**：
-
-| 方法                | 返回类型      | 说明                   |
-|-------------------|-----------|----------------------|
-| `isZero()`        | `boolean` | 值是否为零                |
-| `isPositive()`    | `boolean` | 值是否为正                |
-| `isNegative()`    | `boolean` | 值是否为负                |
-| `fitsLong()`      | `boolean` | 值是否可以用 `long` 表示     |
-| `isInitialized()` | `boolean` | 是否已初始化               |
-| `isBig()`         | `boolean` | 是否处于 `BigInteger` 模式 |
-
-**类型转换**：
-
-| 方法                | 返回类型         | 说明                                                 |
-|-------------------|--------------|----------------------------------------------------|
-| `intValue()`      | `int`        | 转为 int（可能截断）                                       |
-| `longValue()`     | `long`       | 转为 long（可能截断）                                      |
-| `floatValue()`    | `float`      | 转为 float                                           |
-| `doubleValue()`   | `double`     | 转为 double                                          |
-| `asBigInteger()`  | `BigInteger` | 转为 BigInteger                                      |
-| `asLongExact()`   | `long`       | 精确转为 long，溢出时抛异常                                   |
-| `asLongClamped()` | `long`       | 转为 long，溢出时截断到 `Long.MAX_VALUE` / `Long.MIN_VALUE` |
-
-**生命周期**：
-
-| 方法          | 说明        |
-|-------------|-----------|
-| `recycle()` | 将实例回收至对象池 |
-| `clear()`   | 清空内部状态    |
-| `setZero()` | 将值重置为零    |
-
-> ⚠️ **注意**：`EnergyAmount` 是可变对象，`recycle()` 后不应再使用。对于需要共享的不可变值，使用 `EnergyAmounts` 常量或
-`ConstantEnergyAmount`。
-
----
+| 用途 | 方法 |
+|---|---|
+| 获取或复制 | `obtain(long)`、`obtain(BigInteger)`、`obtain(String)`、`obtain(EnergyAmount)`、`copyFrom(other)` |
+| 原地计算 | `add`、`subtract` 接受 long 或另一个数值。`multiply`、`divide` 还可接受 double。另有 `setZero()`、`min(other)`、`max(other)`。 |
+| 判断 | `isInitialized()`、`isBig()`、`isZero()`、`isPositive()`、`isNegative()`、`compareTo(long)`、`compareTo(other)` |
+| 转换 | `fitsLong()`、`asLongExact()`、`asLongClamped()`、`asBigInteger()`、`intValue()`、`longValue()`、`doubleValue()`、`toString()` |
+| 释放 | 对自己持有的结果在 `finally` 中调用一次 `recycle()`。回收后停止使用，避免跨线程共享可变实例。 |
 
 ### EnergyAmounts
 
@@ -594,8 +545,10 @@ API.registerEnergyHandler(new MyEnergyManager());
 | 方法                | 返回类型                     | 说明           |
 |-------------------|--------------------------|--------------|
 | `getCapability()` | `HubPluginCapability<?>` | 返回此插件提供的能力标识 |
+| `getHubModelLocation()` | `@Nullable ResourceLocation` | 可选中枢模型资源 |
+| `getHubRotationPeriodTicks()` | `int` | 模型旋转周期，单位为 Tick |
 
-`HubPluginCapability<T>` 是一个抽象类（位于 `com.circulation.circulation_networks.network.hub` 包），定义了插件数据的创建和保存方式：
+`HubMetadata` 与 `HubPluginCapability<T>` 位于 `com.circulation.circulation_networks.api.hub`。通过 `hasKey(key)` 和 `get(key)` 读取当前中枢数据。键按对象身份匹配，插件与读取方应复用同一常量。缺少能力时 `get` 可返回 `null`。以下方法由能力键实现。
 
 | 方法                                                 | 说明            |
 |----------------------------------------------------|---------------|
@@ -615,7 +568,7 @@ API.registerEnergyHandler(new MyEnergyManager());
 | 方法                                                | 返回类型                            | 说明          |
 |---------------------------------------------------|---------------------------------|-------------|
 | `getChannelId()`                                  | `UUID`                          | 频道唯一标识      |
-| `getGrids()`                                      | `ReferenceSet<IGrid>`           | 频道包含的所有网格   |
+| `getGrids()`                                      | `ReferenceSet<IGrid>`           | 活动网格的只读实时视图 |
 | `getName()`                                       | `String`                        | 频道名称        |
 | `setName(String)`                                 | `void`                          | 设置频道名称      |
 | `getPermissionMode()`                             | `PermissionMode`                | 权限模式        |
@@ -806,3 +759,22 @@ public interface ServerTickMachine {
 | `setHubNode(IHubNode)` | `void`                | 设置中枢节点              |
 | `getSnapshotVersion()` | `long`                | 快照版本号，用于增量同步        |
 | `markSnapshotDirty()`  | `void`                | 标记快照需要更新            |
+| `getInteraction()` | `IInteraction` | 当前网格的已结算总量和调度时间 |
+| `getMachineInteractions()` | `Long2ObjectMap<IInteraction>` | 按打包坐标索引的实时只读视图，包括本轮零流量的已连接机器 |
+
+### IInteraction
+
+公开统计使用 `api.IInteraction`。`IGrid` 不再公开参与者索引，`CFNBlockEntityEx` 不再暴露机器运行状态。网格的机器视图只记录通过该网格的流量。`API.getMachineInteraction(CFNBlockEntityEx)` 返回机器跨网格的总量，未注册时返回 `null`。用 `CFNBlockEntityEx.cfn_cast(tile)` 取得原方块实体的扩展视图。
+
+统计按机器 Tick 结算，机器明细按需开启 100 Tick 的统计窗口。窗口外第一次读取可能为零。要获取完整一轮的结果，请在服务端主线程提交一次查询。回调在该轮结算后执行，届时应再次确认方块实体仍有效。
+
+```java
+CFNBlockEntityEx machine = CFNBlockEntityEx.cfn_cast(tile);
+API.submitMachineInteractionQuery(() -> {
+    if (machine.cfn_isRemoved()) return;
+    IInteraction stats = API.getMachineInteraction(machine);
+    if (stats != null) logger.info("input={} output={}", stats.getInputString(), stats.getOutputString());
+});
+```
+
+`getInput()` 和 `getOutput()` 返回数值快照，用完调用 `recycle()`。仅展示时可直接读取 `getInputString()`、`getOutputString()` 和 `getInteractionTimeMicrosString()`。视图随游戏状态变化，请勿跨线程或跨世界保存。

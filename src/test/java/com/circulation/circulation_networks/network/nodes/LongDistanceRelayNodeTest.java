@@ -153,6 +153,16 @@ class LongDistanceRelayNodeTest {
     }
 
     @Test
+    void delayedRemovalCannotRetireTheReplacementAtTheSamePosition() throws Exception {
+        LongDistanceRelayNode original = relay(0);
+        LongDistanceRelayNode replacement = relay(0);
+        registerTopology(replacement);
+        NetworkManager.INSTANCE.removeNode(original);
+        assertSame(replacement, NetworkManager.INSTANCE.getNodeFromPos(topologyWorld, replacement.getPos()));
+        assertTrue(replacement.isActive());
+    }
+
+    @Test
     void replacingTheBlockEntityStillClearsRelayBindings() throws Exception {
         LongDistanceRelayNode a = relay(0);
         LongDistanceRelayNode b = relay(100000);
@@ -196,8 +206,8 @@ class LongDistanceRelayNodeTest {
 
     @Test
     @SuppressWarnings("unchecked")
-    void savedGridRebindsRelaysWhenOnlyOneEndpointChunkIsLoaded(
-        @org.junit.jupiter.api.io.TempDir java.nio.file.Path saveDirectory) throws Exception {
+    void savedGridRebindsRelaysWhenOnlyOneEndpointChunkIsLoaded() throws Exception {
+        var saveDirectory = new java.io.File("").getAbsoluteFile().toPath();
         LongDistanceRelayNode a = relay(0);
         LongDistanceRelayNode b = relay(100000);
         registerTopology(a, b);
@@ -207,7 +217,8 @@ class LongDistanceRelayNodeTest {
         Field saveFileField = NetworkManager.class.getDeclaredField("saveFile");
         saveFileField.setAccessible(true);
         saveFileField.set(null, saveDirectory.toFile());
-        NetworkManager.INSTANCE.markGridDirty(a.getGrid());
+        var file = saveDirectory.resolve(a.getGrid().getId() + ".dat");
+        b.setCustomName("远端中继");
         assertTrue(NetworkManager.INSTANCE.saveGrid());
         NetworkManager.INSTANCE.onServerStop();
         saveFileField.set(null, saveDirectory.toFile());
@@ -236,6 +247,7 @@ class LongDistanceRelayNodeTest {
             LongDistanceRelayNode restoredB = (LongDistanceRelayNode) NetworkManager.INSTANCE.getNodeFromPos(world, b.getPos());
 
             assertSame(restoredA, tile.getNode());
+            assertEquals("远端中继", restoredB.getCustomName());
             assertEquals(a.getRelayId(), restoredA.getRelayId());
             assertTrue(restoredA.canLinkTo(restoredB));
             assertTrue(restoredA.getNeighbors().contains(restoredB));
@@ -245,6 +257,9 @@ class LongDistanceRelayNodeTest {
             NetworkManager.INSTANCE.onServerStop();
             if (previous == null) worlds.remove(0);
             else worlds.put(0, previous);
+            if (java.nio.file.Files.exists(file)) {
+                java.nio.file.Files.move(file, file.resolveSibling(file.getFileName() + ".recycled"));
+            }
         }
     }
 
@@ -484,9 +499,54 @@ class LongDistanceRelayNodeTest {
         manager.onServerStop();
         Field dirty = NetworkManager.class.getDeclaredField("dirtyGrids");
         dirty.setAccessible(true);
-        assertTrue(((java.util.Set<?>) dirty.get(manager)).isEmpty());
+        assertTrue(((java.util.Map<?, ?>) dirty.get(manager)).isEmpty());
         assertTrue(manager.getAllGrids().isEmpty());
         assertTrue(manager.getActiveNodes().isEmpty());
         assertEquals(prefix + "start", LongDistanceRelayInteraction.select(player, a));
+    }
+
+    @Test
+    void relayLinkAndClearWaitForOutermostCallbackAndRecheckEndpointIdentity() throws Exception {
+        LongDistanceRelayNode a = relay(0), b = relay(1000);
+        registerTopology(a, b);
+        NetworkManager networks = NetworkManager.INSTANCE;
+        var begin = NetworkManager.class.getDeclaredMethod("beginCallbacks");
+        var end = NetworkManager.class.getDeclaredMethod("endCallbacks");
+        begin.setAccessible(true);
+        end.setAccessible(true);
+        begin.invoke(networks);
+        try {
+            assertEquals(NetworkManager.RelayLinkResult.CONNECTED, networks.connectLongDistanceRelays(a, b));
+            assertTrue(a.getPeerPositions().isEmpty());
+            assertTrue(b.getPeerPositions().isEmpty());
+        } finally {
+            end.invoke(networks);
+        }
+        assertTrue(a.canLinkTo(b));
+        begin.invoke(networks);
+        try {
+            assertEquals(1, networks.clearLongDistanceRelayLinks(a));
+            assertTrue(a.canLinkTo(b));
+        } finally {
+            end.invoke(networks);
+        }
+        assertTrue(a.getPeerPositions().isEmpty());
+        assertTrue(b.getPeerPositions().isEmpty());
+        assertNotSame(a.getGrid(), b.getGrid());
+
+        // Retiring the last node in this split grid also queues its save file for recycling.
+        Field saveDirectory = NetworkManager.class.getDeclaredField("saveFile");
+        saveDirectory.setAccessible(true);
+        saveDirectory.set(null, new java.io.File("").getAbsoluteFile());
+        begin.invoke(networks);
+        try {
+            networks.removeNode(b);
+            assertEquals(NetworkManager.RelayLinkResult.CONNECTED, networks.connectLongDistanceRelays(a, b));
+        } finally {
+            end.invoke(networks);
+        }
+        assertFalse(b.isActive());
+        assertTrue(a.getPeerPositions().isEmpty());
+        assertFalse(networks.deferringMutations());
     }
 }

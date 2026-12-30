@@ -12,6 +12,7 @@ import java.util.UUID;
 
 public final class UpdateHubChannelPermission implements Packet<UpdateHubChannelPermission> {
 
+    private static final HubPermissionLevel[] PERMISSION_LEVELS = HubPermissionLevel.values();
     private long mostSigBits;
     private long leastSigBits;
     private byte permissionId;
@@ -42,11 +43,12 @@ public final class UpdateHubChannelPermission implements Packet<UpdateHubChannel
     @Override
     public @Nullable IMessage onMessage(UpdateHubChannelPermission message, MessageContext ctx) {
         HubChannelAction.schedule(ctx, (player, hub) -> {
+            if (!PacketPayloads.validOrdinal(message.permissionId, PERMISSION_LEVELS.length)) return;
             HubChannelManager.INSTANCE.updateExplicitPermission(
                 hub,
                 player.getUniqueID(),
                 new UUID(message.mostSigBits, message.leastSigBits),
-                HubPermissionLevel.fromId(message.permissionId),
+                PERMISSION_LEVELS[message.permissionId],
                 HubChannelManager.hasChannelManagementOverride(player)
             );
         });

@@ -3,7 +3,6 @@ package com.circulation.circulation_networks.packets;
 import com.circulation.circulation_networks.tiles.nodes.TileEntityHub;
 import com.circulation.circulation_networks.utils.Packet;
 import io.netty.buffer.ByteBuf;
-import net.minecraft.client.Minecraft;
 import net.minecraft.item.ItemStack;
 import net.minecraft.util.math.BlockPos;
 import net.minecraftforge.fml.common.network.ByteBufUtils;
@@ -36,7 +35,7 @@ public final class HubPluginSyncData implements Packet<HubPluginSyncData> {
     @Override
     public void fromBytes(ByteBuf buf) {
         posLong = buf.readLong();
-        int size = buf.readInt();
+        int size = PacketPayloads.readCount(buf, Short.BYTES, "hub plugin snapshot");
         snapshot = new ItemStack[size];
         for (int i = 0; i < size; i++) {
             snapshot[i] = ByteBufUtils.readItemStack(buf);
@@ -54,13 +53,10 @@ public final class HubPluginSyncData implements Packet<HubPluginSyncData> {
 
     @Override
     public @Nullable IMessage onMessage(HubPluginSyncData message, MessageContext ctx) {
-        Minecraft.getMinecraft().addScheduledTask(() -> {
-            if (Minecraft.getMinecraft().world == null) {
-                return;
-            }
-
+        PacketTasks.client(ctx, player -> {
             BlockPos pos = BlockPos.fromLong(message.posLong);
-            if (Minecraft.getMinecraft().world.getTileEntity(pos) instanceof TileEntityHub hub) {
+            if (PacketTasks.isLoaded(player.world, pos)
+                && player.world.getTileEntity(pos) instanceof TileEntityHub hub && !hub.isInvalid()) {
                 hub.applyPluginSnapshot(message.snapshot);
             }
         });

@@ -3,7 +3,6 @@ package com.circulation.circulation_networks.packets;
 import com.circulation.circulation_networks.container.ContainerMachinePriority;
 import com.circulation.circulation_networks.utils.Packet;
 import io.netty.buffer.ByteBuf;
-import net.minecraft.entity.player.EntityPlayerMP;
 import net.minecraftforge.fml.common.network.simpleimpl.IMessage;
 import net.minecraftforge.fml.common.network.simpleimpl.MessageContext;
 import org.jetbrains.annotations.Nullable;
@@ -40,10 +39,8 @@ public final class MachinePriorityPackets {
 
         @Override
         public @Nullable IMessage onMessage(Submit message, MessageContext context) {
-            EntityPlayerMP player = context.getServerHandler().player;
-            player.getServerWorld().addScheduledTask(() -> {
-                if (player.openContainer instanceof ContainerMachinePriority container
-                    && container.getSessionId() == message.sessionId) {
+            PacketTasks.serverWindow(context, ContainerMachinePriority.class, (player, container) -> {
+                if (container.getSessionId() == message.sessionId) {
                     container.applyPriority(message.priority);
                 }
             });

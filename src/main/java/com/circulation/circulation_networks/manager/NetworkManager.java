@@ -34,23 +34,22 @@ import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMaps;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
-import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
-import it.unimi.dsi.fastutil.objects.ObjectSet;
+import it.unimi.dsi.fastutil.objects.Reference2IntOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Reference2LongOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ObjectArrayFIFOQueue;
 import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
 import it.unimi.dsi.fastutil.objects.ReferenceSet;
 import it.unimi.dsi.fastutil.objects.ReferenceSets;
-import it.unimi.dsi.fastutil.objects.Reference2ObjectMap;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
 import com.circulation.circulation_networks.packets.NodeNetworkRendering;
 
-import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.nbt.NBTTagCompound;
+import net.minecraft.nbt.NBTTagList;
 import net.minecraft.tileentity.TileEntity;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.World;
 
-import com.github.bsideup.jabel.Desugar;
-import net.minecraft.nbt.CompressedStreamTools;
+import net.minecraftforge.common.util.Constants;
 import net.minecraftforge.common.DimensionManager;
 
 import org.jetbrains.annotations.NotNull;
@@ -58,33 +57,56 @@ import org.jetbrains.annotations.Nullable;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
-import it.unimi.dsi.fastutil.objects.ObjectArrayFIFOQueue;
 import java.util.Collection;
 import java.util.List;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 
 @SuppressWarnings("unused")
 public final class NetworkManager {
 
     public static final NetworkManager INSTANCE = new NetworkManager();
-    private static final Object FILE_IO_LOCK = new Object();
-    private static final ExecutorService FILE_IO_EXECUTOR = Executors.newSingleThreadExecutor(r -> {
-        Thread thread = new Thread(r, "cfn-file-io");
-        thread.setDaemon(true);
-        return thread;
-    });
     private static File saveFile;
     private final ReferenceSet<INode> activeNodes = new ReferenceOpenHashSet<>();
     private final Object2ObjectMap<UUID, IGrid> grids = new Object2ObjectOpenHashMap<>();
-    private final Int2ObjectMap<String> serializedDimensionKeys = new Int2ObjectOpenHashMap<>();
     private final Int2ObjectMap<Long2ReferenceMap<INode>> posNodes = new Int2ObjectOpenHashMap<>();
     private final Int2ObjectMap<Long2ObjectMap<ReferenceSet<INode>>> scopeNode = new Int2ObjectOpenHashMap<>();
     private final Int2ObjectMap<Object2ObjectMap<INode, LongSet>> nodeScope = new Int2ObjectOpenHashMap<>();
     private final Int2ObjectMap<Long2ObjectMap<ReferenceSet<INode>>> nodeLocation = new Int2ObjectOpenHashMap<>();
     private final NodeValidationTracker validationTracker = new NodeValidationTracker();
-    private final ObjectSet<IGrid> dirtyGrids = new ObjectOpenHashSet<>();
+    private final Reference2LongOpenHashMap<IGrid> dirtyGrids = new Reference2LongOpenHashMap<>();
     private boolean init;
+    private final ObjectArrayFIFOQueue<Runnable> deferredMutations = new ObjectArrayFIFOQueue<>();
+    private int callbackDepth;
+    private boolean draining;
+
+    public boolean deferringMutations() {
+        return callbackDepth > 0;
+    }
+
+    public void deferMutation(Runnable mutation) {
+        if (!deferringMutations()) throw new IllegalStateException("No active topology traversal");
+        deferredMutations.enqueue(mutation);
+    }
+
+    void beginCallbacks() {
+        ++callbackDepth;
+    }
+
+    void endCallbacks() {
+        if (callbackDepth == 0) throw new IllegalStateException("Unbalanced topology traversal");
+        if (--callbackDepth != 0 || draining || deferredMutations.isEmpty()) return;
+        draining = true;
+        try {
+            while (!deferredMutations.isEmpty()) {
+                try {
+                    deferredMutations.dequeue().run();
+                } catch (RuntimeException failure) {
+                    CirculationFlowNetworks.LOGGER.error("Deferred topology change failed", failure);
+                }
+            }
+        } finally {
+            draining = false;
+        }
+    }
 
     {
         posNodes.defaultReturnValue(Long2ReferenceMaps.emptyMap());
@@ -98,6 +120,7 @@ public final class NetworkManager {
             var path = getGridSavePath();
             tryCreateDirectories(path);
             saveFile = path.toFile();
+            DatFileStore.recoverMissing(saveFile);
         }
         return saveFile;
     }
@@ -106,31 +129,6 @@ public final class NetworkManager {
 
         return CirculationFlowNetworks.server != null;
 
-    }
-
-    static void runFileIoAsync(Runnable task) {
-        FILE_IO_EXECUTOR.execute(() -> {
-            try {
-                task.run();
-            } catch (Exception e) {
-                CirculationFlowNetworks.LOGGER.warn("Asynchronous file task failed", e);
-            }
-        });
-    }
-
-    static void deleteFileAsync(File file) {
-        runFileIoAsync(() -> deleteFile(file));
-    }
-
-    static boolean deleteFile(File file) {
-        synchronized (FILE_IO_LOCK) {
-            try {
-                return !file.exists() || Files.deleteIfExists(file.toPath());
-            } catch (IOException e) {
-                CirculationFlowNetworks.LOGGER.warn("Failed to delete file {}", file.getAbsolutePath(), e);
-                return false;
-            }
-        }
     }
 
     private static Path getGridSavePath() {
@@ -151,38 +149,6 @@ public final class NetworkManager {
         }
     }
 
-    static @Nullable NBTTagCompound tryReadCompressedNbt(File file, String context) {
-        try {
-            return readCompressedNbt(file);
-        } catch (IOException e) {
-            CirculationFlowNetworks.LOGGER.warn("Failed to read {} from {}", context, file.getAbsolutePath(), e);
-            if (!file.delete()) {
-                CirculationFlowNetworks.LOGGER.warn("Failed to delete unreadable {} file {}", context, file.getAbsolutePath());
-            }
-            return null;
-        }
-    }
-
-    static boolean tryWriteCompressedNbt(NBTTagCompound nbt, File file, String context) {
-        try {
-            writeCompressedNbt(nbt, file);
-            return true;
-        } catch (IOException e) {
-            CirculationFlowNetworks.LOGGER.warn("Failed to write {} to {}", context, file.getAbsolutePath(), e);
-            return false;
-        }
-    }
-
-    static NBTTagCompound readCompressedNbt(File file) throws IOException {
-        return CompressedStreamTools.read(file);
-    }
-
-    static void writeCompressedNbt(NBTTagCompound nbt, File file) throws IOException {
-        synchronized (FILE_IO_LOCK) {
-            CompressedStreamTools.safeWrite(nbt, file);
-        }
-    }
-
     public ReferenceSet<INode> getActiveNodes() {
         return activeNodes;
     }
@@ -191,31 +157,7 @@ public final class NetworkManager {
         return init;
     }
 
-    @Nullable
-    private static Integer resolveGridDimension(IGrid grid) {
-        if (grid == null || grid.getNodes().isEmpty()) {
-            return null;
-        }
-
-        Integer dimId = null;
-        for (INode node : grid.getNodes()) {
-            if (node == null) {
-                continue;
-            }
-            int nodeDimId = node.getDimensionId();
-            if (dimId == null) {
-                dimId = nodeDimId;
-                continue;
-            }
-            if (dimId != nodeDimId) {
-                return null;
-            }
-        }
-        return dimId;
-    }
-
     private void registerNodeIndices(int dimId, INode node) {
-        rememberSerializedDimensionKey(dimId, node);
         BlockPos pos = node.getPos();
 
         long posLong = pos.toLong();
@@ -271,15 +213,6 @@ public final class NetworkManager {
             throw new IllegalStateException("Node position already indexed at dim=" + dimId + " pos=" + pos);
         }
         pMap.put(posLong, node);
-    }
-
-    private void rememberSerializedDimensionKey(int dimId, INode node) {
-        if (!serializedDimensionKeys.containsKey(dimId)) {
-            String dimensionKey = node.getSerializedDimensionKey();
-            if (!dimensionKey.isEmpty()) {
-                serializedDimensionKeys.put(dimId, dimensionKey);
-            }
-        }
     }
 
     private void unregisterNodeIndices(int dimId, INode node) {
@@ -347,7 +280,13 @@ public final class NetworkManager {
 
     public void onBlockEntityInvalidate(BlockEntityLifeCycleEvent.Invalidate event) {
         if (event.getWorld().isRemote) return;
-        int dimId = (event.getWorld().provider.getDimension());
+        int dimId = event.getWorld().provider.getDimension();
+        INode current = getIndexedNode(dimId, event.getPos());
+        if (current != null && event.getBlockEntity() instanceof INodeBlockEntity<?> tile) {
+            INode previous = tile.getNode();
+            // Some tiles clear their node in nodeInvalidate before this event is dispatched.
+            if (previous != null && previous != current) return;
+        }
         validationTracker.clearEarly(dimId, event.getPos());
         validationTracker.removePending(dimId, event.getPos());
         removeNode(dimId, event.getPos());
@@ -436,37 +375,47 @@ public final class NetworkManager {
     }
 
     public @NotNull ReferenceSet<INode> getNodesCoveringPosition(World world, BlockPos pos) {
-        return scopeNode.get((world.provider.getDimension())).get(ChunkCoordUtils.mergeChunkCoords(pos));
+        return getNodesCoveringPosition(world, pos.getX() >> 4, pos.getZ() >> 4);
     }
 
-    public @NotNull ReferenceSet<INode> getNodesCoveringPosition(World world, int chunkX, int chunkY) {
-        return scopeNode.get((world.provider.getDimension())).get(ChunkCoordUtils.mergeChunkCoords(chunkX, chunkY));
+    public @NotNull ReferenceSet<INode> getNodesCoveringPosition(World world, int chunkX, int chunkZ) {
+        var nodes = scopeNode.get(world.provider.getDimension()).get(ChunkCoordUtils.mergeChunkCoords(chunkX, chunkZ));
+        return nodes == null ? ReferenceSets.emptySet() : nodes;
     }
 
     public @NotNull ReferenceSet<INode> getNodesInChunk(World world, int chunkX, int chunkZ) {
-        var map = nodeLocation.get((world.provider.getDimension()));
-        return map.get(ChunkCoordUtils.mergeChunkCoords(chunkX, chunkZ));
+        var nodes = nodeLocation.get(world.provider.getDimension()).get(ChunkCoordUtils.mergeChunkCoords(chunkX, chunkZ));
+        return nodes == null ? ReferenceSets.emptySet() : nodes;
     }
 
     public synchronized void removeNode(int dim, BlockPos pos) {
-        MachineBindingIndex.INSTANCE.beginTopologyTransaction();
+        INode current = getIndexedNode(dim, pos);
+        if (current != null) removeNode(current);
+    }
+
+    public synchronized void removeNode(INode expected) {
+        if (getIndexedNode(expected.getDimensionId(), expected.getPos()) != expected) return;
+        if (deferringMutations()) {
+            deferMutation(() -> removeNode(expected));
+            return;
+        }
+        beginCallbacks();
         try {
-            var pMap = posNodes.get(dim);
-            if (pMap != null && pMap != posNodes.defaultReturnValue()) {
-
-                INode removedNode = pMap.get(pos.toLong());
-                if (removedNode != null) {
-                    removeNodeInternal(removedNode);
-                }
-
+            MachineBindingIndex.INSTANCE.beginTopologyTransaction();
+            try {
+                removeNodeInternal(expected);
+            } finally {
+                MachineBindingIndex.INSTANCE.endTopologyTransaction();
             }
         } finally {
-            MachineBindingIndex.INSTANCE.endTopologyTransaction();
+            endCallbacks();
         }
     }
 
     private void removeNodeInternal(INode removedNode) {
-        if (!activeNodes.remove(removedNode)) return;
+        if (!activeNodes.contains(removedNode)) return;
+        NodeEventHooks.postRemoveNodePre(removedNode);
+        activeNodes.remove(removedNode);
 
         if (removedNode instanceof LongDistanceRelayNode relay) {
             for (long peerPos : relay.getPeerPositions().toLongArray()) {
@@ -479,8 +428,7 @@ public final class NetworkManager {
             }
         }
 
-        NodeEventHooks.postRemoveNodePre(removedNode);
-        int dimId = (removedNode.getDimensionId());
+        int dimId = removedNode.getDimensionId();
         validationTracker.removePending(dimId, removedNode.getPos());
 
         var players = NodeNetworkRendering.getPlayers(removedNode.getGrid());
@@ -512,6 +460,7 @@ public final class NetworkManager {
         if (oldGrid == null) {
             EnergyMachineManager.INSTANCE.removeNode(removedNode);
             ChargingManager.INSTANCE.removeNode(removedNode);
+            NodeEventHooks.postRemoveNodePost(removedNode);
             return;
         }
         oldGrid.getNodes().remove(removedNode);
@@ -533,39 +482,13 @@ public final class NetworkManager {
     }
 
     private boolean splitDisconnectedGrid(IGrid oldGrid) {
-        ReferenceSet<INode> remaining = new ReferenceOpenHashSet<>(oldGrid.getNodes());
-        Object2ObjectMap<INode, ReferenceSet<INode>> incomingNeighbors = buildIncomingNeighborMap(oldGrid.getNodes());
-        List<ReferenceSet<INode>> components = new ObjectArrayList<>();
-
-        while (!remaining.isEmpty()) {
-            ReferenceSet<INode> component = new ReferenceOpenHashSet<>();
-            ObjectArrayFIFOQueue<INode> queue = new ObjectArrayFIFOQueue<>();
-            INode seed = remaining.iterator().next();
-            queue.enqueue(seed);
-            component.add(seed);
-            remaining.remove(seed);
-
-            while (!queue.isEmpty()) {
-                INode curr = queue.dequeue();
-                for (INode nb : curr.getNeighbors()) {
-                    enqueueComponentNeighbor(nb, remaining, component, queue);
-                }
-
-                ReferenceSet<INode> incoming = incomingNeighbors.get(curr);
-                if (incoming != null) {
-                    for (INode nb : incoming) {
-                        enqueueComponentNeighbor(nb, remaining, component, queue);
-                    }
-                }
-            }
-            components.add(component);
-        }
-
-        if (components.size() > 1) {
+        var components = connectedComponents(oldGrid.getNodes());
+        if (components != null) {
             components.sort((a, b) -> Integer.compare(b.size(), a.size()));
 
             oldGrid.getNodes().clear();
             oldGrid.setHubNode(null);
+            Object[] partitions = components.elements();
             for (INode n : components.get(0)) {
                 oldGrid.getNodes().add(n);
                 n.setGrid(oldGrid);
@@ -578,7 +501,9 @@ public final class NetworkManager {
 
             for (int i = 1; i < components.size(); i++) {
                 IGrid splitGrid = allocGrid();
-                for (INode n : components.get(i)) {
+                @SuppressWarnings("unchecked")
+                ReferenceSet<INode> component = (ReferenceSet<INode>) partitions[i];
+                for (INode n : component) {
                     assignNodeToGrid(n, splitGrid);
                     if (n instanceof IHubNode h) {
                         splitGrid.setHubNode(h);
@@ -590,35 +515,67 @@ public final class NetworkManager {
         return false;
     }
 
-    private static void enqueueComponentNeighbor(
-        INode candidate,
-        ReferenceSet<INode> remaining,
-        ReferenceSet<INode> component,
-        ObjectArrayFIFOQueue<INode> queue
-    ) {
-        if (candidate != null && remaining.remove(candidate)) {
-            component.add(candidate);
-            queue.enqueue(candidate);
-        }
-    }
-
-    private static Object2ObjectMap<INode, ReferenceSet<INode>> buildIncomingNeighborMap(ReferenceSet<INode> nodes) {
-        Object2ObjectMap<INode, ReferenceSet<INode>> incomingNeighbors = new Object2ObjectOpenHashMap<>();
+    /**
+     * Directed links contribute weak connectivity. Union their endpoints as we walk the existing
+     * edges so the common connected case needs neither a reverse graph nor per-component sets.
+     * A null result means the original grid stays intact.
+     */
+    @Nullable
+    static ObjectArrayList<ReferenceSet<INode>> connectedComponents(ReferenceSet<INode> nodes) {
+        int count = nodes.size();
+        if (count < 2) return null;
+        Reference2IntOpenHashMap<INode> ids = new Reference2IntOpenHashMap<>(count);
+        ids.defaultReturnValue(-1);
+        int[] parent = new int[count];
+        int next = 0;
         for (INode node : nodes) {
-            for (INode neighbor : node.getNeighbors()) {
-                if (neighbor == null || !nodes.contains(neighbor)) {
-                    continue;
-                }
+            ids.put(node, next);
+            parent[next++] = -1; // A root stores its negative component size.
+        }
 
-                ReferenceSet<INode> incoming = incomingNeighbors.get(neighbor);
-                if (incoming == null) {
-                    incoming = new ReferenceOpenHashSet<>();
-                    incomingNeighbors.put(neighbor, incoming);
+        var edges = ids.reference2IntEntrySet().fastIterator();
+        while (edges.hasNext()) {
+            var entry = edges.next();
+            int root = componentRoot(parent, entry.getIntValue());
+            for (INode neighbor : entry.getKey().getNeighbors()) {
+                int id = ids.getInt(neighbor);
+                if (id < 0) continue;
+                int other = componentRoot(parent, id);
+                if (root == other) continue;
+                if (parent[root] > parent[other]) {
+                    int swap = root;
+                    root = other;
+                    other = swap;
                 }
-                incoming.add(node);
+                parent[root] += parent[other];
+                parent[other] = root;
+                if (--count == 1) return null;
             }
         }
-        return incomingNeighbors;
+
+        ObjectArrayList<ReferenceSet<INode>> components = new ObjectArrayList<>(count);
+        int[] componentIds = new int[parent.length];
+        // Keep encounter order as the tie-breaker when components are sorted by size.
+        var members = ids.reference2IntEntrySet().fastIterator();
+        while (members.hasNext()) {
+            var entry = members.next();
+            int root = componentRoot(parent, entry.getIntValue());
+            if (componentIds[root] == 0) {
+                components.add(new ReferenceOpenHashSet<>(-parent[root]));
+                componentIds[root] = components.size();
+            }
+            components.get(componentIds[root] - 1).add(entry.getKey());
+        }
+        return components;
+    }
+
+    private static int componentRoot(int[] parent, int id) {
+        while (parent[id] >= 0) {
+            int next = parent[id];
+            if (parent[next] >= 0) parent[id] = parent[next];
+            id = next;
+        }
+        return id;
     }
 
     public @NotNull AddNodeResult addNode(INode newNode) {
@@ -654,15 +611,28 @@ public final class NetworkManager {
 
     public synchronized @NotNull AddNodeResult addNode(INode newNode, @Nullable TileEntity blockEntity) {
 
-        AddNodeResult validation = canAddNode(newNode, blockEntity);
-        if (!validation.isSuccess()) {
-            return validation;
+        if (deferringMutations() && newNode != null) {
+            if (activeNodes.contains(newNode)) return AddNodeResult.failure(AddNodeResult.Status.ALREADY_ACTIVE);
+            deferMutation(() -> {
+                if (blockEntity == null || !blockEntity.isInvalid()
+                    && (!(blockEntity instanceof INodeBlockEntity<?> tile) || tile.getNode() == newNode)) {
+                    addNode(newNode, blockEntity);
+                }
+            });
+            return AddNodeResult.success(null);
         }
-        MachineBindingIndex.INSTANCE.beginTopologyTransaction();
+        beginCallbacks();
         try {
-            return performAddNode(newNode, blockEntity);
+            AddNodeResult validation = canAddNode(newNode, blockEntity);
+            if (!validation.isSuccess()) return validation;
+            MachineBindingIndex.INSTANCE.beginTopologyTransaction();
+            try {
+                return performAddNode(newNode, blockEntity);
+            } finally {
+                MachineBindingIndex.INSTANCE.endTopologyTransaction();
+            }
         } finally {
-            MachineBindingIndex.INSTANCE.endTopologyTransaction();
+            endCallbacks();
         }
     }
 
@@ -690,7 +660,7 @@ public final class NetworkManager {
         addExplicitRelayCandidates(newNode, candidates);
         candidates.remove(newNode);
 
-        Reference2ObjectMap<INode, INode.LinkType> linkCache = new Reference2ObjectOpenHashMap<>();
+        Reference2ObjectOpenHashMap<INode, INode.LinkType> linkCache = new Reference2ObjectOpenHashMap<>();
         for (INode existing : candidates) {
             if (!existing.isActive()) continue;
             var linkType = newNode.linkScopeCheck(existing);
@@ -698,7 +668,9 @@ public final class NetworkManager {
             linkCache.put(existing, linkType);
         }
 
-        for (var entry : linkCache.reference2ObjectEntrySet()) {
+        var links = linkCache.reference2ObjectEntrySet().fastIterator();
+        while (links.hasNext()) {
+            var entry = links.next();
             INode existing = entry.getKey();
             var linkType = entry.getValue();
             switch (linkType) {
@@ -811,26 +783,35 @@ public final class NetworkManager {
         }
         RelayLinkResult result = checkRelayConnection(first, second);
         if (result != RelayLinkResult.CONNECTED) return result;
-        MachineBindingIndex.INSTANCE.beginTopologyTransaction();
-        try {
-            var firstWatchers = NodeNetworkRendering.getPlayers(first.getGrid());
-            var secondWatchers = NodeNetworkRendering.getPlayers(second.getGrid());
-            var watchers = new ReferenceOpenHashSet<>(firstWatchers == null ? java.util.Collections.emptySet() : firstWatchers);
-            if (secondWatchers != null) watchers.addAll(secondWatchers);
-            first.rememberPeer(second);
-            second.rememberPeer(first);
-            first.addNeighbor(second);
-            second.addNeighbor(first);
-            mergeNodeGrids(first, second);
-            persistRelay(first);
-            persistRelay(second);
-            for (var player : watchers) {
-                NodeNetworkRendering.addPlayer(first.getGrid(), player);
-                CirculationFlowNetworks.sendToPlayer(new NodeNetworkRendering(player, first.getGrid()), player);
-            }
+        if (deferringMutations()) {
+            deferMutation(() -> connectLongDistanceRelays(first, second));
             return RelayLinkResult.CONNECTED;
+        }
+        beginCallbacks();
+        try {
+            MachineBindingIndex.INSTANCE.beginTopologyTransaction();
+            try {
+                var firstWatchers = NodeNetworkRendering.getPlayers(first.getGrid());
+                var secondWatchers = NodeNetworkRendering.getPlayers(second.getGrid());
+                var watchers = new ReferenceOpenHashSet<>(firstWatchers == null ? ReferenceSets.emptySet() : firstWatchers);
+                if (secondWatchers != null) watchers.addAll(secondWatchers);
+                first.rememberPeer(second);
+                second.rememberPeer(first);
+                first.addNeighbor(second);
+                second.addNeighbor(first);
+                mergeNodeGrids(first, second);
+                persistRelay(first);
+                persistRelay(second);
+                for (var player : watchers) {
+                    NodeNetworkRendering.addPlayer(first.getGrid(), player);
+                    CirculationFlowNetworks.sendToPlayer(new NodeNetworkRendering(player, first.getGrid()), player);
+                }
+                return RelayLinkResult.CONNECTED;
+            } finally {
+                MachineBindingIndex.INSTANCE.endTopologyTransaction();
+            }
         } finally {
-            MachineBindingIndex.INSTANCE.endTopologyTransaction();
+            endCallbacks();
         }
     }
 
@@ -840,33 +821,42 @@ public final class NetworkManager {
             return -1;
         }
         if (relay.getPeerPositions().isEmpty()) return 0;
-        MachineBindingIndex.INSTANCE.beginTopologyTransaction();
+        if (deferringMutations()) {
+            deferMutation(() -> clearLongDistanceRelayLinks(relay));
+            return relay.getPeerPositions().size();
+        }
+        beginCallbacks();
         try {
-            IGrid oldGrid = relay.getGrid();
-            var watchingPlayers = NodeNetworkRendering.getPlayers(oldGrid);
-            var watchers = new ReferenceOpenHashSet<>(watchingPlayers == null
-                ? java.util.Collections.emptySet() : watchingPlayers);
-            int removed = relay.getPeerPositions().size();
-            for (long peerPos : relay.getPeerPositions().toLongArray()) {
-                INode peer = getIndexedNode(relay.getDimensionId(), (BlockPos.fromLong((peerPos))));
-                if (peer instanceof LongDistanceRelayNode other
-                    && relay.getSerializedDimensionKey().equals(other.getSerializedDimensionKey())) {
-                    other.forgetPeer(relay);
-                    other.removeNeighbor(relay);
-                    relay.removeNeighbor(other);
-                    persistRelay(other);
+            MachineBindingIndex.INSTANCE.beginTopologyTransaction();
+            try {
+                IGrid oldGrid = relay.getGrid();
+                var watchingPlayers = NodeNetworkRendering.getPlayers(oldGrid);
+                var watchers = new ReferenceOpenHashSet<>(watchingPlayers == null
+                    ? ReferenceSets.emptySet() : watchingPlayers);
+                int removed = relay.getPeerPositions().size();
+                for (long peerPos : relay.getPeerPositions().toLongArray()) {
+                    INode peer = getIndexedNode(relay.getDimensionId(), BlockPos.fromLong(peerPos));
+                    if (peer instanceof LongDistanceRelayNode other
+                        && relay.getSerializedDimensionKey().equals(other.getSerializedDimensionKey())) {
+                        other.forgetPeer(relay);
+                        other.removeNeighbor(relay);
+                        relay.removeNeighbor(other);
+                        persistRelay(other);
+                    }
                 }
+                relay.clearPeers();
+                persistRelay(relay);
+                splitDisconnectedGrid(oldGrid);
+                for (var player : watchers) {
+                    NodeNetworkRendering.addPlayer(relay.getGrid(), player);
+                    CirculationFlowNetworks.sendToPlayer(new NodeNetworkRendering(player, relay.getGrid()), player);
+                }
+                return removed;
+            } finally {
+                MachineBindingIndex.INSTANCE.endTopologyTransaction();
             }
-            relay.clearPeers();
-            persistRelay(relay);
-            splitDisconnectedGrid(oldGrid);
-            for (var player : watchers) {
-                NodeNetworkRendering.addPlayer(relay.getGrid(), player);
-                CirculationFlowNetworks.sendToPlayer(new NodeNetworkRendering(player, relay.getGrid()), player);
-            }
-            return removed;
         } finally {
-            MachineBindingIndex.INSTANCE.endTopologyTransaction();
+            endCallbacks();
         }
     }
 
@@ -875,14 +865,13 @@ public final class NetworkManager {
             relay.getGrid().markSnapshotDirty();
             markGridDirty(relay.getGrid());
         }
-        var world = relay.getWorld();
-        if ((world.getChunkProvider().getLoadedChunk(relay.getPos().getX() >> 4, relay.getPos().getZ() >> 4) != null)) {
-            var blockEntity = (world.getTileEntity((relay.getPos())));
-            if (blockEntity != null) {
-
-                blockEntity.markDirty();
-
-            }
+        // The peer can still be indexed while its chunk or dimension is unloaded.
+        World world = DimensionManager.getWorld(relay.getDimensionId());
+        if (world == null) return;
+        BlockPos pos = relay.getPos();
+        if (world.getChunkProvider().getLoadedChunk(pos.getX() >> 4, pos.getZ() >> 4) != null) {
+            TileEntity blockEntity = world.getTileEntity(pos);
+            if (blockEntity != null) blockEntity.markDirty();
         }
     }
 
@@ -961,12 +950,17 @@ public final class NetworkManager {
 
     private void destroyGrid(IGrid grid) {
         grids.remove(grid.getId());
-        dirtyGrids.remove(grid);
-        deleteFileAsync(new File(getSaveFile(), grid.getId().toString() + ".dat"));
+        dirtyGrids.removeLong(grid);
+        DatPersistenceScheduler.INSTANCE.retireGrid(new File(getSaveFile(), grid.getId() + ".dat"));
     }
 
     public void onServerStop() {
+        DatPersistenceScheduler.INSTANCE.finishWrites();
         LongDistanceRelayInteraction.reset();
+        NodeNetworkRendering.clearPlayers();
+        deferredMutations.clear();
+        draining = false;
+        callbackDepth = 0;
         dirtyGrids.clear();
         scopeNode.clear();
         nodeScope.clear();
@@ -974,7 +968,6 @@ public final class NetworkManager {
         activeNodes.clear();
         grids.clear();
         posNodes.clear();
-        serializedDimensionKeys.clear();
         validationTracker.clear();
         saveFile = null;
         init = false;
@@ -982,29 +975,36 @@ public final class NetworkManager {
 
     public void markGridDirty(@Nullable IGrid grid) {
         if (grid != null) {
-            dirtyGrids.add(grid);
-            DatPersistenceScheduler.INSTANCE.markDirty(DatPersistenceScheduler.Target.NETWORK_GRID);
+            DatPersistenceScheduler saves = DatPersistenceScheduler.INSTANCE;
+            saves.markDirty(DatPersistenceScheduler.Target.NETWORK_GRID);
+            dirtyGrids.put(grid, saves.revision(DatPersistenceScheduler.Target.NETWORK_GRID));
         }
     }
 
-    public boolean saveGrid() {
-        File saveDir = NetworkManager.getSaveFile();
-        if (dirtyGrids.isEmpty()) {
-            return true;
-        }
+    void confirmGridSaved(UUID id, long revision) {
+        IGrid grid = grids.get(id);
+        if (grid != null && dirtyGrids.getLong(grid) == revision) dirtyGrids.removeLong(grid);
+    }
 
+    public boolean saveGrid() {
+        if (dirtyGrids.isEmpty()) return true;
+        File saveDir = getSaveFile();
+        DatPersistenceScheduler saves = DatPersistenceScheduler.INSTANCE;
         boolean success = true;
-        List<IGrid> snapshot = new ObjectArrayList<>(dirtyGrids);
-        for (IGrid grid : snapshot) {
+        // A node's serialize hook may dirty or retire grids. Never retain a fast iterator across it.
+        Object[] snapshot = dirtyGrids.keySet().toArray();
+        for (Object value : snapshot) {
+            IGrid grid = (IGrid) value;
+            long revision = dirtyGrids.getLong(grid);
+            if (revision == 0) continue;
+            File file = new File(saveDir, grid.getId() + ".dat");
+            if (saves.scheduled(file, revision)) continue;
             try {
-                if (tryWriteCompressedNbt(grid.serialize(), new File(saveDir, grid.getId().toString() + ".dat"), "grid " + grid.getId())) {
-                    dirtyGrids.remove(grid);
-                } else {
-                    success = false;
-                }
-            } catch (Exception e) {
+                NBTTagCompound nbt = grid.serialize();
+                if (dirtyGrids.getLong(grid) == revision) saves.saveGrid(grid.getId(), revision, file, nbt);
+            } catch (RuntimeException exception) {
                 success = false;
-                CirculationFlowNetworks.LOGGER.error("Failed to serialize grid {}", grid.getId(), e);
+                CirculationFlowNetworks.LOGGER.error("Failed to serialize grid {}", grid.getId(), exception);
             }
         }
         return success;
@@ -1012,81 +1012,41 @@ public final class NetworkManager {
 
     public void initGrid() {
         var f = getSaveFile();
-        var entries = new ObjectArrayList<GridEntry>();
-        if (!f.exists() || !f.isDirectory()) {
-            finishInitGrid(entries);
-            return;
-        }
-
+        ObjectArrayList<IGrid> loaded = new ObjectArrayList<>();
         File[] files = f.listFiles(file -> file.isFile() && file.getName().endsWith(".dat"));
-        if (files == null || files.length == 0) {
-            finishInitGrid(entries);
-            return;
-        }
-
-        for (File file : files) {
-            var nbt = tryReadCompressedNbt(file, "grid file " + file.getName());
-            if (nbt == null) {
-                continue;
-            }
-
-            // An unavailable mod dimension must not deserialize as an empty, deletable grid.
-            if (!nbt.hasKey("dim") || !DimensionManager.isDimensionRegistered(nbt.getInteger("dim"))) continue;
-
-            var grid = Grid.deserialize(nbt);
-            if (grid == null) continue;
-            if (grid.getNodes().isEmpty()) {
-                if (!file.delete()) {
-                    CirculationFlowNetworks.LOGGER.warn("Failed to delete empty grid file {}", file.getAbsolutePath());
+        if (files != null) {
+            for (File file : files) {
+                String name = file.getName();
+                if (name.equals("HubChannels.dat") || name.equals("PocketNodes.dat")
+                    || name.equals("EnergyTypeOverride.dat")) continue;
+                NBTTagCompound nbt = DatFileStore.read(file, "grid file " + name);
+                if (nbt == null || !nbt.hasKey("dim", Constants.NBT.TAG_INT)
+                    || !nbt.hasUniqueId("id") || !nbt.hasKey("nodes", Constants.NBT.TAG_LIST)) continue;
+                int dimension = nbt.getInteger("dim");
+                if (!DimensionManager.isDimensionRegistered(dimension) || grids.containsKey(nbt.getUniqueId("id"))) continue;
+                Grid grid;
+                try {
+                    grid = Grid.deserialize(nbt, posNodes.get(dimension));
+                } catch (RuntimeException invalid) {
+                    CirculationFlowNetworks.LOGGER.warn("Leaving unavailable or inconsistent grid {} untouched", name, invalid);
+                    continue;
                 }
-                continue;
-            }
-
-            Integer resolvedDimId = resolveGridDimension(grid);
-            if (resolvedDimId == null || !(DimensionManager.isDimensionRegistered((resolvedDimId)))) {
-                CirculationFlowNetworks.LOGGER.warn("Skipping grid {} due to inconsistent or unavailable dimension data", file.getName());
-                continue;
-            }
-            entries.add(new GridEntry(resolvedDimId, grid));
-        }
-
-        for (var entry : entries) {
-            var grid = entry.grid();
-            grids.put(grid.getId(), grid);
-
-            var registered = new ObjectArrayList<INode>();
-            boolean collision = false;
-            for (INode node : grid.getNodes()) {
-                var l = posNodes.get(entry.dimId);
-
-                var p = node.getPos().toLong();
-
-                if (l.containsKey(p)) {
-                    collision = true;
-                    break;
+                if (grid.getNodes().isEmpty()) {
+                    // A nonempty list with an unsupported tag type must never be mistaken for an empty grid.
+                    if (((NBTTagList) nbt.getTag("nodes")).tagCount() == 0) DatPersistenceScheduler.INSTANCE.retireGrid(file);
+                    continue;
                 }
-                activeNodes.add(node);
-                registerNodeIndices(entry.dimId, node);
-                validationTracker.markPending(entry.dimId, node.getPos());
-                registered.add(node);
-            }
-            if (collision) {
-                for (INode node : registered) {
-                    activeNodes.remove(node);
-                    validationTracker.removePending(entry.dimId, node.getPos());
-                    unregisterNodeIndices(entry.dimId, node);
+                grids.put(grid.getId(), grid);
+                for (INode node : grid.getNodes()) {
+                    activeNodes.add(node);
+                    registerNodeIndices(dimension, node);
+                    validationTracker.markPending(dimension, node.getPos());
                 }
-                grids.remove(grid.getId());
-                grid.getNodes().clear();
-                grid.setHubNode(null);
+                loaded.add(grid);
             }
         }
-        finishInitGrid(entries);
-    }
-
-    private void finishInitGrid(Collection<GridEntry> entries) {
-        EnergyMachineManager.INSTANCE.initGrid(entries);
-        ChargingManager.INSTANCE.initGrid(entries);
+        EnergyMachineManager.INSTANCE.initGrid(loaded);
+        ChargingManager.INSTANCE.initGrid(loaded);
         validationTracker.mergeEarlyIntoPending();
         init = true;
         validatePendingNodesInLoadedWorlds();
@@ -1255,10 +1215,5 @@ public final class NetworkManager {
             EVENT_CANCELED,
             HUB_CONFLICT
         }
-    }
-
-    @Desugar
-
-    record GridEntry(int dimId, IGrid grid) {
     }
 }

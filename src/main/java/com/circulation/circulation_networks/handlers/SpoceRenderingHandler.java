@@ -2,23 +2,19 @@ package com.circulation.circulation_networks.handlers;
 
 import com.circulation.circulation_networks.api.API;
 import com.circulation.circulation_networks.client.render.ClientAnimationTicker;
+import com.circulation.circulation_networks.client.render.LegacyWorldRenderStateGuard;
 import com.circulation.circulation_networks.items.CirculationConfiguratorModeModel.InspectionMode;
 import com.circulation.circulation_networks.items.CirculationConfiguratorModeModel.ToolFunction;
 import com.circulation.circulation_networks.items.CirculationConfiguratorState;
-import com.circulation.circulation_networks.math.Vec3d;
 import com.circulation.circulation_networks.registry.CFNItems;
 import com.circulation.circulation_networks.utils.AnimationUtils;
-import com.circulation.circulation_networks.utils.BuckyBallGeometry;
 import com.circulation.circulation_networks.utils.RenderingUtils;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.minecraft.block.Block;
 import net.minecraft.block.state.IBlockState;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.entity.EntityPlayerSP;
-import net.minecraft.client.renderer.BufferBuilder;
 import net.minecraft.client.renderer.GlStateManager;
-import net.minecraft.client.renderer.Tessellator;
-import net.minecraft.client.renderer.vertex.DefaultVertexFormats;
 import net.minecraft.tileentity.TileEntity;
 import net.minecraft.util.EnumFacing;
 import net.minecraft.util.math.AxisAlignedBB;
@@ -37,32 +33,24 @@ import java.util.List;
 @SideOnly(Side.CLIENT)
 public class SpoceRenderingHandler {
 
-    protected static final float[] EMPTY_VERTS = new float[0];
     private static final int BUILD_BUF_SIZE = 1 << 17;
     private static final int RESCAN_INTERVAL = 3;
+    private static final float[][] FILL = {{0, 0.4F, 0.8F}, {0.4F, 0.2F, 0.8F}, {0, 0.5F, 0.1F}};
+    private static final float[][] WIRE = {{0.4F, 0.8F, 1}, {0.8F, 0.6F, 1}, {0.4F, 1, 0.4F}};
     public static SpoceRenderingHandler INSTANCE;
-    private final float[] buildBuf = new float[BUILD_BUF_SIZE];
+
+    private final ScopeBatch batch = new ScopeBatch();
+    private BlockPos targetPos;
+    private int targetDimensionId;
+    private float lastAnimProgress, animProgress;
+
+    // Allocated lazily, only when there is no usable sphere shader.
+    private int displayLists;
+    private float[] buildBuf;
     private final double[] angleScratch = new double[9];
-    protected BlockPos targetPos;
-    protected int targetDimensionId;
-    protected float linkScope;
-    protected float energyScope;
-    protected float chargingScope;
-    protected int currentIntersectionSlot = -1;
-    protected float currentIntersectionRadius = 0;
-    protected float pendingIntersectionR, pendingIntersectionG, pendingIntersectionB;
+    private final float[][] intersections = new float[3][];
     private int buildCount;
-    private float lastAnimProgress;
-    private float animProgress;
-    private float[] rs;
-    private float[] linkVerts = EMPTY_VERTS;
-    private float[] energyVerts = EMPTY_VERTS;
-    private float[] chargingVerts = EMPTY_VERTS;
-    private boolean linkDirty = false;
-    private boolean energyDirty = false;
-    private boolean chargingDirty = false;
-    private int tickCounter = 0;
-    private boolean glInitialized = false;
+    private int tickCounter;
 
     private static float bright(float v) {
         return Math.min(1.0f, v * 1.3f);
@@ -103,36 +91,74 @@ public class SpoceRenderingHandler {
         }
     }
 
-    protected void drawCachedIntersection(float[] verts, float r, float g, float b) {
-        RenderingUtils.drawCachedIntersection(verts, r, g, b);
+    private static void vertex(ScopeMesh mesh, int id) {
+        float[] p = mesh.positions;
+        GL11.glVertex3f(p[id * 3], p[id * 3 + 1], p[id * 3 + 2]);
     }
 
-    private void draw(float rotation, float r, float g, float b, float radius, float r1, float g1, float b1) {
-        GlStateManager.pushMatrix();
-        drawSphere(r, g, b, radius, 0.2f);
-        GlStateManager.rotate(rotation, 0.0F, 1.0F, 0.0F);
-        GlStateManager.rotate(rotation * 0.5F, 1.0F, 0.0F, 0.0F);
-        drawBuckyBallWireframe(r1, g1, b1, radius + 0.01f, 0.8f);
-        GlStateManager.popMatrix();
-    }
+    private void compileFallback() {
+        ScopeMesh mesh = ScopeMesh.UNIT;
+        displayLists = GL11.glGenLists(2);
+        GL11.glNewList(displayLists, GL11.GL_COMPILE);
+        GL11.glBegin(GL11.GL_TRIANGLES);
+        for (short id : mesh.triangles) vertex(mesh, id);
+        GL11.glEnd();
+        GL11.glEndList();
 
-    protected void drawSphere(float r, float g, float b, float radius, float alpha) {
-        RenderingUtils.drawSphere(r, g, b, radius, alpha);
-    }
-
-    protected void drawBuckyBallWireframe(float r, float g, float b, float radius, float alpha) {
-        GlStateManager.color(r, g, b, alpha);
-        GlStateManager.glLineWidth(2.0f);
-        Tessellator tess = Tessellator.getInstance();
-        BufferBuilder buf = tess.getBuffer();
-        buf.begin(GL11.GL_LINES, DefaultVertexFormats.POSITION_NORMAL);
-        for (int[] edge : BuckyBallGeometry.edges) {
-            Vec3d v1 = BuckyBallGeometry.vertices.get(edge[0]);
-            Vec3d v2 = BuckyBallGeometry.vertices.get(edge[1]);
-            buf.pos(v1.x * radius, v1.y * radius, v1.z * radius).normal((float) v1.x, (float) v1.y, (float) v1.z).endVertex();
-            buf.pos(v2.x * radius, v2.y * radius, v2.z * radius).normal((float) v2.x, (float) v2.y, (float) v2.z).endVertex();
+        GL11.glNewList(displayLists + 1, GL11.GL_COMPILE);
+        GL11.glBegin(GL11.GL_LINES);
+        for (int i = 0; i < mesh.triangles.length; i++) {
+            int a = mesh.triangles[i], b = mesh.triangles[i % 3 == 2 ? i - 2 : i + 1];
+            // Adjacent triangles traverse each seam in opposite directions. Emit it once.
+            if (a < b && mesh.distance[a] == 0 && mesh.distance[b] == 0) {
+                vertex(mesh, a);
+                vertex(mesh, b);
+            }
         }
-        tess.draw();
+        GL11.glEnd();
+        GL11.glEndList();
+    }
+
+    protected boolean drawInstanced(ScopeBatch scopes, int width, int height, float x, float y, float z) {
+        return false;
+    }
+
+    private void drawFallback(World world, float rotation, boolean animating) {
+        if (displayLists == 0) compileFallback();
+        float width = GL11.glGetFloat(GL11.GL_LINE_WIDTH);
+        try {
+            for (int i = 0; i < batch.count; i++) {
+                int kind = batch.kind(i);
+                float radius = batch.uniforms[i * 4];
+                float angle = rotation * batch.uniforms[i * 4 + 2];
+                float[] fill = FILL[kind], wire = WIRE[kind];
+                GlStateManager.blendFunc(GlStateManager.SourceFactor.SRC_ALPHA, GlStateManager.DestFactor.ONE_MINUS_SRC_ALPHA);
+                GlStateManager.pushMatrix();
+                try {
+                    GlStateManager.rotate(angle, 0, 1, 0);
+                    GlStateManager.rotate(angle * 0.5F, 1, 0, 0);
+                    GlStateManager.scale(radius, radius, radius);
+                    GlStateManager.color(fill[0], fill[1], fill[2], 0.2F);
+                    GL11.glCallList(displayLists);
+                    GlStateManager.color(wire[0], wire[1], wire[2], 0.8F);
+                    GlStateManager.glLineWidth(2);
+                    GL11.glCallList(displayLists + 1);
+                } finally {
+                    GlStateManager.popMatrix();
+                }
+
+                if (radius <= 0.1F) continue;
+                GlStateManager.blendFunc(GlStateManager.SourceFactor.SRC_ALPHA, GlStateManager.DestFactor.ONE);
+                float[] lines = intersections[kind];
+                if (animating || lines == null) {
+                    lines = buildIntersectionGeometry(world, radius);
+                    if (!animating) intersections[kind] = lines;
+                }
+                RenderingUtils.drawCachedIntersection(lines, bright(wire[0]), bright(wire[1]), bright(wire[2]));
+            }
+        } finally {
+            GlStateManager.glLineWidth(width);
+        }
     }
 
     public void setStaus(TileEntity te, double linkScope, double energyScope, double chargingScope) {
@@ -146,21 +172,10 @@ public class SpoceRenderingHandler {
     public void setStaus(int dimensionId, BlockPos pos, double linkScope, double energyScope, double chargingScope) {
         this.targetDimensionId = dimensionId;
         this.targetPos = pos == null ? null : pos.toImmutable();
-        this.linkScope = (float) linkScope;
-        this.energyScope = (float) energyScope;
-        this.chargingScope = (float) chargingScope;
-        this.animProgress = 0;
-        this.lastAnimProgress = 0;
-
-        Integer[] indices = {0, 1, 2};
-        float[] scopes = {this.linkScope, this.energyScope, this.chargingScope};
-        Arrays.sort(indices, (a, b) -> Float.compare(scopes[b], scopes[a]));
-        this.rs = new float[3];
-        this.rs[indices[0]] = 1.0f;
-        this.rs[indices[1]] = -1.0f;
-        this.rs[indices[2]] = 1.0f;
-
-        linkDirty = energyDirty = chargingDirty = true;
+        batch.set((float) linkScope, (float) energyScope, (float) chargingScope);
+        animProgress = lastAnimProgress = 0;
+        Arrays.fill(intersections, null);
+        tickCounter = 0;
     }
 
     private boolean isAnimating() {
@@ -187,18 +202,13 @@ public class SpoceRenderingHandler {
             tickCounter++;
             if (tickCounter >= RESCAN_INTERVAL) {
                 tickCounter = 0;
-                linkDirty = energyDirty = chargingDirty = true;
+                Arrays.fill(intersections, null);
             }
         }
     }
 
-    protected void drawIntersectionImmediate(World world, float radius, float r, float g, float b) {
-        if (radius <= 0.1f) return;
-        float[] verts = buildIntersectionGeometry(world, radius);
-        drawCachedIntersection(verts, r, g, b);
-    }
-
-    protected float[] buildIntersectionGeometry(World world, double radius) {
+    private float[] buildIntersectionGeometry(World world, double radius) {
+        if (buildBuf == null) buildBuf = new float[BUILD_BUF_SIZE];
         buildCount = 0;
         int radInt = (int) Math.ceil(radius);
         double inner = Math.max(0.0, radius - 1.0);
@@ -392,25 +402,21 @@ public class SpoceRenderingHandler {
     }
 
     public void clear() {
-        cleanupGL();
-        glInitialized = false;
         targetPos = null;
-        targetDimensionId = 0;
-        linkScope = energyScope = chargingScope = 0;
         animProgress = lastAnimProgress = 0;
-        rs = null;
-        linkVerts = energyVerts = chargingVerts = EMPTY_VERTS;
-        linkDirty = energyDirty = chargingDirty = false;
+        Arrays.fill(intersections, null);
+        releaseResources();
+    }
+
+    public void releaseResources() {
+        if (displayLists != 0) GL11.glDeleteLists(displayLists, 2);
+        displayLists = 0;
+        buildBuf = null;
     }
 
     @SubscribeEvent
     public void onRenderWorldLast(RenderWorldLastEvent event) {
-        if (targetPos == null) return;
-        if (rs == null) {
-            clear();
-            return;
-        }
-
+        if (targetPos == null || batch.count == 0) return;
         Minecraft mc = Minecraft.getMinecraft();
         EntityPlayerSP p = mc.player;
         BlockPos pos = targetPos;
@@ -439,123 +445,15 @@ public class SpoceRenderingHandler {
         double tz = pos.getZ() + 0.5 - renderPosZ;
 
         float interpFactor = AnimationUtils.easeOutCubic(lastAnimProgress + (animProgress - lastAnimProgress) * partial);
-        boolean animating = isAnimating() || (animProgress == 1.0f && lastAnimProgress < 1.0f);
+        float angle = (ClientAnimationTicker.ticks() % 900 + partial) * 0.8F;
+        if (!batch.prepare(interpFactor, angle) || mc.displayWidth <= 0 || mc.displayHeight <= 0) return;
 
-        World world = mc.world;
-
-        GlStateManager.pushMatrix();
-        GlStateManager.color(1f, 1f, 1f, 1f);
-        GlStateManager.translate(tx, ty, tz);
-        GlStateManager.enableBlend();
-        GlStateManager.disableTexture2D();
-        GlStateManager.disableLighting();
-        GlStateManager.enableDepth();
-        GlStateManager.disableCull();
-        GlStateManager.depthMask(false);
-
-        if (!glInitialized) {
-            initGL();
-            glInitialized = true;
+        if (drawInstanced(batch, mc.displayWidth, mc.displayHeight, (float) tx, (float) ty, (float) tz)) return;
+        try (var ignored = LegacyWorldRenderStateGuard.openHudPass("node ranges")) {
+            GlStateManager.translate(tx, ty, tz);
+            GlStateManager.disableTexture2D();
+            GlStateManager.enableDepth();
+            drawFallback(mc.world, angle, isAnimating() || lastAnimProgress < 1.0F);
         }
-
-        onPreRender();
-
-        float time = ClientAnimationTicker.ticks() + partial;
-        float rotation = time * 0.8f;
-
-        if (linkScope > 0) {
-            final float radius = linkScope * interpFactor;
-            final float wr = 0.4f, wg = 0.8f, wb = 1.0f;
-            currentIntersectionSlot = 0;
-            currentIntersectionRadius = radius;
-            pendingIntersectionR = bright(wr);
-            pendingIntersectionG = bright(wg);
-            pendingIntersectionB = bright(wb);
-            GlStateManager.blendFunc(GlStateManager.SourceFactor.SRC_ALPHA, GlStateManager.DestFactor.ONE_MINUS_SRC_ALPHA);
-            draw(rotation * rs[0], 0, 0.4f, 0.8f, radius, wr, wg, wb);
-            if (!usesShaderIntersection()) {
-                GlStateManager.blendFunc(GlStateManager.SourceFactor.SRC_ALPHA, GlStateManager.DestFactor.ONE);
-                if (animating) {
-                    drawIntersectionImmediate(world, radius, bright(wr), bright(wg), bright(wb));
-                } else {
-                    if (linkDirty) {
-                        linkVerts = buildIntersectionGeometry(world, linkScope);
-                        linkDirty = false;
-                    }
-                    drawCachedIntersection(linkVerts, bright(wr), bright(wg), bright(wb));
-                }
-            }
-        }
-
-        if (energyScope > 0) {
-            final float radius = energyScope * interpFactor;
-            final float wr = 0.8f, wg = 0.6f, wb = 1.0f;
-            currentIntersectionSlot = 1;
-            currentIntersectionRadius = radius;
-            pendingIntersectionR = bright(wr);
-            pendingIntersectionG = bright(wg);
-            pendingIntersectionB = bright(wb);
-            GlStateManager.blendFunc(GlStateManager.SourceFactor.SRC_ALPHA, GlStateManager.DestFactor.ONE_MINUS_SRC_ALPHA);
-            draw(rotation * rs[1], 0.4f, 0.2f, 0.8f, radius, wr, wg, wb);
-            if (!usesShaderIntersection()) {
-                GlStateManager.blendFunc(GlStateManager.SourceFactor.SRC_ALPHA, GlStateManager.DestFactor.ONE);
-                if (animating) {
-                    drawIntersectionImmediate(world, radius, bright(wr), bright(wg), bright(wb));
-                } else {
-                    if (energyDirty) {
-                        energyVerts = buildIntersectionGeometry(world, energyScope);
-                        energyDirty = false;
-                    }
-                    drawCachedIntersection(energyVerts, bright(wr), bright(wg), bright(wb));
-                }
-            }
-        }
-
-        if (chargingScope > 0) {
-            final float radius = chargingScope * interpFactor;
-            final float wr = 0.4f, wg = 1.0f, wb = 0.4f;
-            currentIntersectionSlot = 2;
-            currentIntersectionRadius = radius;
-            pendingIntersectionR = bright(wr);
-            pendingIntersectionG = bright(wg);
-            pendingIntersectionB = bright(wb);
-            GlStateManager.blendFunc(GlStateManager.SourceFactor.SRC_ALPHA, GlStateManager.DestFactor.ONE_MINUS_SRC_ALPHA);
-            draw(rotation * rs[2], 0, 0.5f, 0.1f, radius, wr, wg, wb);
-            if (!usesShaderIntersection()) {
-                GlStateManager.blendFunc(GlStateManager.SourceFactor.SRC_ALPHA, GlStateManager.DestFactor.ONE);
-                if (animating) {
-                    drawIntersectionImmediate(world, radius, bright(wr), bright(wg), bright(wb));
-                } else {
-                    if (chargingDirty) {
-                        chargingVerts = buildIntersectionGeometry(world, chargingScope);
-                        chargingDirty = false;
-                    }
-                    drawCachedIntersection(chargingVerts, bright(wr), bright(wg), bright(wb));
-                }
-            }
-        }
-
-        GlStateManager.depthMask(true);
-        GlStateManager.enableCull();
-        GlStateManager.enableLighting();
-        GlStateManager.enableTexture2D();
-        GlStateManager.blendFunc(GlStateManager.SourceFactor.SRC_ALPHA, GlStateManager.DestFactor.ONE_MINUS_SRC_ALPHA);
-        GlStateManager.color(1f, 1f, 1f, 1f);
-        GlStateManager.disableBlend();
-        GlStateManager.popMatrix();
     }
-
-    protected void initGL() {
-    }
-
-    protected void cleanupGL() {
-    }
-
-    protected void onPreRender() {
-    }
-
-    protected boolean usesShaderIntersection() {
-        return false;
-    }
-
 }

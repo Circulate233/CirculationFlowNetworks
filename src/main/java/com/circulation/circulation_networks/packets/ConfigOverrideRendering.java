@@ -6,7 +6,6 @@ import com.circulation.circulation_networks.manager.EnergyTypeOverrideManager;
 import com.circulation.circulation_networks.utils.Packet;
 import io.netty.buffer.ByteBuf;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
-import net.minecraft.client.Minecraft;
 import net.minecraft.entity.player.EntityPlayerMP;
 import net.minecraftforge.fml.common.network.simpleimpl.IMessage;
 import net.minecraftforge.fml.common.network.simpleimpl.MessageContext;
@@ -37,7 +36,11 @@ public final class ConfigOverrideRendering implements Packet<ConfigOverrideRende
                 positions = new long[dimOverrides.size()];
                 types = new int[dimOverrides.size()];
                 int i = 0;
-                for (var entry : dimOverrides.long2ObjectEntrySet()) {
+                var entries = dimOverrides.long2ObjectEntrySet();
+                var iterator = entries instanceof Long2ObjectMap.FastEntrySet<?>
+                    ? ((Long2ObjectMap.FastEntrySet<IEnergyHandler.EnergyType>) entries).fastIterator() : entries.iterator();
+                while (iterator.hasNext()) {
+                    var entry = iterator.next();
                     positions[i] = entry.getLongKey();
                     types[i] = entry.getValue().ordinal();
                     i++;
@@ -101,7 +104,7 @@ public final class ConfigOverrideRendering implements Packet<ConfigOverrideRende
         mode = buf.readByte();
         switch (mode) {
             case SET -> {
-                int count = buf.readInt();
+                int count = PacketPayloads.readCount(buf, Long.BYTES + Byte.BYTES, "config overrides");
                 positions = new long[count];
                 types = new int[count];
                 for (int i = 0; i < count; i++) {
@@ -119,7 +122,12 @@ public final class ConfigOverrideRendering implements Packet<ConfigOverrideRende
 
     @Override
     public IMessage onMessage(ConfigOverrideRendering message, MessageContext ctx) {
-        Minecraft.getMinecraft().addScheduledTask(() -> {
+        PacketTasks.client(ctx, player -> Client.apply(message));
+        return null;
+    }
+
+    private static final class Client {
+        static void apply(ConfigOverrideRendering message) {
             var handler = ConfigOverrideRenderingHandler.INSTANCE;
             switch (message.mode) {
                 case SET -> {
@@ -139,7 +147,6 @@ public final class ConfigOverrideRendering implements Packet<ConfigOverrideRende
                 }
                 case REMOVE -> handler.removeOverride(message.pos);
             }
-        });
-        return null;
+        }
     }
 }

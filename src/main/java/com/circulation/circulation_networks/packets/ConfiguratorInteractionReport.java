@@ -70,7 +70,7 @@ public final class ConfiguratorInteractionReport implements Packet<ConfiguratorI
 
     @Override
     public @Nullable IMessage onMessage(ConfiguratorInteractionReport message, MessageContext context) {
-        proxy.displayConfiguratorInteraction(message);
+        PacketTasks.client(context, player -> proxy.displayConfiguratorInteraction(message));
         return null;
     }
 

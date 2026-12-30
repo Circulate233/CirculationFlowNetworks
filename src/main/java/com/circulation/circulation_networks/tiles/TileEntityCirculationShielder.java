@@ -1,6 +1,7 @@
 package com.circulation.circulation_networks.tiles;
 
 import com.circulation.circulation_networks.CFNConfig;
+import com.circulation.circulation_networks.CirculationFlowNetworks;
 import com.circulation.circulation_networks.api.ICirculationShielderBlockEntity;
 import com.circulation.circulation_networks.container.CFNBaseContainer;
 import com.circulation.circulation_networks.container.ContainerCirculationShielder;
@@ -11,6 +12,8 @@ import net.minecraft.client.gui.inventory.GuiContainer;
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.util.math.BlockPos;
+import net.minecraft.world.WorldServer;
+import net.minecraftforge.common.DimensionManager;
 import net.minecraftforge.fml.relauncher.Side;
 import net.minecraftforge.fml.relauncher.SideOnly;
 import org.jetbrains.annotations.NotNull;
@@ -22,6 +25,7 @@ public class TileEntityCirculationShielder extends BlockTickTileEntity implement
     private int scope;
     private boolean redstoneMode = false;
     private boolean showingRange = false;
+    private volatile boolean loaded;
     private boolean cachedActive;
     private long cachedActiveTick = Long.MIN_VALUE;
 
@@ -35,9 +39,7 @@ public class TileEntityCirculationShielder extends BlockTickTileEntity implement
         this.min.setPos(this.getPos().getX() - clamped, this.getPos().getY() - clamped, this.getPos().getZ() - clamped);
         this.max.setPos(this.getPos().getX() + clamped, this.getPos().getY() + clamped, this.getPos().getZ() + clamped);
         this.scope = clamped;
-        if (world != null && !world.isRemote) {
-            CirculationShielderManager.INSTANCE.refreshActiveState(this, world.provider.getDimension());
-        }
+        if (loaded && world != null && !world.isRemote) syncServerCoverage();
     }
 
     @Override
@@ -87,10 +89,13 @@ public class TileEntityCirculationShielder extends BlockTickTileEntity implement
     @Override
     public void readFromNBT(@NotNull NBTTagCompound compound) {
         super.readFromNBT(compound);
-        setScope(compound.getInteger("scope"));
         this.redstoneMode = compound.getBoolean("RedstoneMode");
         this.cachedActive = compound.getBoolean("CachedActive");
-        refreshActiveCache();
+        this.cachedActiveTick = Long.MIN_VALUE;
+        setScope(compound.getInteger("scope"));
+        // Chunk deserialization can precede insertion in the world and run on an I/O thread.
+        if (world != null && (world.isRemote || loaded && world instanceof WorldServer server
+            && server.isCallingFromMinecraftThread())) refreshActiveCache();
     }
 
     public boolean checkScope(BlockPos pos) {
@@ -118,9 +123,7 @@ public class TileEntityCirculationShielder extends BlockTickTileEntity implement
         boolean oldActive = cachedActive;
         cachedActive = redstoneMode == world.isBlockPowered(pos);
         cachedActiveTick = world.getTotalWorldTime();
-        if (!world.isRemote && oldActive != cachedActive) {
-            CirculationShielderManager.INSTANCE.refreshActiveState(this, world.provider.getDimension());
-        }
+        if (loaded && !world.isRemote && oldActive != cachedActive) syncServerCoverage();
     }
 
     @Override
@@ -145,23 +148,58 @@ public class TileEntityCirculationShielder extends BlockTickTileEntity implement
     public void validate() {
         super.validate();
         setScope(scope);
-        if (world.isRemote) {
-            clientRegister();
-        } else {
-            CirculationShielderManager.INSTANCE.register(this, world.provider.getDimension());
-        }
+        attach();
+    }
+
+    @Override
+    public void onLoad() {
+        super.onLoad();
+        attach();
+    }
+
+    private void attach() {
+        if (world == null) return;
+        loaded = true;
+        if (world.isRemote) clientRegister();
+        else syncServerCoverage();
     }
 
     @Override
     public void invalidate() {
         super.invalidate();
-        if (world != null) {
-            if (world.isRemote) {
-                clientUnregister();
-            } else {
-                CirculationShielderManager.INSTANCE.unregister(this, world.provider.getDimension());
-            }
+        detach();
+    }
+
+    @Override
+    public void onChunkUnload() {
+        super.onChunkUnload();
+        detach();
+    }
+
+    private void detach() {
+        if (!loaded) return;
+        loaded = false;
+        if (world == null) return;
+        if (world.isRemote) clientUnregister();
+        else syncServerCoverage();
+    }
+
+    private void syncServerCoverage() {
+        if (CirculationFlowNetworks.isStopping()) return;
+        if (world instanceof WorldServer server && !server.isCallingFromMinecraftThread()) {
+            server.addScheduledTask(() -> {
+                if (world != server || DimensionManager.getWorld(server.provider.getDimension()) != server) return;
+                if (loaded) {
+                    var chunk = server.getChunkProvider().getLoadedChunk(pos.getX() >> 4, pos.getZ() >> 4);
+                    if (chunk == null || chunk.getTileEntityMap().get(pos) != this) return;
+                }
+                syncServerCoverage();
+            });
+            return;
         }
+        int dim = world.provider.getDimension();
+        if (loaded && !isInvalid()) CirculationShielderManager.INSTANCE.refreshActiveState(this, dim);
+        else CirculationShielderManager.INSTANCE.unregister(this, dim);
     }
 
     @SideOnly(Side.CLIENT)

@@ -14,14 +14,10 @@ final class HubChannelAction {
 
     // The channel registry and pending routing changes belong to the server tick thread.
     static void schedule(MessageContext context, BiConsumer<EntityPlayerMP, IHubNode> action) {
-        EntityPlayerMP player = context.getServerHandler().player;
-        var window = player.openContainer;
-        player.server.addScheduledTask(() -> {
-            if (!(window instanceof ContainerHub container) || player.openContainer != window
-                || !container.canInteractWith(player)) return;
+        PacketTasks.serverWindow(context, ContainerHub.class, (player, container) -> {
+            if (!PacketTasks.canUseHub(player, container)) return;
             IHubNode hub = container.node;
-            if (hub.isActive() && hub.getDimensionId() == player.dimension
-                && hub.hasPluginCapability(HubCapabilitys.CHANNEL_CAPABILITY)) {
+            if (hub.hasPluginCapability(HubCapabilitys.CHANNEL_CAPABILITY)) {
                 action.accept(player, hub);
             }
         });

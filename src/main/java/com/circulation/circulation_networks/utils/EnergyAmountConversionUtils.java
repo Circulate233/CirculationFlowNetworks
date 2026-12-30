@@ -4,7 +4,6 @@ import com.circulation.circulation_networks.api.EnergyAmount;
 
 import java.math.BigDecimal;
 import java.math.BigInteger;
-import java.math.RoundingMode;
 
 public final class EnergyAmountConversionUtils {
 
@@ -29,20 +28,25 @@ public final class EnergyAmountConversionUtils {
         if (value == Double.NEGATIVE_INFINITY) {
             return target.init(NEGATIVE_UNBOUNDED);
         }
-        if (value >= Long.MIN_VALUE && value <= Long.MAX_VALUE) {
+        if (value >= Long.MIN_VALUE && value < 0x1.0p63) {
             return target.init((long) value);
         }
-        return target.init(BigDecimal.valueOf(value).toBigInteger());
+        return target.init(largeInteger(value));
     }
 
     public static EnergyAmount setFromDoubleCeiling(EnergyAmount target, double value) {
         if (!Double.isFinite(value)) {
             throw new IllegalArgumentException("Energy amount conversion requires a finite value");
         }
-        if (value >= Long.MIN_VALUE && value <= Long.MAX_VALUE) {
+        if (value >= Long.MIN_VALUE && value < 0x1.0p63) {
             return target.init((long) Math.ceil(value));
         }
-        return target.init(BigDecimal.valueOf(value).setScale(0, RoundingMode.CEILING).toBigIntegerExact());
+        return target.init(largeInteger(value));
+    }
+
+    /** Preserve the adapters' decimal rounding. The double immediately above Long.MAX_VALUE is exactly 2^63. */
+    public static BigInteger largeInteger(double value) {
+        return value == 0x1.0p63 ? BigInteger.ONE.shiftLeft(63) : BigDecimal.valueOf(value).toBigInteger();
     }
 
     public static double toDoubleClamped(EnergyAmount amount) {

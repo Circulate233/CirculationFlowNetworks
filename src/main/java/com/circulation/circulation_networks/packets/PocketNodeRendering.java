@@ -8,7 +8,7 @@ import com.circulation.circulation_networks.utils.Packet;
 import io.netty.buffer.ByteBuf;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectList;
-import net.minecraft.client.Minecraft;
+import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.entity.player.EntityPlayerMP;
 import net.minecraft.util.EnumFacing;
 import net.minecraft.util.math.BlockPos;
@@ -30,7 +30,7 @@ public final class PocketNodeRendering implements Packet<PocketNodeRendering> {
     private transient int parsedMode;
     private transient int parsedDim;
     private transient long parsedPosLong;
-    private transient ObjectList<PocketNodeRecord> parsedRecords;
+    private transient ObjectArrayList<PocketNodeRecord> parsedRecords;
 
     public PocketNodeRendering() {
     }
@@ -62,7 +62,7 @@ public final class PocketNodeRendering implements Packet<PocketNodeRendering> {
             parsedPosLong = buf.readLong();
             return;
         }
-        int count = buf.readInt();
+        int count = PacketPayloads.readCount(buf, Long.BYTES + 2 * Byte.BYTES, "pocket nodes");
         parsedRecords = new ObjectArrayList<>(count);
         for (int i = 0; i < count; i++) {
             String typeId = ByteBufUtils.readUTF8String(buf);
@@ -105,19 +105,26 @@ public final class PocketNodeRendering implements Packet<PocketNodeRendering> {
 
     @Override
     public @Nullable IMessage onMessage(PocketNodeRendering message, MessageContext ctx) {
-        Minecraft.getMinecraft().addScheduledTask(() -> {
+        PacketTasks.client(ctx, player -> Client.apply(message, player));
+        return null;
+    }
+
+    private static final class Client {
+        static void apply(PocketNodeRendering message, EntityPlayer player) {
+            if (message.parsedDim != player.dimension) return;
             if (message.parsedMode == SET) {
                 PocketNodeRenderingHandler.INSTANCE.setDimensionState(message.parsedDim, message.parsedRecords == null ? new ObjectArrayList<>() : message.parsedRecords);
             } else if (message.parsedMode == ADD) {
                 if (message.parsedRecords != null) {
-                    for (var record : message.parsedRecords) {
-                        PocketNodeRenderingHandler.INSTANCE.add(record);
+                    Object[] records = message.parsedRecords.elements();
+                    int size = message.parsedRecords.size();
+                    for (int i = 0; i < size; i++) {
+                        PocketNodeRenderingHandler.INSTANCE.add((PocketNodeRecord) records[i]);
                     }
                 }
             } else if (message.parsedMode == REMOVE) {
                 PocketNodeRenderingHandler.INSTANCE.remove(message.parsedDim, BlockPos.fromLong(message.parsedPosLong));
             }
-        });
-        return null;
+        }
     }
 }

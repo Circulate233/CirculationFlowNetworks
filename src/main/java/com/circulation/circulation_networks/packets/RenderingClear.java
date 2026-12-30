@@ -9,7 +9,6 @@ import com.circulation.circulation_networks.handlers.PocketNodeRenderingHandler;
 import com.circulation.circulation_networks.handlers.SpoceRenderingHandler;
 import com.circulation.circulation_networks.utils.Packet;
 import io.netty.buffer.ByteBuf;
-import net.minecraft.client.Minecraft;
 import net.minecraftforge.fml.common.network.simpleimpl.IMessage;
 import net.minecraftforge.fml.common.network.simpleimpl.MessageContext;
 import org.jetbrains.annotations.Nullable;
@@ -34,7 +33,12 @@ public class RenderingClear implements Packet<RenderingClear> {
 
     @Override
     public @Nullable IMessage onMessage(RenderingClear message, MessageContext ctx) {
-        Minecraft.getMinecraft().addScheduledTask(() -> {
+        PacketTasks.client(ctx, player -> Client.clear());
+        return null;
+    }
+
+    private static final class Client {
+        static void clear() {
             NodeNetworkRenderingHandler.INSTANCE.clearLinks();
             EnergyWarningRenderingHandler.INSTANCE.clear();
             ConfigOverrideRenderingHandler.INSTANCE.clear();
@@ -42,7 +46,6 @@ public class RenderingClear implements Packet<RenderingClear> {
             NodeHighlightRenderingHandler.INSTANCE.clear();
             CirculationShielderRenderingHandler.INSTANCE.clear();
             SpoceRenderingHandler.INSTANCE.clear();
-        });
-        return null;
+        }
     }
 }

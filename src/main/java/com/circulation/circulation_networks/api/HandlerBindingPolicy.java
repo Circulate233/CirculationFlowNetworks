@@ -1,4 +1,4 @@
-package com.circulation.circulation_networks.manager;
+package com.circulation.circulation_networks.api;
 
 import java.util.Objects;
 
@@ -156,9 +156,8 @@ public final class HandlerBindingPolicy {
     public enum PairMatching {
 
         /**
-         * Normal role-compatible transfer is sufficient. A zero actual receive
-         * rejects only that source's packet; later sources may offer a usable
-         * amount without consuming or resetting the receiver's budget.
+         * Normal role-compatible transfer is sufficient. A real zero closes
+         * this direction on the physical account for the rest of the tick.
          */
         NONE,
         /** Both participants must accept the pair before transferring energy. */

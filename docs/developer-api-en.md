@@ -5,11 +5,9 @@
 Circulation Flow Networks provides a complete API for integrating custom energy systems, extending node types, and
 querying network state.
 
-This branch targets Minecraft 1.12.2. Sources are under src. Build with the Gradle Wrapper at the repository root. A release tag on the current commit supplies the version. Development builds append the short commit hash to the latest reachable release tag. In this document, 1.12.2
-class names such as `TileEntity`, `World`, and `NBTTagCompound` correspond to `BlockEntity`, `Level`, and `CompoundTag`
-on 1.20+.
+This guide targets Minecraft Forge 1.12.2. Build with the Gradle Wrapper at the repository root. Public contracts live in `com.circulation.circulation_networks.api` and its subpackages. Read or modify live world state on the corresponding game thread.
 
-**Package path**: `com.circulation.circulation_networks.api`
+**Upgrading**  Recompile custom handlers using the [numeric migration guide](#numeric-migration). `HandlerBindingPolicy` and `HandlerInvalidationSink` moved to `api`. Hub data types moved to `api.hub`. Use [IInteraction](#iinteraction) for statistics.
 
 ---
 
@@ -28,7 +26,7 @@ on 1.20+.
     - [IEnergySupplyNode](#ienergysupplynode)
     - [IHubNode](#ihubnode)
     - [IChargingNode](#ichargingnode)
-    - [NodeType<N>](#nodetypen)
+    - [NodeType\<N\>](#nodetypen)
     - [NodeContext](#nodecontext)
     - [NodeDeserializer](#nodedeserializer)
     - [NodeCreator](#nodecreator)
@@ -39,7 +37,10 @@ on 1.20+.
     - [ICirculationShielderBlockEntity](#icirculationshielderblockentity)
 - [Energy System](#energy-system)
     - [IEnergyHandler](#ienergyhandler)
+        - [Numeric migration](#numeric-migration)
+        - [Binding and lifetime](#binding-and-lifetime)
     - [IEnergyHandlerManager](#ienergyhandlermanager)
+        - [Parallel preparation](#parallel-preparation)
     - [EnergyAmount](#energyamount)
     - [EnergyAmounts](#energyamounts)
     - [ConstantEnergyAmount](#constantenergyamount)
@@ -56,20 +57,21 @@ on 1.20+.
     - [ServerTickMachine](#servertickmachine)
 - [Grid Interface](#grid-interface)
     - [IGrid](#igrid)
+    - [IInteraction](#iinteraction)
 
 ---
 
 ## Quick Start
 
-```
+```java
 import com.circulation.circulation_networks.api.API;
 import com.circulation.circulation_networks.api.IEnergyHandler;
 import com.circulation.circulation_networks.api.IEnergyHandlerManager;
 import com.circulation.circulation_networks.api.node.INode;
+import it.unimi.dsi.fastutil.objects.ReferenceSet;
 
 // Register a custom energy handler manager
 // 1.12.2: call during init, before the postInit lock
-// 1.20.1 / 1.21.1: call during mod construction and common registration, before the FMLLoadCompleteEvent lock
 API.registerEnergyHandler(myEnergyHandlerManager);
 
 // Query the energy handler manager for a block entity
@@ -99,46 +101,48 @@ names should not be renamed.
 
 | Signature                                                                                          | Description                                                                        |
 |----------------------------------------------------------------------------------------------------|------------------------------------------------------------------------------------|
-| `@Nullable INode getNodeAt(@Nonnull World world, @Nonnull BlockPos pos)`                           | Returns the node at the given position. Works even if the chunk is not loaded.     |
-| `@Nonnull ReferenceSet<INode> getAllNodes()`                                                       | Returns all currently active nodes.                                                |
-| `@Nonnull Collection<IGrid> getAllGrids()`                                                         | Returns all currently available grids.                                             |
-| `@Nonnull ReferenceSet<INode> getNodesCoveringPos(@Nonnull World world, @Nonnull BlockPos pos)`    | Returns all nodes whose link range covers the chunk containing the given position. |
-| `@Nonnull ReferenceSet<INode> getNodesCoveringChunk(@Nonnull World world, int chunkX, int chunkZ)` | Returns all nodes whose link range covers the given chunk.                         |
-| `@Nonnull ReferenceSet<INode> getNodesInChunk(@Nonnull World world, int chunkX, int chunkZ)`       | Returns all active nodes located in the given chunk.                               |
+| `@Nullable INode getNodeAt(@NotNull World world, @NotNull BlockPos pos)`                           | Returns the node at the given position. Works even if the chunk is not loaded.     |
+| `@NotNull ReferenceSet<INode> getAllNodes()`                                                       | Returns all currently active nodes.                                                |
+| `@NotNull Collection<IGrid> getAllGrids()`                                                         | Returns all currently available grids.                                             |
+| `@NotNull ReferenceSet<INode> getNodesCoveringPos(@NotNull World world, @NotNull BlockPos pos)`    | Returns all nodes whose link range covers the chunk containing the given position. |
+| `@NotNull ReferenceSet<INode> getNodesCoveringChunk(@NotNull World world, int chunkX, int chunkZ)` | Returns all nodes whose link range covers the given chunk.                         |
+| `@NotNull ReferenceSet<INode> getNodesInChunk(@NotNull World world, int chunkX, int chunkZ)`       | Returns all active nodes located in the given chunk.                               |
 
 ### Energy Supply Nodes
 
 | Signature                                                                                                          | Description                                                                                                                    |
 |--------------------------------------------------------------------------------------------------------------------|--------------------------------------------------------------------------------------------------------------------------------|
-| `@Nonnull ReferenceSet<IEnergySupplyNode> getEnergyNodes(@Nonnull World world, @Nonnull BlockPos pos)`             | Returns all energy supply nodes whose energy range covers the chunk containing the given position.                             |
-| `@Nonnull ReferenceSet<IEnergySupplyNode> getEnergyNodes(@Nonnull World world, int chunkX, int chunkZ)`            | Returns all energy supply nodes whose energy range covers the given chunk.                                                     |
-| `@Deprecated @Nonnull ReferenceSet<IEnergySupplyNode> getEnergyNodes(@Nonnull World world, @Nonnull ChunkPos pos)` | Deprecated. Use the chunk-coordinate or `BlockPos` overload instead.                                                           |
-| `@Nonnull Set<TileEntity> getMachinesSuppliedBy(@Nonnull IEnergySupplyNode node)`                                  | Returns all machines currently supplied by the given node. The result may include entities that also implement `IMachineNode`. |
+| `@NotNull ReferenceSet<IEnergySupplyNode> getEnergyNodes(@NotNull World world, @NotNull BlockPos pos)`             | Returns all energy supply nodes whose energy range covers the chunk containing the given position.                             |
+| `@NotNull ReferenceSet<IEnergySupplyNode> getEnergyNodes(@NotNull World world, int chunkX, int chunkZ)`            | Returns all energy supply nodes whose energy range covers the given chunk.                                                     |
+| `@Deprecated @NotNull ReferenceSet<IEnergySupplyNode> getEnergyNodes(@NotNull World world, @NotNull ChunkPos pos)` | Deprecated. Use the chunk-coordinate or `BlockPos` overload instead.                                                           |
+| `@NotNull Set<CFNBlockEntityEx> getMachinesSuppliedBy(@NotNull IEnergySupplyNode node)`                                  | Returns all machines currently supplied by the given node. The result may include entities that also implement `IMachineNode`. |
 
 ### Hub Channels
 
 | Signature                                                               | Description                                                                                                                  |
 |-------------------------------------------------------------------------|------------------------------------------------------------------------------------------------------------------------------|
-| `@Nonnull ReferenceSet<IGrid> getChannelGrids(@Nonnull UUID channelId)` | Returns all grids associated with the given hub channel UUID. Hubs share energy across grids that use the same channel UUID. |
+| `@NotNull ReferenceSet<IGrid> getChannelGrids(@NotNull UUID channelId)` | Returns a live view of active grids in the channel, or an empty set for an unknown channel. Treat this view as read-only. |
 
 ### Energy Type Checks
 
 | Signature                                                                           | Description                                                                                                                                                   |
 |-------------------------------------------------------------------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `boolean isEnergyBlacklisted(@Nonnull TileEntity blockEntity)`                      | Checks whether a block entity is on the global energy blacklist. Blacklisted entities are never recognized as energy containers.                              |
-| `boolean isSupplyBlacklisted(@Nonnull TileEntity blockEntity)`                      | Checks whether a block entity is on the supply-node blacklist. Blacklisted entities can only be connected by specialized nodes that override `isBlacklisted`. |
-| `boolean isEnergyItem(@Nonnull ItemStack stack)`                                    | Checks whether an item stack is handled as an energy item by a registered manager.                                                                            |
-| `boolean isEnergyTileEntity(@Nonnull TileEntity blockEntity)`                       | Checks whether a block entity is handled as an energy container by a registered manager.                                                                      |
-| `@Nullable IEnergyHandlerManager getEnergyManager(@Nonnull TileEntity blockEntity)` | Returns the matching energy handler manager for a block entity, or `null` if none applies.                                                                    |
-| `@Nullable IEnergyHandlerManager getEnergyManager(@Nonnull ItemStack stack)`        | Returns the matching energy handler manager for an item stack, or `null` if none applies.                                                                     |
+| `boolean isEnergyBlacklisted(@NotNull TileEntity blockEntity)`                      | Checks whether a block entity is on the global energy blacklist. Blacklisted entities are never recognized as energy containers.                              |
+| `boolean isSupplyBlacklisted(@NotNull TileEntity blockEntity)`                      | Checks whether a block entity is on the supply-node blacklist. Blacklisted entities can only be connected by specialized nodes that override `isBlacklisted`. |
+| `boolean isEnergyItem(@NotNull ItemStack stack)`                                    | Checks whether an item stack is handled as an energy item by a registered manager.                                                                            |
+| `boolean isEnergyTileEntity(@NotNull TileEntity blockEntity)`                       | Checks whether a block entity is handled as an energy container by a registered manager.                                                                      |
+| `@Nullable IEnergyHandlerManager getEnergyManager(@NotNull TileEntity blockEntity)` | Returns the matching energy handler manager for a block entity, or `null` if none applies.                                                                    |
+| `@Nullable IEnergyHandlerManager getEnergyManager(@NotNull ItemStack stack)`        | Returns the matching energy handler manager for an item stack, or `null` if none applies.                                                                     |
 
 ### Registration
 
 | Signature                                                                                                                               | Description                                                                          |
 |-----------------------------------------------------------------------------------------------------------------------------------------|--------------------------------------------------------------------------------------|
-| `void registerEnergyHandler(@Nonnull IEnergyHandlerManager manager)`                                                                    | Registers a custom energy handler manager. It must be registered before `RegistryEnergyHandler.lock()`; that means before `postInit` on 1.12.2, and before `FMLLoadCompleteEvent` on 1.20.1 / 1.21.1. |
-| `void registerNodeType(@Nonnull NodeType<? extends INode> nodeType, @Nonnull NodeDeserializer function, @Nullable NodeCreator creator)` | Registers a custom node type together with its NBT deserializer and runtime creator. Node types that can be created in the world should provide a `NodeCreator`. |
-| `void registerPocketNodeItem(@Nonnull NodeType<? extends INode> nodeType, @Nonnull Item item)`                                          | Registers the mapping from a node type to its pocket-node item. Only types that allow pocket-node form should register this mapping.                         |
+| `void registerEnergyHandler(IEnergyHandlerManager manager)` | Register during Forge `init`, before the `postInit` lock. |
+| `registerParallelWhitelist(Class<?>)`, `registerParallelWhitelistBase(Class<?>)` | Allow an exact type or a type and its descendants to prepare in parallel. |
+| `registerParallelBlacklist(Class<?>)`, `registerParallelBlacklistBase(Class<?>)` | Deny parallel preparation. These rules override all whitelist entries. |
+| `void registerNodeType(@NotNull NodeType<? extends INode> nodeType, @NotNull NodeDeserializer function, @NotNull NodeCreator creator)` | Registers a custom node type together with its NBT deserializer and runtime creator. Node types that can be created in the world should provide a `NodeCreator`. |
+| `void registerPocketNodeItem(@NotNull NodeType<? extends INode> nodeType, @NotNull Item item)`                                          | Registers the mapping from a node type to its pocket-node item. Only types that allow pocket-node form should register this mapping.                         |
 
 ---
 
@@ -152,13 +156,13 @@ The base interface for all nodes. It defines node position, world, link range, n
 
 | Method                            | Return Type            | Description                                                   |
 |-----------------------------------|------------------------|---------------------------------------------------------------|
-| `getPos()`                        | `@Nonnull BlockPos`    | The node's block position.                                    |
-| `getVec3d()`                      | `@Nonnull Vec3d`       | The node's precise position vector.                           |
-| `getWorld()`                      | `@Nonnull World`       | The world the node belongs to.                                |
+| `getPos()`                        | `@NotNull BlockPos`    | The node's block position.                                    |
+| `getVec3d()`                      | `@NotNull Vec3d`       | The node's precise position vector.                           |
+| `getWorld()`                      | `@NotNull World`       | The world the node belongs to.                                |
 | `getDimensionId()`                | `int`                  | Default implementation: returns the dimension ID.             |
-| `getSerializedDimensionKey()`     | `@Nonnull String`      | Default implementation: returns the serialized dimension key. |
-| `getNodeType()`                   | `@Nonnull NodeType<?>` | The node type identifier.                                     |
-| `getVisualId()`                   | `@Nonnull String`      | The visual identifier, usually a registry ID.                 |
+| `getSerializedDimensionKey()`     | `@NotNull String`      | Default implementation: returns the serialized dimension key. |
+| `getNodeType()`                   | `@NotNull NodeType<?>` | The node type identifier.                                     |
+| `getVisualId()`                   | `@NotNull String`      | The visual identifier, usually a registry ID.                 |
 | `serialize()`                     | `NBTTagCompound`       | Serializes the node to NBT.                                   |
 | `isActive()`                      | `boolean`              | Whether the node is active.                                   |
 | `setActive(boolean)`              | `void`                 | Sets the active state.                                        |
@@ -237,11 +241,11 @@ capabilities.
 | `getHubData()`                                        | `HubMetadata`                   | Returns the hub metadata container.                                             |
 | `hasPluginCapability(HubPluginCapability<?>)`         | `boolean`                       | Default implementation: checks whether the hub has the given plugin capability. |
 | `getPluginCapabilityData(HubPluginCapability<T>)`     | `T`                             | Default implementation: returns the plugin capability data.                     |
-| `getChannelId()`                                      | `@Nonnull UUID`                 | The channel UUID.                                                               |
-| `setChannelId(@Nonnull UUID)`                         | `void`                          | Sets the channel UUID.                                                          |
-| `getChannelName()`                                    | `@Nonnull String`               | The channel name.                                                               |
-| `setChannelName(@Nonnull String)`                     | `void`                          | Sets the channel name.                                                          |
-| `getChargingPreference(UUID)`                         | `@Nonnull ChargingPreference`   | Returns the charging preference for a player.                                   |
+| `getChannelId()`                                      | `@NotNull UUID`                 | The channel UUID.                                                               |
+| `setChannelId(@NotNull UUID)`                         | `void`                          | Sets the channel UUID.                                                          |
+| `getChannelName()`                                    | `@NotNull String`               | The channel name.                                                               |
+| `setChannelName(@NotNull String)`                     | `void`                          | Sets the channel name.                                                          |
+| `getChargingPreference(UUID)`                         | `@NotNull ChargingPreference`   | Returns the charging preference for a player.                                   |
 | `setChargingPreference(UUID, ChargingPreference)`     | `void`                          | Sets the charging preference for a player.                                      |
 | `getChargingState(UUID, ChargingDefinition)`          | `boolean`                       | Returns whether a slot category is enabled for charging.                        |
 | `setChargingState(UUID, ChargingDefinition, boolean)` | `void`                          | Sets whether a slot category is enabled for charging.                           |
@@ -271,7 +275,7 @@ Marks a node that can charge player items in range.
 
 ---
 
-### NodeType<N>
+### NodeType\<N\>
 
 `com.circulation.circulation_networks.api.node.NodeType<N extends INode>`
 
@@ -353,7 +357,7 @@ Block entity interface for machine nodes whose own block entity is the energy-ma
 | Method               | Return Type      | Description                                                                                                 |
 |----------------------|------------------|-------------------------------------------------------------------------------------------------------------|
 | `getNode()`          | `IMachineNode`   | Returns the associated machine node with a more specific return type.                                       |
-| `getEnergyHandler()` | `IEnergyHandler` | Returns the energy handler held by this block entity; implementations must override `recycle()` as a no-op. |
+| `getEnergyHandler()` | `IEnergyHandler` | Return the same handler throughout the binding. Release its resources in `unbindBlockEntity()`. |
 
 ---
 
@@ -391,178 +395,123 @@ automatically.
 
 ### IEnergyHandler
 
-`com.circulation.circulation_networks.api.IEnergyHandler`
+For this Forge 1.12.2 branch, rebuild custom handlers against the new `IEnergyHandler` contract. The registry inspects the class returned by `getEnergyHandlerClass()` and reports missing concrete methods during registration. There is no automatic adapter for the previous numeric methods.
 
-An energy handler that wraps a specific energy system such as FE or EU. Instances are pooled to reduce GC pressure.
+The [compiled generator, handler and manager example](../src/test/java/com/circulation/circulation_networks/registry/ExampleEnergyHandlerTest.java) shows how to choose a numeric type, skip a disabled generator and read the new device's flag after rebinding.
 
-**Lifecycle methods**:
+#### Numeric migration
 
-| Method                             | Return Type                       | Description                                                                         |
-|------------------------------------|-----------------------------------|-------------------------------------------------------------------------------------|
-| `release(TileEntity, HubMetadata)` | `static @Nullable IEnergyHandler` | Obtains a pooled handler for a block entity, or creates one if the pool is empty.   |
-| `release(ItemStack, HubMetadata)`  | `static @Nullable IEnergyHandler` | Obtains a pooled handler for an item stack, or creates one if the pool is empty.    |
-| `init(TileEntity, HubMetadata)`    | `IEnergyHandler`                  | Initializes the handler from a block entity and returns `this`.                     |
-| `init(ItemStack, HubMetadata)`     | `IEnergyHandler`                  | Initializes the handler from an item stack and returns `this`.                      |
-| `clear()`                          | `void`                            | Clears internal state only. This lifecycle reset no longer depends on hub metadata. |
-| `recycle()`                        | `void`                            | Calls `clear()` and returns the handler to the pool.                                |
+Each family has four mandatory methods. In the table, `m` means a nullable `api.hub.HubMetadata`. The maximum and the return value have the type in the first column. All amounts use the network's FE unit.
 
-**Energy operations**:
+| Type | Extraction limit | Input limit | Extract | Receive |
+|---|---|---|---|---|
+| `int` | `canExtractInt(m)` | `canReceiveInt(m)` | `extractInt(maximum, m)` | `receiveInt(maximum, m)` |
+| `long` | `canExtractLong(m)` | `canReceiveLong(m)` | `extractLong(maximum, m)` | `receiveLong(maximum, m)` |
+| `EnergyAmount` | `canExtractBig(m)` | `canReceiveBig(m)` | `extractBig(maximum, m)` | `receiveBig(maximum, m)` |
 
-| Method                                     | Return Type    | Description                                                                 |
-|--------------------------------------------|----------------|-----------------------------------------------------------------------------|
-| `receiveEnergy(EnergyAmount, HubMetadata)` | `EnergyAmount` | Injects energy and returns the amount that was actually accepted.           |
-| `extractEnergy(EnergyAmount, HubMetadata)` | `EnergyAmount` | Extracts energy and returns the amount that was actually extracted.         |
-| `canExtractValue(HubMetadata)`             | `EnergyAmount` | Returns the currently extractable amount.                                   |
-| `canReceiveValue(HubMetadata)`             | `EnergyAmount` | Returns the currently receivable amount.                                    |
-| `canExtract(IEnergyHandler, HubMetadata)`  | `boolean`      | Whether energy can be extracted from this handler for compatibility checks. |
-| `canReceive(IEnergyHandler, HubMetadata)`  | `boolean`      | Whether energy can be injected into this handler for compatibility checks.  |
-| `getType(HubMetadata)`                     | `EnergyType`   | The handler's energy type.                                                  |
+Replace `canExtractValue` and `canReceiveValue` with the limit columns. Replace `extractEnergy` and `receiveEnergy` with the two actual operations. Implement `getNumericType(m)` to select `EnergyNumericType.INT`, `LONG` or `BIG` at the first query of a round. Cover the largest budget and transfer possible during the round, including unit conversion. Fixed-width devices may always return the same type.
 
-**Internal enum `EnergyType`**:
+```java
+public EnergyNumericType getNumericType(HubMetadata m) {
+    return generator.stored <= Integer.MAX_VALUE ? EnergyNumericType.INT : EnergyNumericType.LONG;
+}
 
-| Value     | Description            |
-|-----------|------------------------|
-| `SEND`    | Output only.           |
-| `RECEIVE` | Input only.            |
-| `STORAGE` | Bidirectional storage. |
-| `INVALID` | Invalid state.         |
+public boolean hasReadOnlyLimits() { return true; }
+public long canExtractLong(HubMetadata m) { return generator.stored; }
 
----
+public long extractLong(long maximum, HubMetadata m) {
+    long actual = Math.min(generator.stored, Math.max(0L, maximum));
+    generator.stored -= actual;
+    if (actual > 0) generator.markDirty();
+    return actual;
+}
+```
+
+- The scheduler calls each endpoint in its own numeric family. A long source and int receiver use `extractLong` and `receiveInt` with a bounded offer. The same rule applies to all nine combinations.
+- Return `true` from `hasReadOnlyLimits()` only when all numeric queries read storage, free capacity or rate limits without simulated transfers. They return nonnegative upper bounds. A lookahead result may go unused. Boolean pair checks evaluate compatibility only.
+- The default is `false`. The scheduler then skips numeric limit queries and bounds actual requests by `EnergyUnknownLimit`, which defaults to 65,536 FE per physical account, direction and tick. This contract is independent of worker eligibility.
+- Return the actual amount in `[0, maximum]`. Each positive amount reduces the budget by that amount. Ordinary routes can call the same endpoint again while both sides have a balance. A zero result or an exhausted budget closes that direction for the tick across all aliases and grids. A denied pairing leaves both directions available. Unaccepted energy remains with the source and counts toward its next offer.
+- If your device limits total throughput per tick, account for the remaining allowance in both read-only bounds and actual transfers. Ordinary routes have no additional call count limit on positive transfers. With a 100 FE budget and a 35 FE limit per call, a device can receive 35, 35 and 30 FE in the same tick.
+- Role discovery may simulate an uncertain direction at initialization and retry it after a delay. Regular transfers, charging and warnings must never simulate energy operations.
+- Report the amount actually received even when a device requires a minimum packet size. After a small packet is refused, the scheduler can combine contributions in priority order into one real input on a later tick. The current limit still applies. Each source is debited in order for the amount accepted. Use explicit pair matching when the identity of the supplier matters.
+- A shortage warning requires a positive remaining read-only limit after settlement. Return `false` from `hasUnmetReceiveDemand()` when the limit was estimated or the device has already been filled elsewhere. The default is `true`. The server calls it only for observed accounts. Its result affects warnings alone. The fallback allowance for handlers without read-only limits never triggers a warning.
+- A BIG maximum is borrowed for the call. Never retain, modify or recycle it. Return an owned result or an immutable constant. The caller recycles mutable results.
+- Shared backends receive one physical budget across all grids. Changes of numeric range preserve unspent reservations. Deferred receives are counted after physical commit, with any rejection returned to the sources in reverse credit order.
+- FE uses INT. Ender IO uses its physical int transfer limit. MMCE selects INT or LONG. IC2 uses 4 FE per EU. Mekanism uses 2.5 J per FE. AE2 uses `PowerUnits` and chooses its range after conversion.
+
+#### Marking a handler clean
+
+`IEnergyHandler.isClean()` defaults to `false`. Standard FE always returns `false`. Override it when the handler knows there is no work in either direction for any of its hubs this round. For example, a device can call `setClean(true)` when disabled and `setClean(false)` when enabled or reconfigured.
+
+```java
+private volatile boolean clean;
+
+public void setClean(boolean value) { clean = value; }
+
+@Override
+public boolean isClean() { return clean; }
+```
+
+- The handler owns the flag. The scheduler checks each eligible binding once before `beginServerTick`, including `STATIC` handlers. A true result skips both tick callbacks, numeric selection, limits, pairing, transfers, charging and warnings. The binding, priority and credits survive without increasing backoff. The scheduler checks again next tick. Clear the flag from a device event that can run even while tick callbacks are skipped.
+- A mapped endpoint can skip just its own routes. A shared backend can skip all aliases. Item checks follow each bind and still allow unbinding. Invalidation, rebinding and cleanup continue. Reset any flag belonging to the old binding on unbind.
+- If the decision requires live capacity, a physical backend can implement `IEnergyHandler.OnDemandCleanCheck`. Structural refresh and mapping run first. The check runs at most once per account on first use across all grids, possibly during lookahead. A successful begin still has its matching end. If the account holds withdrawn energy at first use, the scheduler omits the on-demand check for that round and delivers the balance first. Use the ordinary early flag if those credits must also stay frozen. Mapped endpoints and items retain the ordinary check timing.
+- A clean result does not trigger zero-budget backoff. A device that relies on live capacity can resume next round, which may cost more reads than polling with backoff. Reuse capacity readings within the round and honor the device's limits and concurrency rules at the time of the actual transfer.
+- Keep `isClean()` read-only and avoid simulated or actual transfers. It may run on a worker for eligible machines. Both directions must be idle. Full storage may still supply energy and empty storage may accept it. A runtime exception in the machine check skips the current round and allows a fresh check next tick.
+
+#### Binding and lifetime
+
+Implement `bindingPolicy()` with a stable `api.HandlerBindingPolicy` value. `DEFAULT` specifies a fixed role, no mapping, no per-tick refresh and no pair restriction. `HandlerBindingPolicy.of(...)` accepts the following dimensions in order.
+
+| Policy | Values and meaning |
+|---|---|
+| `TickLifecycle` | `STATIC`, `BEGIN_TICK`, `BEGIN_END_TICK`. The last one pairs successful begins with an end on the server thread. Throttled machines can skip rounds. |
+| `RoleScope` | `FIXED`, `RUNTIME_DYNAMIC`, `ENDPOINT_DYNAMIC`. Report the current `SEND`, `RECEIVE`, `STORAGE` or `INVALID` role from `getType(m)`. |
+| `MappingScope` | `NONE`, `RUNTIME_DYNAMIC`, `SHARED_BACKEND`. Mapped managers provide the existing `MappedEnergyHandlerProvider` contract. Use the same backend object for all aliases of one physical store. |
+| `PairMatching` | With `REQUIRED` on either side, both `canExtract(other, m)` and `canReceive(other, m)` must allow the pair. Use `NONE` otherwise. |
+
+`bindBlockEntity(tile, sink)` establishes a binding. Release listeners and references in `unbindBlockEntity()`. `beginServerTick(epoch)` returns `UNCHANGED`, `STATE_CHANGED`, `RETRY_BINDING` or `SUSPEND_UNTIL_REBIND`. A changed role or mapping needs `STATE_CHANGED`. Complete any paired work in `endServerTick(epoch)`.
+
+The `api.HandlerInvalidationSink` belongs to a single binding generation. Call `invalidate()` for a retry, `backendChanged()` to refresh a mapping or role, and `suspendUntilRebind()` to wait for an external rebind. Notifications may arrive on other threads. The server coalesces repeated signals and ignores expired generations.
+
+For items, implement `bindItem(stack, m)` and `unbindItem()`. Multiple grids can bind the same stack with different metadata. Check its live demand. Release the stack and metadata on unbind, including after failed setup. External callers of `IEnergyHandler.release(stack, m)` must unbind any non-null result in `finally`.
 
 ### IEnergyHandlerManager
 
-`com.circulation.circulation_networks.api.IEnergyHandlerManager implements Comparable<IEnergyHandlerManager>`
+Register with `API.registerEnergyHandler(new Manager())` during Forge `init`. The manager with the **highest** `getPriority()` is checked first. Equal priorities retain registration order. This is independent of player-configured machine priority.
 
-Energy handler manager interface. Each energy system must implement this interface and register itself through
-`API.registerEnergyHandler()`. Managers are ordered by priority.
+| Method | Contract |
+|---|---|
+| `isAvailable(TileEntity)`, `isAvailable(ItemStack)` | Probe the device or stack without changing it. Return false for unsupported forms. |
+| `getEnergyHandlerClass()` | Declare the concrete handler implementing all lifecycle and numeric methods. |
+| `newBlockEntityInstance()`, `newItemInstance()` | Return independent, unbound instances for supported forms. |
+| `getUnit()`, `getMultiplying()` | Display unit and conversion factor. Defaults are `FE` and `1`. |
 
-| Method                     | Return Type                       | Description                                            |
-|----------------------------|-----------------------------------|--------------------------------------------------------|
-| `isAvailable(TileEntity)`  | `boolean`                         | Whether a block entity is handled by this manager.     |
-| `isAvailable(ItemStack)`   | `boolean`                         | Whether an item stack is handled by this manager.      |
-| `getEnergyHandlerClass()`  | `Class<? extends IEnergyHandler>` | Returns the associated handler implementation class.   |
-| `getPriority()`            | `int`                             | Manager priority. Lower values are checked first.      |
-| `newBlockEntityInstance()` | `IEnergyHandler`                  | Creates a fresh handler instance for block-entity use. |
-| `newItemInstance()`        | `IEnergyHandler`                  | Creates a fresh handler instance for item use.         |
-| `getUnit()`                | `String`                          | Default: `"FE"`. Returns the energy unit name.         |
-| `getMultiplying()`         | `double`                          | Default: `1`. Returns the unit multiplier.             |
+#### Parallel preparation
 
-**Custom energy system example**:
+World, grid, inventory and player API calls belong on the game thread. A whitelisted tile may run its refresh, role checks, numeric selection, capability and face discovery, and read-only limits on a worker. The rule author must verify the entire call chain. Avoid blocking on the server from a worker. Actual transfers, item charging, callbacks that mutate topology and deferred settlement stay on the server thread.
 
-```
-public class MyEnergyManager implements IEnergyHandlerManager {
+Register rules before `postInit`. Java and configuration entries merge. **Any matching blacklist rule wins**. Exact entries match the runtime class. A `Base` registration or the configuration suffix `@base` also matches subclasses and interface implementations. Both lists start empty. Unresolvable configuration entries are ignored silently. There is no automatic blacklist update.
 
-    @Override
-    public boolean isAvailable(TileEntity tile) {
-        return tile.hasCapability(MY_ENERGY_CAP, null);
-    }
-
-    @Override
-    public boolean isAvailable(ItemStack stack) {
-        return stack.hasCapability(MY_ENERGY_CAP, null);
-    }
-
-    @Override
-    public Class<? extends IEnergyHandler> getEnergyHandlerClass() {
-        return MyEnergyHandler.class;
-    }
-
-    @Override
-    public int getPriority() {
-        return 100; // lower number = higher priority
-    }
-
-    @Override
-    public IEnergyHandler newBlockEntityInstance() {
-        return new MyEnergyHandler();
-    }
-
-    @Override
-    public IEnergyHandler newItemInstance() {
-        return new MyEnergyHandler();
-    }
-
-    @Override
-    public String getUnit() {
-        return "MJ";
-    }
-}
-
-// Register
-API.registerEnergyHandler(new MyEnergyManager());
+```java
+API.registerParallelWhitelist(SafeTile.class);
+API.registerParallelWhitelistBase(SafeFamily.class);
+API.registerParallelBlacklist(UnsafeTile.class);
+API.registerParallelBlacklistBase(UnsafeFamily.class);
 ```
 
----
+Only include verified classes. All aliases must qualify before a shared store is eligible. Unknown ownership stays on the server. The main thread completes server-only work before helping with eligible batches. Automatic mode compares actual serial and parallel execution times. A whitelisted machine can run on different threads across ticks, and the server may handle a whole phase alone. The scheduler never replays callbacks for timing. Handlers must not depend on a particular worker, a fixed thread count or the progress of another callback in the same phase. See [server configuration](../README.md#server-energy-preparation).
 
 ### EnergyAmount
 
-`com.circulation.circulation_networks.api.EnergyAmount`
+`api.EnergyAmount` is mutable. It uses a long while possible and promotes to `BigInteger` on overflow. The public and BIG paths use a bounded per-thread cache. Regular INT and LONG transfers use primitive values.
 
-A mutable energy value object. Internally it uses `long` and automatically upgrades to `BigInteger` on overflow. It is
-pooled to reduce GC pressure and should be returned with `recycle()` after use.
-
-**Obtaining instances**:
-
-| Method                 | Return Type           | Description                                   |
-|------------------------|-----------------------|-----------------------------------------------|
-| `obtain(long)`         | `static EnergyAmount` | Obtains an instance backed by a `long`.       |
-| `obtain(BigInteger)`   | `static EnergyAmount` | Obtains an instance backed by a `BigInteger`. |
-| `obtain(String)`       | `static EnergyAmount` | Parses from a string value.                   |
-| `obtain(EnergyAmount)` | `static EnergyAmount` | Copies the value from another instance.       |
-
-**Arithmetic operations** (mutate in place and return `this`):
-
-| Method          | Overloads                          | Description    |
-|-----------------|------------------------------------|----------------|
-| `add(...)`      | `long` / `EnergyAmount` / `double` | Addition       |
-| `subtract(...)` | `long` / `EnergyAmount` / `double` | Subtraction    |
-| `multiply(...)` | `long` / `EnergyAmount` / `double` | Multiplication |
-| `divide(...)`   | `long` / `EnergyAmount` / `double` | Division       |
-
-**Comparison methods**:
-
-| Method                            | Description                              |
-|-----------------------------------|------------------------------------------|
-| `compareTo(long)`                 | Compares against a `long` value.         |
-| `compareTo(EnergyAmount)`         | Compares against another `EnergyAmount`. |
-| `min(EnergyAmount, EnergyAmount)` | Returns the smaller value (static).      |
-| `max(EnergyAmount, EnergyAmount)` | Returns the larger value (static).       |
-
-**State checks**:
-
-| Method            | Return Type | Description                                         |
-|-------------------|-------------|-----------------------------------------------------|
-| `isZero()`        | `boolean`   | Whether the value is zero.                          |
-| `isPositive()`    | `boolean`   | Whether the value is positive.                      |
-| `isNegative()`    | `boolean`   | Whether the value is negative.                      |
-| `fitsLong()`      | `boolean`   | Whether the value fits into a `long`.               |
-| `isInitialized()` | `boolean`   | Whether the amount is initialized.                  |
-| `isBig()`         | `boolean`   | Whether the amount is currently using `BigInteger`. |
-
-**Conversions**:
-
-| Method            | Return Type  | Description                                                                    |
-|-------------------|--------------|--------------------------------------------------------------------------------|
-| `intValue()`      | `int`        | Converts to `int` and may truncate.                                            |
-| `longValue()`     | `long`       | Converts to `long` and may truncate.                                           |
-| `floatValue()`    | `float`      | Converts to `float`.                                                           |
-| `doubleValue()`   | `double`     | Converts to `double`.                                                          |
-| `asBigInteger()`  | `BigInteger` | Converts to `BigInteger`.                                                      |
-| `asLongExact()`   | `long`       | Converts exactly to `long`, throwing on overflow.                              |
-| `asLongClamped()` | `long`       | Converts to `long` and clamps overflow to `Long.MAX_VALUE` / `Long.MIN_VALUE`. |
-
-**Lifecycle**:
-
-| Method      | Description                       |
-|-------------|-----------------------------------|
-| `recycle()` | Returns the instance to the pool. |
-| `clear()`   | Clears internal state.            |
-| `setZero()` | Resets the value to zero.         |
-
-> ⚠️ **Note**: `EnergyAmount` is mutable. Do not use it after `recycle()`. For shared immutable values, use
-`EnergyAmounts` or `ConstantEnergyAmount`.
-
----
+| Operation | Methods |
+|---|---|
+| Obtain or copy | `obtain(long)`, `obtain(BigInteger)`, `obtain(String)`, `obtain(EnergyAmount)`, `copyFrom(other)` |
+| Update in place | `add`, `subtract` with a long or amount. `multiply`, `divide` also accept a double. `setZero()`, `min(other)`, `max(other)` |
+| Inspect | `isInitialized()`, `isBig()`, `isZero()`, `isPositive()`, `isNegative()`, `compareTo(long)`, `compareTo(other)` |
+| Convert | `fitsLong()`, `asLongExact()`, `asLongClamped()`, `asBigInteger()`, `intValue()`, `longValue()`, `doubleValue()`, `toString()` |
+| Release | Call `recycle()` once on an owned result in `finally`. Do not use it again or share a mutable instance across threads. |
 
 ### EnergyAmounts
 
@@ -601,9 +550,10 @@ Hub plugin interface. Items implement this interface to become plugins that can 
 | Method            | Return Type              | Description                                               |
 |-------------------|--------------------------|-----------------------------------------------------------|
 | `getCapability()` | `HubPluginCapability<?>` | Returns the capability identifier provided by the plugin. |
+| `getHubModelLocation()` | `@Nullable ResourceLocation` | Optional hub model resource |
+| `getHubRotationPeriodTicks()` | `int` | Rotation period in ticks |
 
-`HubPluginCapability<T>` is an abstract class in `com.circulation.circulation_networks.network.hub` that defines how
-plugin data is created and saved:
+`HubMetadata` and `HubPluginCapability<T>` live in `com.circulation.circulation_networks.api.hub`. Read the current data through `hasKey(key)` and `get(key)`. Keys use object identity. Share the same constant between the plugin and its readers. Missing capabilities can return `null`. Implement the following methods on the capability key.
 
 | Method                                             | Description                                      |
 |----------------------------------------------------|--------------------------------------------------|
@@ -624,7 +574,7 @@ Hub channel interface for cross-grid channel connections and permission manageme
 | Method                                            | Return Type                     | Description                              |
 |---------------------------------------------------|---------------------------------|------------------------------------------|
 | `getChannelId()`                                  | `UUID`                          | The unique channel identifier.           |
-| `getGrids()`                                      | `ReferenceSet<IGrid>`           | All grids in the channel.                |
+| `getGrids()`                                      | `ReferenceSet<IGrid>`           | Read-only live view of active grids. |
 | `getName()`                                       | `String`                        | The channel name.                        |
 | `setName(String)`                                 | `void`                          | Sets the channel name.                   |
 | `getPermissionMode()`                             | `PermissionMode`                | The permission mode.                     |
@@ -816,4 +766,22 @@ A grid represents a connected subgraph formed by a set of linked nodes.
 | `setHubNode(IHubNode)` | `void`                | Sets the hub node.                                     |
 | `getSnapshotVersion()` | `long`                | Snapshot version used for incremental synchronization. |
 | `markSnapshotDirty()`  | `void`                | Marks the snapshot as needing an update.               |
+| `getInteraction()` | `IInteraction` | Settled grid totals and scheduling time |
+| `getMachineInteractions()` | `Long2ObjectMap<IInteraction>` | Read-only live view keyed by packed positions, including linked machines with zero flow |
 
+### IInteraction
+
+Use `api.IInteraction` for statistics. The participant index has been removed from `IGrid`. The tile extension `CFNBlockEntityEx` no longer exposes runtime state. The grid view counts only flows settled through that grid. `API.getMachineInteraction(CFNBlockEntityEx)` aggregates across grids and returns `null` when no machine is registered. `CFNBlockEntityEx.cfn_cast(tile)` returns the extension view of the same tile.
+
+Machine detail accounting is demand-driven with a 100-tick window. The first read outside that window can report zero. To observe a fully accounted tick, submit a one-shot query on the server thread. Its callback runs after settlement. Recheck the tile in the callback.
+
+```java
+CFNBlockEntityEx machine = CFNBlockEntityEx.cfn_cast(tile);
+API.submitMachineInteractionQuery(() -> {
+    if (machine.cfn_isRemoved()) return;
+    IInteraction stats = API.getMachineInteraction(machine);
+    if (stats != null) logger.info("input={} output={}", stats.getInputString(), stats.getOutputString());
+});
+```
+
+Recycle snapshots returned by `getInput()` and `getOutput()`. For display, use `getInputString()`, `getOutputString()` and `getInteractionTimeMicrosString()`. The live views follow world state. Keep them on the server thread and within the current session.

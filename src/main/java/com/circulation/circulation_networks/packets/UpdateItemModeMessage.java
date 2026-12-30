@@ -34,16 +34,14 @@ public final class UpdateItemModeMessage implements Packet<UpdateItemModeMessage
 
     @Override
     public IMessage onMessage(UpdateItemModeMessage message, MessageContext ctx) {
-        ItemStack stack = ctx.getServerHandler().player.getHeldItemMainhand();
-
-        if (stack.getItem() == CFNItems.circulationConfigurator) {
-            var function = CirculationConfiguratorState.getFunction(stack);
-            CirculationConfiguratorState.setSubMode(stack, CirculationConfiguratorModeModel.wrapSubMode(message.mode, function));
-            ItemCirculationConfigurator.sendModeMessage(
-                ctx.getServerHandler().player,
-                CirculationConfiguratorSelection.fromStack(stack)
-            );
-        }
+        PacketTasks.server(ctx, player -> {
+            ItemStack stack = player.getHeldItemMainhand();
+            if (stack.getItem() == CFNItems.circulationConfigurator) {
+                var function = CirculationConfiguratorState.getFunction(stack);
+                CirculationConfiguratorState.setSubMode(stack, CirculationConfiguratorModeModel.wrapSubMode(message.mode, function));
+                ItemCirculationConfigurator.sendModeMessage(player, CirculationConfiguratorSelection.fromStack(stack));
+            }
+        });
         return null;
     }
 

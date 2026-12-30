@@ -1,5 +1,6 @@
 package com.circulation.circulation_networks.manager;
 
+import com.circulation.circulation_networks.api.HandlerBindingPolicy;
 import com.circulation.circulation_networks.api.IEnergyHandler;
 import org.jetbrains.annotations.NotNull;
 

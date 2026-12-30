@@ -4,6 +4,7 @@ import com.circulation.circulation_networks.api.node.IMachineNode;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
 import it.unimi.dsi.fastutil.objects.ReferenceSet;
+import com.circulation.circulation_networks.api.IEnergyHandler;
 import com.circulation.circulation_networks.api.IEnergyHandlerManager;
 import com.circulation.circulation_networks.api.IMachineNodeBlockEntity;
 import com.circulation.circulation_networks.CFNConfig;
@@ -15,11 +16,15 @@ import net.minecraft.tileentity.TileEntity;
 import org.jetbrains.annotations.Nullable;
 
 import org.jetbrains.annotations.NotNull;
+import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 
 @SuppressWarnings("unused")
 public final class RegistryEnergyHandler {
@@ -33,9 +38,15 @@ public final class RegistryEnergyHandler {
     private static String[] supplyPrefixArray;
     private static List<IEnergyHandlerManager> list = new ObjectArrayList<>();
     private static IEnergyHandlerManager[] managerArray = new IEnergyHandlerManager[0];
-    private static boolean locked;
+    private static volatile boolean locked;
     private static final Map<Class<?>, Boolean> blackClassCache = new ConcurrentHashMap<>();
     private static final Map<Class<?>, Boolean> supplyBlackClassCache = new ConcurrentHashMap<>();
+    private static final EnergyParallelRules parallelRules = new EnergyParallelRules();
+    private static final ClassValue<AtomicLong> nextItemProbeWarning = new ClassValue<AtomicLong>() {
+        @Override protected AtomicLong computeValue(Class<?> type) {
+            return new AtomicLong(System.nanoTime());
+        }
+    };
 
     private static ReferenceSet<Class<?>> registeredBlackClasses = new ReferenceOpenHashSet<>();
     private static ReferenceSet<Class<?>> registeredSupplyBlackClasses = new ReferenceOpenHashSet<>();
@@ -52,9 +63,47 @@ public final class RegistryEnergyHandler {
         if (locked) {
             throw new IllegalStateException("Energy handler registry is already locked");
         }
+        validateEnergyHandlerClass(manager.getEnergyHandlerClass());
         list.add(manager);
         list.sort(Comparator.reverseOrder());
         referenceSet.add(new Pair(manager.getMultiplying(), manager.getUnit(), manager.getPriority()));
+    }
+
+    static void validateEnergyHandlerClass(@Nullable Class<?> handlerClass) {
+        if (handlerClass == null || !IEnergyHandler.class.isAssignableFrom(handlerClass)) {
+            throw new IllegalArgumentException("Energy handler manager must declare an IEnergyHandler class. "
+                + "Update the energy integration to the current CFN API.");
+        }
+        final Method[] methods;
+        try {
+            methods = handlerClass.getMethods();
+        } catch (LinkageError error) {
+            throw new IllegalArgumentException("Cannot inspect energy handler " + handlerClass.getName()
+                + ". Update the energy integration to the current CFN API.", error);
+        }
+        ObjectArrayList<String> missing = new ObjectArrayList<>();
+        for (Method required : IEnergyHandler.class.getMethods()) {
+            if (!Modifier.isAbstract(required.getModifiers())) continue;
+            boolean implemented = false;
+            for (Method actual : methods) {
+                int modifiers = actual.getModifiers();
+                if (!Modifier.isAbstract(modifiers) && !Modifier.isStatic(modifiers)
+                    && actual.getName().equals(required.getName())
+                    && actual.getReturnType() == required.getReturnType()
+                    && Arrays.equals(actual.getParameterTypes(), required.getParameterTypes())) {
+                    implemented = true;
+                    break;
+                }
+            }
+            if (!implemented) {
+                missing.add(required.toString());
+            }
+        }
+        if (!missing.isEmpty()) {
+            throw new IllegalArgumentException("Energy handler " + handlerClass.getName()
+                + " is missing concrete implementations of " + String.join(", ", missing)
+                + ". Update the energy integration to the current CFN API.");
+        }
     }
 
     /**
@@ -87,6 +136,30 @@ public final class RegistryEnergyHandler {
         registeredSupplyBlackClasses.add(Objects.requireNonNull(clazz, "clazz"));
     }
 
+    public static void registerParallelWhitelist(Class<?> type) {
+        parallelRules.registerWhitelist(type, false);
+    }
+
+    public static void registerParallelWhitelistBase(Class<?> type) {
+        parallelRules.registerWhitelist(type, true);
+    }
+
+    public static void registerParallelBlacklist(Class<?> type) {
+        parallelRules.registerBlacklist(type, false);
+    }
+
+    public static void registerParallelBlacklistBase(Class<?> type) {
+        parallelRules.registerBlacklist(type, true);
+    }
+
+    public static boolean isLocked() {
+        return locked;
+    }
+
+    public static boolean isParallelAllowed(Class<?> type) {
+        return parallelRules.isAllowed(type);
+    }
+
     public static boolean isBlack(TileEntity blockEntity) {
         if (blockEntity instanceof IMachineNodeBlockEntity) return true;
         return blackClassCache.computeIfAbsent(blockEntity.getClass(), (Class<?> clazz) ->
@@ -101,17 +174,7 @@ public final class RegistryEnergyHandler {
     }
 
     public static boolean isEnergyItemStack(ItemStack stack) {
-        if (stack.isEmpty()) return false;
-        if (locked) {
-            for (IEnergyHandlerManager manager : managerArray) {
-                if (manager.isAvailable(stack)) return true;
-            }
-        } else {
-            for (IEnergyHandlerManager manager : list) {
-                if (manager.isAvailable(stack)) return true;
-            }
-        }
-        return false;
+        return stack != null && !stack.isEmpty() && getEnergyManager(stack) != null;
     }
 
     public static boolean isEnergyTileEntity(TileEntity tile) {
@@ -166,13 +229,21 @@ public final class RegistryEnergyHandler {
     }
 
     public static @Nullable IEnergyHandlerManager getEnergyManager(ItemStack stack) {
-        if (locked) {
-            for (IEnergyHandlerManager manager : managerArray) {
+        return selectItemManager(stack, locked ? managerArray : list.toArray(new IEnergyHandlerManager[0]));
+    }
+
+    static @Nullable IEnergyHandlerManager selectItemManager(ItemStack stack, IEnergyHandlerManager[] managers) {
+        for (IEnergyHandlerManager manager : managers) {
+            try {
                 if (manager.isAvailable(stack)) return manager;
-            }
-        } else {
-            for (IEnergyHandlerManager manager : list) {
-                if (manager.isAvailable(stack)) return manager;
+            } catch (RuntimeException failure) {
+                // Multiple players and grids can probe a broken integration every tick. Limit only warnings.
+                AtomicLong deadline = nextItemProbeWarning.get(manager.getClass());
+                long now = System.nanoTime(), previous = deadline.get();
+                if (now - previous >= 0 && deadline.compareAndSet(previous, now + 10_000_000_000L)) {
+                    CirculationFlowNetworks.LOGGER.warn("Energy manager {} failed to probe a charging item",
+                        manager.getClass().getName(), failure);
+                }
             }
         }
         return null;
@@ -180,10 +251,10 @@ public final class RegistryEnergyHandler {
 
     public static void lock() {
         if (locked) return;
+        parallelRules.lock(CFNConfig.energyParallelWhitelist, CFNConfig.energyParallelBlacklist);
         list.sort(Comparator.reverseOrder());
         managerArray = list.toArray(new IEnergyHandlerManager[0]);
         list = null;
-        locked = true;
         var rl = new ObjectArrayList<>(referenceSet);
         referenceSet.clear();
         referenceSet = null;
@@ -250,6 +321,7 @@ public final class RegistryEnergyHandler {
 
         registeredBlackClasses = null;
         registeredSupplyBlackClasses = null;
+        locked = true;
     }
 
     static boolean matchesExactClass(Class<?> clazz, @Nullable Class<?>[] exactClasses) {
