@@ -10,10 +10,19 @@ tasks.register('publishCurseForge', publishTaskType) {
     debugMode = curseforge_debug.toBoolean()
     disableVersionDetection()
     def artifact = upload(curseforge_project_id, releaseJar)
-    artifact.releaseType = release_type
+    artifact.releaseType = resolvedReleaseType
     artifact.changelogType = 'markdown'
     def changelog = providers.gradleProperty('curseforge_changelog_file')
-    if (changelog.isPresent()) artifact.changelog = file(changelog.get())
+    if (changelog.isPresent()) {
+        def customFile = file(changelog.get())
+        if (!customFile.isFile()) throw new GradleException("Missing CurseForge changelog: ${customFile}")
+        artifact.changelog = customFile
+    } else {
+        def tagFile = resolvedReleaseTag ? file("changelogs/${resolvedReleaseTag}.md") : null
+        def defaultFile = file('CHANGELOG.md')
+        if (tagFile != null && tagFile.isFile()) artifact.changelog = tagFile
+        else if (defaultFile.isFile()) artifact.changelog = defaultFile
+    }
     curseforge_game_versions.split(',').each { artifact.addGameVersion(it.trim()) }
     curseforge_mod_loaders.split(',').each { artifact.addModLoader(it.trim()) }
     curseforge_java_versions.split(',').each { artifact.addJavaVersion(it.trim()) }
