@@ -7,30 +7,66 @@ def gitOutput = { List<String> arguments ->
 }
 
 def suffix = java.util.regex.Pattern.quote(minecraft_version.toString())
-def releasePattern = ~/v(\d+\.\d+\.\d+)-${suffix}/
-// Keep release tags inherited from this version's original source branch eligible.
+def versionPattern = /(\d+)\.(\d+)\.(\d+)(?:-(alpha|beta)(?:\.(\d+))?)?/
+def releasePattern = ~/v${versionPattern}-${suffix}/
+// Keep stable release tags inherited from this version's original source branch eligible.
 def historicalPattern = minecraft_version.startsWith('26.')
     ? ~/v(\d+\.\d+\.\d+)-(?:${suffix}|26\.1\.2|26\+)/
     : ~/v(\d+\.\d+\.\d+)(?:-${suffix})?/
 
-def headTags = gitOutput(['tag', '--points-at', 'HEAD', '--sort=-version:refname']).readLines()
-def exact = headTags.find { it ==~ releasePattern }
-// The original multi-version branches used unsuffixed release tags.
-if (!exact && !minecraft_version.startsWith('26.')) {
-    exact = headTags.find { it ==~ /v\d+\.\d+\.\d+/ }
+def versionParts = { String tag ->
+    def match = tag =~ /^v${versionPattern}/
+    if (!match.find()) throw new GradleException("Invalid release tag: ${tag}")
+    [version: match.group(0).substring(1), type: match.group(4) ?: 'release',
+     numbers: [match.group(1).toBigInteger(), match.group(2).toBigInteger(), match.group(3).toBigInteger(),
+               ['alpha': 0, 'beta': 1, 'release': 2][match.group(4) ?: 'release'],
+               (match.group(5) ?: '0').toBigInteger()]]
 }
-def previous = gitOutput(['tag', '--merged', 'HEAD', '--sort=-version:refname'])
-    .readLines().find { it ==~ historicalPattern }
+def newest = { List<String> tags ->
+    tags.max { left, right ->
+        def a = versionParts(left).numbers
+        def b = versionParts(right).numbers
+        for (int i = 0; i < a.size(); ++i) {
+            int order = a[i] <=> b[i]
+            if (order != 0) return order
+        }
+        left <=> right
+    }
+}
+
+def headTags = gitOutput(['tag', '--points-at', 'HEAD', '--sort=-version:refname']).readLines()
+def exact
+if (providers.environmentVariable('GITHUB_REF_TYPE').orNull == 'tag') {
+    // Multiple release tags can point at the same commit. Build the triggering tag.
+    exact = providers.environmentVariable('GITHUB_REF_NAME').orNull
+    if (!exact || !(exact ==~ releasePattern) || !headTags.contains(exact)) {
+        throw new GradleException("GitHub release tag does not match this Minecraft version and HEAD: ${exact}")
+    }
+} else {
+    exact = newest(headTags.findAll { it ==~ releasePattern })
+    // The original multi-version branches used unsuffixed stable release tags.
+    if (!exact && !minecraft_version.startsWith('26.')) {
+        exact = newest(headTags.findAll { it ==~ /v\d+\.\d+\.\d+/ })
+    }
+}
+def previous = newest(gitOutput(['tag', '--merged', 'HEAD', '--sort=-version:refname'])
+    .readLines().findAll { it ==~ releasePattern || it ==~ historicalPattern })
 
 def commit = gitOutput(['rev-parse', '--short=8', 'HEAD'])
 if (commit.isEmpty()) {
     throw new GradleException('Git metadata is required to determine the mod version.')
 }
 def releaseTag = exact ?: previous
-def releaseVersion = releaseTag ? releaseTag.substring(1).split('-', 2)[0] : '0.0.0'
+def releaseVersion = releaseTag ? versionParts(releaseTag).version : '0.0.0'
 version = exact ? releaseVersion : releaseVersion + '+' + commit
+ext.resolvedReleaseTag = exact
+ext.resolvedReleaseType = exact ? versionParts(exact).type : release_type
 
 tasks.register('printModVersion') {
     def resolvedVersion = project.version.toString()
     doLast { println(resolvedVersion) }
+}
+tasks.register('printReleaseType') {
+    def resolvedType = project.resolvedReleaseType
+    doLast { println(resolvedType) }
 }

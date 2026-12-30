@@ -113,10 +113,19 @@ tasks.register('publishCurseForge', TaskPublishCurseForge) {
     debugMode = curseforge_debug.toBoolean()
     disableVersionDetection()
     def artifact = upload(curseforge_project_id, releaseJar.get())
-    artifact.releaseType = release_type
+    artifact.releaseType = resolvedReleaseType
     artifact.changelogType = 'markdown'
     def changelog = providers.gradleProperty('curseforge_changelog_file')
-    if (changelog.isPresent()) artifact.changelog = file(changelog.get())
+    if (changelog.isPresent()) {
+        def customFile = file(changelog.get())
+        if (!customFile.isFile()) throw new GradleException("Missing CurseForge changelog: ${customFile}")
+        artifact.changelog = customFile
+    } else {
+        def tagFile = resolvedReleaseTag ? file("changelogs/${resolvedReleaseTag}.md") : null
+        def defaultFile = file('CHANGELOG.md')
+        if (tagFile != null && tagFile.isFile()) artifact.changelog = tagFile
+        else if (defaultFile.isFile()) artifact.changelog = defaultFile
+    }
     artifact.addGameVersion(minecraft_version)
     artifact.addModLoader('NeoForge')
     artifact.addJavaVersion('Java 25')
