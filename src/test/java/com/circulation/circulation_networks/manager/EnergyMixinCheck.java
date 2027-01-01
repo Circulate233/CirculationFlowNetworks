@@ -2,6 +2,7 @@ package com.circulation.circulation_networks.manager;
 
 import com.circulation.circulation_networks.energy.handler.FEHandler;
 import com.circulation.circulation_networks.manager.MachineRuntimeAccess.TransferCheck;
+import com.circulation.circulation_networks.mixins.LateMixinLoader;
 import net.minecraft.init.Bootstrap;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.tileentity.TileEntity;
@@ -19,6 +20,10 @@ public final class EnergyMixinCheck {
     public static void main(String[] args) throws Exception {
         Bootstrap.register();
         requireHook(TileEntity.class, "cfn$loadEnergyPriority");
+        // Cleanroom must be able to load this class directly once the early mixins are active.
+        if (new LateMixinLoader().getMixinConfigs().isEmpty()) {
+            throw new AssertionError("Missing late mixin configurations");
+        }
         for (String hook : new String[]{"addTileEntity", "addTileEntityRemove", "removeTileEntity", "setBlockState"}) {
             requireHook(Chunk.class, hook);
         }
